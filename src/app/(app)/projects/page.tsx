@@ -45,7 +45,7 @@ export default async function ProjectsPage() {
 
   return (
     <BoardBackdrop className="mx-auto max-w-app px-6 py-12">
-      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div>
         <div>
           <CardEyebrow>Venture Labor</CardEyebrow>
           <h1 className="mt-2 font-display text-4xl font-semibold">Projects</h1>
@@ -62,8 +62,7 @@ export default async function ProjectsPage() {
         {user && (
           <Link
             href="/projects/new"
-            className="self-start rounded-full px-6 py-2.5 text-sm font-medium text-white"
-            style={{ backgroundColor: "#5070F0" }}
+            className="fm-btn-primary mt-6 inline-block rounded-full px-5 py-2.5 text-sm font-medium transition-opacity"
           >
             Propose an initiative
           </Link>

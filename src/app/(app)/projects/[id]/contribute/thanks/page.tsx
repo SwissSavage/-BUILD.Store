@@ -4,7 +4,8 @@
  * outreach is human and admin-paced.
  */
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
@@ -16,6 +17,7 @@ export default async function ContributeThanksPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  if (!(await getCurrentUser())) redirect(`/signin?next=/projects/${encodeURIComponent(id)}/contribute/thanks`);
   const project = await getProjectById(id);
   if (!project) notFound();
 

@@ -8,14 +8,10 @@ import { Button } from "@/components/Button";
  *     via an inline apply form. Admins approve/reject in
  *     /admin/projects/applications. Approval auto-adds the user to
  *     `assignedMemberIds`.
- *   - Internal projects, viewed by an UNAUTHENTICATED person → read-only
- *     overview + an "Offer to help" form that writes a
- *     ProspectiveContribution row. Admin triages those in
- *     /admin/projects/contributions and follows up by email.
  *   - Contract projects (kind="contract") → no apply form here. Bidding
  *     happens through QuoteSheet on /contracts. We just show a read-only
- *     overview with a CTA to the right surface. Logged-out visitors get
- *     bounced to /signin (external work isn't a public surface).
+ *     overview with a CTA to the right surface. Project pages require
+ *     sign-in; public contract listings are at /contracts.
  *
  * Bottom of the page also surfaces the project's existing application
  * lane (so the applicant can see their own status, and an admin can
@@ -113,6 +109,7 @@ export default async function ProjectDetailPage({
 }) {
   const { id } = await params;
   const user = await getCurrentUser();
+  if (!user) redirect(`/signin?next=/projects/${encodeURIComponent(id)}`);
 
   // Reader swap 2026-08-29: was MOCK_PROJECTS, so a real project's
   // detail page 404'd.
@@ -126,13 +123,6 @@ export default async function ProjectDetailPage({
   const scoreById = new Map(allScores.map((sc) => [sc.userId, sc]));
 
   const isInternal = project.kind === "internal";
-  // External contracts are not a public surface — bounce logged-out
-  // visitors to sign-in. Internal projects are public for the
-  // "offer to help" rail.
-  if (!user && !isInternal) {
-    redirect(`/signin?next=/projects/${id}`);
-  }
-
   const isAdmin = user?.isAdmin ?? false;
   const onTeam = user
     ? project.assignedMemberIds.includes(user.id)

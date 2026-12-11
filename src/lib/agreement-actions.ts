@@ -296,6 +296,12 @@ export async function removeAgreement(formData: FormData): Promise<void> {
 
   const removed = await agreementReader.byId(id);
   if (!removed) throw new Error("Agreement not found.");
+  // An executed SOW is filed from its contract and is the record of
+  // what the client signed. The registry offers no Remove for it, and
+  // this refuses it, so the hidden button is not a hole (PR 5).
+  if (removed.agreementType === "sow") {
+    throw new Error("A filed statement of work is the record of what was signed, so it cannot be removed.");
+  }
   await db.delete(agreementsTable).where(eq(agreementsTable.id, id));
 
   await logAuditEvent({

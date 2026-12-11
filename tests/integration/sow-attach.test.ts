@@ -138,6 +138,8 @@ before(async () => {
 
 after(async () => {
   await pool.query(`DELETE FROM documenso_inbox WHERE documenso_id = ANY($1)`, [docIds]);
+  // Executed SOWs are filed into agreements (PR 5), which holds them.
+  await pool.query(`DELETE FROM agreements WHERE project_id LIKE $1`, [`%_${run}_%`]);
   await pool.query(
     `DELETE FROM sows WHERE project_id LIKE $1`, // cascades to sow_versions
     [`%_${run}_%`],

@@ -24,6 +24,8 @@ import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { HubspotStageBadge } from "@/components/HubspotStageBadge";
 import { MissingDealRepair } from "@/components/MissingDealRepair";
 import { formatBudget } from "@/lib/budget";
+import { StatusPill } from "@/components/StatusPill";
+import { paperworkForProjects, workAllowed, type PaperworkState } from "@/lib/sow-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -120,8 +122,21 @@ export default async function AdminContractsIndex() {
   const awaitingTalent = contracts.filter(
     (p) => p.engagementState === "awaiting_talent",
   );
+  // Awarded and waiting on paperwork is not running work, so it is no
+  // longer filed under In-flight (contract flow PR 5). One batched read
+  // for every contract on the page.
+  const paperworkBy = await safely(
+    () => paperworkForProjects(contracts.map((p) => p.id)),
+    new Map<string, PaperworkState>(),
+  );
+  const waitingOnSow = (p: Project) => {
+    const state = paperworkBy.get(p.id);
+    return p.status === "awarded" && Boolean(state) && !workAllowed(state!);
+  };
+  const awaitingSow = contracts.filter((p) => cleared(p) && waitingOnSow(p));
   const inFlight = contracts.filter(
-    (p) => cleared(p) && !p.collectedRevenue && p.status !== "completed",
+    (p) =>
+      cleared(p) && !waitingOnSow(p) && !p.collectedRevenue && p.status !== "completed",
   );
   const pending = contracts.filter(
     (p) => !cleared(p) && p.engagementState !== "awaiting_talent",
@@ -163,6 +178,18 @@ export default async function AdminContractsIndex() {
         />
       )}
 
+      {awaitingSow.length > 0 && (
+        <Section
+          title={`Awarded, awaiting SOW (${awaitingSow.length})`}
+          subtitle="No work, time or invoices until the client and the account owner have both signed the statement of work, or a returning-client exception is recorded on the contract."
+          accent="#B4740F"
+          contracts={awaitingSow}
+          attributionsBy={attributionsBy}
+          splitsBy={splitsBy}
+          paperworkBy={paperworkBy}
+        />
+      )}
+
       {inFlight.length > 0 && (
         <Section
           title={`In-flight (${inFlight.length})`}
@@ -171,6 +198,7 @@ export default async function AdminContractsIndex() {
           contracts={inFlight}
           attributionsBy={attributionsBy}
           splitsBy={splitsBy}
+          paperworkBy={paperworkBy}
         />
       )}
 
@@ -219,6 +247,7 @@ function Section({
   hideActions = false,
   attributionsBy,
   splitsBy,
+  paperworkBy,
 }: {
   title: string;
   subtitle: string;
@@ -227,6 +256,8 @@ function Section({
   hideActions?: boolean;
   attributionsBy: Map<string, AttributionEntry[]>;
   splitsBy: Map<string, RevenueSplit[]>;
+  /** Paperwork state per contract, where the section shows it. */
+  paperworkBy?: Map<string, PaperworkState>;
 }) {
   return (
     <section className="mt-10">
@@ -245,6 +276,7 @@ function Section({
             hideActions={hideActions}
             attributions={attributionsBy.get(p.id) ?? []}
             splits={splitsBy.get(p.id) ?? []}
+            paperwork={paperworkBy?.get(p.id)}
           />
         ))}
       </div>
@@ -257,11 +289,13 @@ function ContractRow({
   hideActions,
   attributions,
   splits,
+  paperwork,
 }: {
   project: Project;
   hideActions: boolean;
   attributions: AttributionEntry[];
   splits: RevenueSplit[];
+  paperwork?: PaperworkState;
 }) {
   // Allocated on this contract and not yet sent. Drives the "Log
   // payments" action below, so the row offers a way out of the state
@@ -313,6 +347,32 @@ function ContractRow({
           value={attributions.length === 0 ? "0 entries" : `${attributions.length} logged`}
         />
       </div>
+
+      {paperwork && paperwork.kind !== "not_required" && (
+        <p className="mt-3 text-xs">
+          <StatusPill
+            tone={
+              paperwork.kind === "executed"
+                ? "good"
+                : paperwork.kind === "waived" || paperwork.kind === "amending"
+                  ? "info"
+                  : "waiting"
+            }
+          >
+            {paperwork.kind === "executed"
+              ? "SOW executed"
+              : paperwork.kind === "waived"
+                ? "SOW waived"
+                : paperwork.kind === "amending"
+                  ? "Amended SOW out for signature"
+                  : paperwork.kind === "missing"
+                  ? "No SOW attached"
+                  : paperwork.signed
+                    ? "SOW awaiting countersignature"
+                    : "SOW out for signature"}
+          </StatusPill>
+        </p>
+      )}
 
       {project.hubspotStage && (
         <p className="mt-3 text-xs text-ink-faint">

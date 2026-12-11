@@ -51,6 +51,7 @@ import {
   DocumensoError,
   inviteRecipientToTemplate,
 } from "@/lib/documenso";
+import { workBlockedReason } from "@/lib/sow-gate";
 
 // ────────────────────────────────────────────────────────────────
 //  Helpers
@@ -126,6 +127,10 @@ export async function createInternalInvoice(formData: FormData): Promise<void> {
     .where(eq(projects.id, projectId))
     .limit(1);
   if (!project) throw new Error("Project not found.");
+  // A Builder bills for work, and work on a contract waits on the
+  // paperwork (contract flow PR 5). Internal projects pass.
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) throw new Error(blocked);
 
   const notes = String(formData.get("notes") ?? "").trim() || null;
   const lineItems = parseLineItems(formData);
@@ -278,6 +283,9 @@ export async function generateExternalInvoice(
     .where(eq(projects.id, projectId))
     .limit(1);
   if (!project) throw new Error("Project not found.");
+  // Billing the client waits on the paperwork (contract flow PR 5).
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) throw new Error(blocked);
 
   const clientRecipientId = String(
     formData.get("clientRecipientId") ?? "",

@@ -9,7 +9,7 @@ import { Button } from "@/components/Button";
  *   - Notifications (bell — was called "Inbox" in the old flat nav)
  *   - Locker
  *   - Wallet
- *   - Signed agreements (anchor to /profile#agreements)
+ *   - Signed agreements (/profile/edit/paperwork)
  *   - Open agreements — pending signature (Documenso in-flight)
  *   - Current jobs / Completed jobs (/projects filtered)
  *   - Sign out

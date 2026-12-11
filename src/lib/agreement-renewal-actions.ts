@@ -340,7 +340,10 @@ export async function runAgreementRenewalSweep(): Promise<{
         kind: `agreement_renewal_${bucket}` as NotificationKind,
         title: BUCKET_TITLES[bucket].artist,
         body: `Your ${labelForType(l.agreementType)} renews on ${renewalDate}. Continue as-is, opt out, or reach out to your account owner.`,
-        href: `/profile#agreements?bucket=${bucket}&type=${l.agreementType}`,
+        // /profile has no agreements anchor, and the query sat inside
+        // the fragment where nothing reads it. The member's agreements
+        // live on the paperwork page (contract flow PR 5).
+        href: `/profile/edit/paperwork?bucket=${bucket}&type=${l.agreementType}`,
       })
     ) {
       bucketPings += 1;

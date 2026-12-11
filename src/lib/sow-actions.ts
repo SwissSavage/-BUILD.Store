@@ -36,7 +36,7 @@ import {
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getDocument } from "@/lib/documenso";
 import {
-  closeDealOnExecutedSow,
+  recordExecutedSow,
   pushDealWon,
   accountOwnerEmail,
   advanceSowVersion,
@@ -55,6 +55,7 @@ import {
 import type { SowRecipient } from "@/db/schema";
 import type { SignatureStatus } from "@/lib/types";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
+import { completedContractsForSameClient, paperworkFor } from "@/lib/sow-gate";
 
 export interface SowActionResult {
   ok: boolean;
@@ -320,7 +321,7 @@ export async function attachSowDocument(
     copyNote = copy.stored
       ? " The signed copy is stored."
       : ` The signed copy could not be fetched: ${copy.error}`;
-    await closeDealOnExecutedSow(versionId);
+    await recordExecutedSow(versionId);
   }
 
   revalidateSow(projectId);
@@ -400,7 +401,7 @@ export async function refreshSowFromDocumenso(
   const filledIn = await fillInCountersignature(row.id, recipients, now);
   const signed = (moved ?? row.signatureStatus) === "signed";
   const copy = signed && !row.hasCopy ? await storeSignedCopy(row.id, row.documensoId) : null;
-  if (signed) await closeDealOnExecutedSow(row.id);
+  if (signed) await recordExecutedSow(row.id);
 
   if (moved || filledIn || copy?.stored) {
     await logAuditEvent({
@@ -505,6 +506,86 @@ export async function retryHubspotDealWon(formData: FormData): Promise<SowAction
   return synced
     ? { ok: true, message: "HubSpot now shows the deal as closed won." }
     : { ok: false, message: "HubSpot refused it again. The reason is on the contract." };
+}
+
+/**
+ * The returning-client exception to decision 4 (contract flow PR 5).
+ *
+ * Work on a contract waits on its executed SOW. A client who has
+ * worked with the cooperative before may start sooner, when an admin
+ * records it here with a reason. The contract page suggests it when
+ * the client has a completed contract on record, and an admin can
+ * grant it either way, because many contracts predate client records.
+ *
+ * Written once, guarded on its own column, so two admins granting at
+ * once leave one record. Who, when and why are kept on the contract
+ * as well as in the audit log, because audit writes are best-effort.
+ */
+export async function grantSowWaiver(formData: FormData): Promise<SowActionResult> {
+  const admin = await getCurrentUser();
+  if (!admin?.isAdmin) return { ok: false, message: "Admin only." };
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+  if (reason.length < 10) {
+    return {
+      ok: false,
+      message:
+        "Say why this client may start before the SOW is signed, for example which earlier engagement they completed.",
+    };
+  }
+
+  const state = await paperworkFor(projectId);
+  if (!state || state.kind === "not_required") {
+    return { ok: false, message: "Contract not found." };
+  }
+  if (state.kind === "executed") {
+    return { ok: false, message: "The SOW is already executed, so work can start. There is nothing to waive." };
+  }
+  if (state.kind === "waived") {
+    return { ok: false, message: "An exception is already recorded on this contract." };
+  }
+
+  const evidence = await completedContractsForSameClient(projectId);
+  const now = new Date().toISOString();
+  const [granted] = await db
+    .update(projects)
+    .set({
+      sowWaivedAt: now,
+      sowWaivedByUserId: admin.id,
+      sowWaiverReason: reason,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.kind, "contract"),
+        isNull(projects.sowWaivedAt),
+      ),
+    )
+    .returning({ id: projects.id });
+  if (!granted) {
+    return { ok: false, message: "An exception was recorded on this contract a moment ago. Reload to see it." };
+  }
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "contract.sow_waived",
+    resourceKind: "project",
+    resourceId: projectId,
+    before: { paperwork: state.kind },
+    after: {
+      sowWaivedAt: now,
+      completedContractsOnRecord: evidence.map((c) => c.id),
+    },
+    reason,
+  });
+
+  revalidateSow(projectId);
+  revalidatePath("/admin/contracts");
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/dashboard");
+  return { ok: true, message: "Recorded. Work on this contract can start before the SOW is signed." };
 }
 
 export async function dismissInboxDocument(formData: FormData): Promise<void> {

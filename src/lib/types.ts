@@ -463,6 +463,14 @@ export interface Project {
   /** Why the last push to HubSpot failed, until one succeeds. */
   hubspotSyncError?: string | null;
   /**
+   * The returning-client exception to decision 4 (contract flow PR 5):
+   * when set, work may start before the SOW is executed. Optional only
+   * so the old fixtures compile; the projects table always has them.
+   */
+  sowWaivedAt?: string | null;
+  sowWaivedByUserId?: string | null;
+  sowWaiverReason?: string | null;
+  /**
    * Closed-contract revenue — the cash actually collected from the client.
    * Drives the 85/15 split engine when populated. Null while the contract
    * is open or before payment lands.
@@ -4489,6 +4497,10 @@ export interface BuildVoucher {
  *                         listing products in the cooperative store)
  *  - contributor_agreement: catch-all for contributor-side agreements
  *                         that don't fit the more specific buckets
+ *  - sow:                 a contract's executed statement of work,
+ *                         filed automatically once the client and the
+ *                         account owner have both signed it (contract
+ *                         flow PR 5). Carries projectId.
  *  - other:               anything not yet enumerated; use `notes` to
  *                         describe. Migrate to a proper type once a
  *                         pattern emerges.
@@ -4499,6 +4511,7 @@ export type AgreementType =
   | "loi"
   | "seller_agreement"
   | "contributor_agreement"
+  | "sow"
   | "other";
 
 export const AGREEMENT_TYPE_LABELS: Record<AgreementType, string> = {
@@ -4507,6 +4520,7 @@ export const AGREEMENT_TYPE_LABELS: Record<AgreementType, string> = {
   loi: "Letter of intent",
   seller_agreement: "Seller agreement",
   contributor_agreement: "Contributor agreement",
+  sow: "Statement of work",
   other: "Other",
 };
 
@@ -4635,6 +4649,10 @@ export interface Agreement {
   /** Set instead of userId when the signer is not an FM member. */
   counterpartyId: string | null;
   agreementType: AgreementType;
+  /** The contract an executed SOW governs (contract flow PR 5). */
+  projectId?: string | null;
+  /** The executed SOW version this row files. */
+  sowVersionId?: string | null;
   /** Version string for the document itself — e.g. "1.0", "2026-04",
    *  "v2-post-multisig". Lets the covenant evolve without losing the
    *  historical trail. Providers rarely surface this cleanly; the
@@ -4898,6 +4916,8 @@ export type AuditLogAction =
   | "sow.attached"
   | "sow.signed_copy_stored"
   | "sow.refreshed_from_documenso"
+  | "sow.filed_to_agreements"
+  | "contract.sow_waived"
   | "documenso_inbox.dismissed"
   // Payments hub — contributor payout rails (task #63)
   | "payout_method.added"
@@ -5064,6 +5084,8 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "sow.attached": "SOW attached to its contract from Documenso",
   "sow.signed_copy_stored": "Signed SOW copy fetched from Documenso and stored",
   "sow.refreshed_from_documenso": "SOW brought up to date with Documenso by an admin",
+  "sow.filed_to_agreements": "Executed SOW filed in the agreements registry",
+  "contract.sow_waived": "Work allowed before the SOW (returning client)",
   "documenso_inbox.dismissed": "Unassigned Documenso document set aside",
   "payout_method.added": "Payout method added",
   "payout_method.removed": "Payout method removed",

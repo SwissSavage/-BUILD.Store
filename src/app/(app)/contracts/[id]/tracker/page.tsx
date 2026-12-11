@@ -44,8 +44,74 @@ import {
 } from "@/lib/tracker-link-tokens";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { MilestoneTracker } from "@/components/MilestoneTracker";
+import {
+  clientInvoicesFor,
+  clientResolutionFor,
+} from "@/lib/readers/client-timeline";
 
 export const dynamic = "force-dynamic";
+
+/** Dollars, or a dash when there is nothing to show. */
+function currency(amount: number): string {
+  return amount.toLocaleString(undefined, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  });
+}
+
+function shortDate(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+/**
+ * Client-facing wording for invoice state.
+ *
+ * The enum values are FM's internal vocabulary and two of them read
+ * badly to the person who owes the money: "received" sounds like we
+ * received a document, and "void" sounds like something went wrong.
+ */
+const INVOICE_STATE_COPY: Record<string, string> = {
+  issued: "Issued and awaiting payment.",
+  partially_received: "Part paid.",
+  received: "Paid in full. Thank you.",
+  void: "Cancelled. No payment is due on this one.",
+  draft: "In preparation.",
+};
+
+/**
+ * What each disposition means TO THE CLIENT.
+ *
+ * The internal names describe what FM does about the margin, which is
+ * not the client's concern and in one case would read as an accusation.
+ * "stop" means nothing further is owed and nothing is being asked of
+ * them, so that is what it says.
+ */
+const RESOLUTION_COPY: Record<
+  "stop" | "rebate" | "replace",
+  { title: string; body: string }
+> = {
+  stop: {
+    title: "Closed as delivered",
+    body:
+      "The engagement is closed on the terms as billed. Nothing further is owed and nothing further is needed from you.",
+  },
+  rebate: {
+    title: "A concession was recorded",
+    body:
+      "We recorded a concession on this engagement. If it has not already reached you, it will come through on the account that was billed.",
+  },
+  replace: {
+    title: "The team changed mid-engagement",
+    body:
+      "We changed who was on this engagement before it closed. The delivery record above reflects the work as completed.",
+  },
+};
 
 export default async function ClientTrackerPage({
   params,
@@ -100,6 +166,17 @@ export default async function ClientTrackerPage({
   }
 
   const milestones = await safely(() => getMilestonesForProject(id), []);
+  // Payment and resolution alongside delivery, because a client
+  // watching a tracker wants the whole shape of the engagement and
+  // not just the part that is convenient to show. The reader draws
+  // the line on what crosses; see src/lib/readers/client-timeline.ts.
+  const clientInvoices = await safely(() => clientInvoicesFor(id), []);
+  // Named apart from the token `resolution` above, which is a
+  // different thing entirely.
+  const engagementResolution = await safely(
+    () => clientResolutionFor(id),
+    null,
+  );
   // Reader swap 2026-09-03. `milestones` above is the live table and
   // this line recomputed the same thing from the fixture, so the
   // progress bar and the milestone list underneath it were describing
@@ -242,6 +319,86 @@ export default async function ClientTrackerPage({
             </div>
           </section>
         </>
+      )}
+
+      {/*
+        ── Payment ────────────────────────────────────────────────
+        Their own numbers, which they already hold on the invoice.
+        Nothing here describes what any builder was paid or what FM
+        kept; clientInvoicesFor draws that line in the query.
+      */}
+      {clientInvoices.length > 0 && (
+        <section className="mt-12">
+          <h2 className="font-display text-2xl font-semibold">Payment</h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            What has been invoiced on this engagement and what has been
+            received against it.
+          </p>
+          <div className="mt-4 space-y-3">
+            {clientInvoices.map((inv) => {
+              const outstanding = Math.max(0, inv.total - inv.paidAmount);
+              return (
+                <Card key={inv.id}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <CardTitle className="text-base">
+                      Invoice {inv.number}
+                    </CardTitle>
+                    <span className="text-sm">
+                      {currency(inv.total)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {INVOICE_STATE_COPY[inv.status]}
+                    {inv.status === "partially_received" &&
+                      ` ${currency(inv.paidAmount)} received, ${currency(
+                        outstanding,
+                      )} outstanding.`}
+                  </p>
+                  <dl className="mt-3 grid grid-cols-3 gap-3 text-[11px]">
+                    <div>
+                      <dt className="text-ink-faint">Issued</dt>
+                      <dd className="text-ink">{shortDate(inv.issuedAt)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-ink-faint">Due</dt>
+                      <dd className="text-ink">{shortDate(inv.dueAt)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-ink-faint">Paid</dt>
+                      <dd className="text-ink">{shortDate(inv.paidAt)}</dd>
+                    </div>
+                  </dl>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/*
+        ── Resolution ─────────────────────────────────────────────
+        The recorded direction and its date. Never the reason, which
+        is written for admins and names people.
+      */}
+      {engagementResolution && (
+        <section className="mt-12">
+          <h2 className="font-display text-2xl font-semibold">
+            Resolution
+          </h2>
+          <Card className="mt-4">
+            <CardTitle className="text-base">
+              {RESOLUTION_COPY[engagementResolution.kind].title}
+            </CardTitle>
+            <p className="mt-2 text-sm text-ink-muted">
+              {RESOLUTION_COPY[engagementResolution.kind].body}
+            </p>
+            {engagementResolution.at && (
+              <p className="mt-3 text-[11px] text-ink-faint">
+                Recorded {shortDate(engagementResolution.at)}
+              </p>
+            )}
+          </Card>
+        </section>
       )}
 
       <p className="mt-8 text-xs text-ink-faint">

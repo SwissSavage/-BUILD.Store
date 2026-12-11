@@ -37,6 +37,7 @@ import { getAllUsers } from "@/lib/readers/users";
 import { getEngagementRoles, getReviewSlots, safely } from "@/lib/readers";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { sendTransactionalEmail } from "@/lib/email";
+import { reviewInviteEmail } from "@/lib/review-emails";
 import { publicName } from "@/lib/types";
 
 export interface RoundResult {
@@ -259,13 +260,21 @@ export async function openReviewRound(
     let status: "delivered" | "failed" = "delivered";
     let error: string | null = null;
     try {
+      // The words come from review-emails.ts, which is also what the
+      // configure screen previews. Writing them inline here is how a
+      // preview and a send drift apart, and a preview that drifts is
+      // worse than none: it shows an admin something reassuring and
+      // puts something else in the recipient's inbox.
+      const message = reviewInviteEmail({
+        audience: t.kind,
+        projectTitle: project.title,
+        url,
+        recipientName: t.kind === "member" ? t.name : null,
+      });
       await sendTransactionalEmail({
         to: t.email,
-        subject: `How did ${project.title} go?`,
-        text:
-          `${project.title} is wrapped, and everyone involved is being asked at the same time.\n\n` +
-          `${url}\n\n` +
-          `Scores are visible to the person rated. Who said what is not.`,
+        subject: message.subject,
+        text: message.text,
       });
     } catch (err) {
       status = "failed";

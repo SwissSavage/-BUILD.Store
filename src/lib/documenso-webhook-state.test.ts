@@ -52,3 +52,15 @@ test("statusesBelow: a completion can move a row that is sent or already viewed"
   assert.ok(!statusesBelow("rejected").includes("completed"));
   assert.ok(!statusesBelow("viewed").includes("completed"));
 });
+
+test("completionTime: the document's completion time, else now", async () => {
+  const { completionTime } = await import("./documenso-webhook-state");
+  const now = "2026-12-11T18:00:00.000Z";
+  assert.equal(completionTime("2026-12-11T16:00:00.000Z", now), "2026-12-11T16:00:00.000Z");
+  // Normalized, so Postgres receives one shape whatever Documenso sent.
+  assert.equal(completionTime("2026-12-11T16:00:00Z", now), "2026-12-11T16:00:00.000Z");
+  assert.equal(completionTime(null, now), now);
+  assert.equal(completionTime(undefined, now), now);
+  assert.equal(completionTime("", now), now);
+  assert.equal(completionTime("not a date", now), now);
+});

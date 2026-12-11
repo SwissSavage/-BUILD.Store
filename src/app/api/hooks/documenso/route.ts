@@ -67,6 +67,7 @@ import { reportSignatureOnWithdrawnDocument } from "@/lib/quote-signature-docume
 import { setQuoteVersionSignature } from "@/lib/quote-award";
 import {
   advances,
+  completionTime,
   isDocumentCompleted,
   statusesBelow,
 } from "@/lib/documenso-webhook-state";
@@ -1115,27 +1116,37 @@ export async function POST(request: Request) {
     });
   }
 
-  // 2. Look up an agreement row keyed to this envelope.
-  const [existingAgreement] = await db
+  // 2. Look up the agreement rows keyed to this envelope.
+  //
+  // Every row, not the first. A mutual NCNDA is one envelope with one
+  // agreements row per counterparty (sendNcndaForSignature), and this
+  // used to read .limit(1), so only one of them ever moved. It also
+  // never set signedAt, which is what /admin/agreements reads to decide
+  // what is still out, so a completed NCNDA stayed in the outstanding
+  // queue for good.
+  const envelopeAgreements = await db
     .select()
     .from(agreementsTable)
-    .where(eq(agreementsTable.documensoEnvelopeId, envelopeId))
-    .limit(1);
-  if (existingAgreement) {
-    const [moved] = advances(existingAgreement.signatureStatus, newStatus)
+    .where(eq(agreementsTable.documensoEnvelopeId, envelopeId));
+  if (envelopeAgreements.length > 0) {
+    const completed = normalized === "completed";
+    // The time Documenso says the document completed, so a delivery it
+    // retried hours later does not date the signature to the retry.
+    const signedAt = completed ? completionTime(target?.completedAt, now) : null;
+
+    // Forward-only across the whole envelope, guarded on "anything
+    // earlier" exactly as for an invoice.
+    const moved = envelopeAgreements.some((a) => advances(a.signatureStatus, newStatus))
       ? await db
           .update(agreementsTable)
           .set({
             signatureStatus: newStatus,
-            signatureCompletedAt:
-              normalized === "completed"
-                ? now
-                : existingAgreement.signatureCompletedAt,
+            ...(completed ? { signatureCompletedAt: now } : {}),
             updatedAt: now,
           })
           .where(
             and(
-              eq(agreementsTable.id, existingAgreement.id),
+              eq(agreementsTable.documensoEnvelopeId, envelopeId),
               or(
                 isNull(agreementsTable.signatureStatus),
                 inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
@@ -1144,45 +1155,81 @@ export async function POST(request: Request) {
           )
           .returning({ id: agreementsTable.id })
       : [];
-    if (!moved) {
+
+    // File every completed row on the envelope that has no signedAt.
+    // Only where it is still empty, so a replay replaces nothing.
+    //
+    // A separate write, not part of the one above, because that one
+    // rightly skips a row already marked completed, and such a row can
+    // still lack a signedAt: before PR 341 a single recipient signing
+    // counted as completion, and FM signs an NCNDA first, so FM's own
+    // signature could mark a row completed while the counterparty had
+    // signed nothing. This event is the whole document (the recipient-
+    // level case returned earlier), which is what makes filing it safe.
+    const filed = completed
+      ? await db
+          .update(agreementsTable)
+          .set({ signedAt, updatedAt: now })
+          .where(
+            and(
+              eq(agreementsTable.documensoEnvelopeId, envelopeId),
+              eq(agreementsTable.signatureStatus, "completed"),
+              isNull(agreementsTable.signedAt),
+            ),
+          )
+          .returning({ id: agreementsTable.id })
+      : [];
+
+    const movedIds = new Set(moved.map((r) => r.id));
+    const changed = envelopeAgreements.filter(
+      (a) => movedIds.has(a.id) || filed.some((r) => r.id === a.id),
+    );
+    if (changed.length === 0) {
       return NextResponse.json({
         received: true,
         handled: true,
         duplicate: true,
         targetKind: "agreement",
-        targetId: existingAgreement.id,
-        status: existingAgreement.signatureStatus,
+        targetId: envelopeAgreements[0].id,
+        targetIds: envelopeAgreements.map((a) => a.id),
+        status: envelopeAgreements[0].signatureStatus,
       });
     }
 
-    await logAuditEvent({
-      actorUserId: null,
-      actorRoleSnapshot: "system",
-      action: auditVerbForEvent(normalized),
-      resourceKind: "agreement",
-      resourceId: existingAgreement.id,
-      before: {
-        signatureStatus: existingAgreement.signatureStatus,
-        signatureCompletedAt: existingAgreement.signatureCompletedAt,
-      },
-      after: {
-        signatureStatus: newStatus,
-        signatureCompletedAt:
-          normalized === "completed" ? now : existingAgreement.signatureCompletedAt,
-      },
-      reason: `Documenso ${event} — envelope ${envelopeId} on agreement ${existingAgreement.id}.`,
-    });
-
-    // Fanout: notify signer + admins on completion. Skipped for
-    // non-terminal events (viewed / sent / rejected) — those change
-    // the audit trail but don't warrant an inbox ping.
-    if (normalized === "completed") {
-      await fanoutSignatureCompletedNotifications({
-        agreementId: existingAgreement.id,
-        agreementType: existingAgreement.agreementType,
-        signerUserId: existingAgreement.userId,
-        envelopeId,
+    for (const row of changed) {
+      const statusMoved = movedIds.has(row.id);
+      await logAuditEvent({
+        actorUserId: null,
+        actorRoleSnapshot: "system",
+        action: auditVerbForEvent(normalized),
+        resourceKind: "agreement",
+        resourceId: row.id,
+        before: {
+          signatureStatus: row.signatureStatus,
+          signatureCompletedAt: row.signatureCompletedAt,
+          signedAt: row.signedAt,
+        },
+        after: {
+          signatureStatus: statusMoved ? newStatus : row.signatureStatus,
+          signatureCompletedAt:
+            statusMoved && completed ? now : row.signatureCompletedAt,
+          signedAt: row.signedAt ?? signedAt,
+        },
+        reason: `Documenso ${event} — envelope ${envelopeId} on agreement ${row.id}.`,
       });
+
+      // Fanout: notify signer + admins on completion, once per row this
+      // event filed. Skipped for non-terminal events (viewed / sent /
+      // rejected); those change the audit trail but don't warrant an
+      // inbox ping.
+      if (completed) {
+        await fanoutSignatureCompletedNotifications({
+          agreementId: row.id,
+          agreementType: row.agreementType,
+          signerUserId: row.userId,
+          envelopeId,
+        });
+      }
     }
 
     return NextResponse.json({
@@ -1190,7 +1237,8 @@ export async function POST(request: Request) {
       handled: true,
       event,
       targetKind: "agreement",
-      targetId: existingAgreement.id,
+      targetId: changed[0].id,
+      targetIds: changed.map((a) => a.id),
       status: newStatus,
     });
   }

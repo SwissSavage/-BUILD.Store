@@ -43,3 +43,12 @@ test("quote client tokens are random and say nothing about the quote", () => {
   assert.match(a, /^q_[A-Za-z0-9_-]{22}$/);
   assert.notEqual(a, b);
 });
+
+test("statusesBelow: a completion can move a row that is sent or already viewed", async () => {
+  const { statusesBelow } = await import("./documenso-webhook-state");
+  assert.deepEqual(statusesBelow("completed").sort(), ["pending", "sent", "viewed"]);
+  assert.deepEqual(statusesBelow("viewed").sort(), ["pending", "sent"]);
+  // Terminal states never pull each other back.
+  assert.ok(!statusesBelow("rejected").includes("completed"));
+  assert.ok(!statusesBelow("viewed").includes("completed"));
+});

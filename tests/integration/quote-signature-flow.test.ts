@@ -37,7 +37,10 @@ const id = (p: string) => `${p}_${run}_${randomBytes(3).toString("hex")}`;
 // ── stubs at the edges ───────────────────────────────────────────
 const sentEmails: Array<{ to: string; attachments?: Array<{ content: Buffer }> }> = [];
 const uploads: Array<{ externalId: string }> = [];
+const deletedDocuments: string[] = [];
 let nextDocumentId = 9000;
+/** When set, an upload in progress waits on it: the client's window to reopen. */
+let uploadGate: Promise<void> | null = null;
 let admin: Record<string, unknown>;
 
 type Actions = typeof import("@/lib/quote-actions");
@@ -70,7 +73,14 @@ before(async () => {
       ...realDocumenso,
       createDocumentFromPdf: async (input: { externalId: string }) => {
         uploads.push({ externalId: input.externalId });
-        return { documentId: nextDocumentId++, signingUrl: "https://sign.test/doc" };
+        const documentId = nextDocumentId++;
+        const gate = uploadGate;
+        if (gate) await gate;
+        return { documentId, signingUrl: "https://sign.test/doc" };
+      },
+      deleteDocument: async (documentId: string | number) => {
+        deletedDocuments.push(String(documentId));
+        return {};
       },
     },
   });
@@ -98,6 +108,7 @@ after(async () => {
 
 beforeEach(() => {
   sentEmails.length = 0;
+  deletedDocuments.length = 0;
   uploads.length = 0;
 });
 
@@ -363,4 +374,115 @@ test("webhook: a two-signer agreement is not filed as signed after the first sig
   assert.equal(replay.duplicate, true);
   ({ rows } = await pool.query(`SELECT * FROM agreements WHERE id = $1`, [agreementId]));
   assert.equal(String(rows[0].signature_completed_at), stamped);
+});
+
+// ── PR 341 review: timing around the signing document ────────────
+async function waitFor(check: () => Promise<boolean>, what: string) {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+test("webhook: a completion that loses the race to 'viewed' still records the signature", async () => {
+  const { quoteId, token, jane } = await sentQuote();
+  await actions.approveCooperativeQuote(approveForm(token, jane));
+  const doc = String((await quoteRow(quoteId)).client_signature_documenso_id);
+
+  // Hold the row. The completion reads "sent", then blocks on its write.
+  const locker = await pool.connect();
+  await locker.query("BEGIN");
+  await locker.query(`SELECT 1 FROM cooperative_quotes WHERE id = $1 FOR UPDATE`, [quoteId]);
+  const completion = webhook("document.completed", doc, `quote:${quoteId}:signature`, "COMPLETED");
+  await waitFor(async () => {
+    const { rows } = await pool.query(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND query ILIKE 'update "cooperative_quotes"%'`,
+    );
+    return rows[0].n > 0;
+  }, "the completion to block on its write");
+  // "viewed" lands first.
+  await locker.query(
+    `UPDATE cooperative_quotes SET client_signature_document_status = 'viewed' WHERE id = $1`,
+    [quoteId],
+  );
+  await locker.query("COMMIT");
+  locker.release();
+
+  const res = await completion;
+  assert.notEqual(res.duplicate, true, "the completion was answered as a duplicate");
+  const row = await quoteRow(quoteId);
+  assert.equal(row.client_signature_document_status, "completed");
+  assert.ok(row.client_signature_document_completed_at);
+});
+
+test("a reopen during the upload: the late document is withdrawn, not written back", async () => {
+  const { quoteId, token, jane } = await sentQuote();
+  let release!: () => void;
+  uploadGate = new Promise<void>((r) => (release = r));
+  const before = uploads.length;
+  const approving = actions.approveCooperativeQuote(approveForm(token, jane));
+  try {
+    await waitFor(async () => uploads.length > before, "the upload to start");
+    await actions.undoCooperativeQuoteDecision(tokenForm(token));
+  } finally {
+    uploadGate = null;
+    release();
+  }
+  const signingUrl = await approving;
+
+  const row = await quoteRow(quoteId);
+  assert.equal(row.status, "viewed");
+  assert.equal(row.client_signature_documenso_id, null, "the reopened quote got a document id back");
+  assert.equal(row.client_signature_document_status, null);
+  assert.equal(signingUrl, null, "the client was sent to sign a withdrawn document");
+  assert.equal(deletedDocuments.length, 1, "the late document was left live");
+  assert.equal(await auditCount(quoteId, "quote.signature_document_withdrawn"), 1);
+});
+
+test("a reopen and re-approval during the upload: the first document cannot overwrite the second", async () => {
+  const { quoteId, token, jane, marco } = await sentQuote();
+  let release!: () => void;
+  uploadGate = new Promise<void>((r) => (release = r));
+  const before = uploads.length;
+  const first = actions.approveCooperativeQuote(approveForm(token, jane));
+  let secondDoc: string;
+  try {
+    await waitFor(async () => uploads.length > before, "the first upload to start");
+    await actions.undoCooperativeQuoteDecision(tokenForm(token));
+    uploadGate = null;
+    await actions.approveCooperativeQuote(approveForm(token, marco));
+    secondDoc = String((await quoteRow(quoteId)).client_signature_documenso_id);
+  } finally {
+    uploadGate = null;
+    release();
+  }
+  await first;
+  const row = await quoteRow(quoteId);
+  assert.equal(row.selected_lead_user_id, marco);
+  assert.equal(String(row.client_signature_documenso_id), secondDoc!);
+  assert.equal(deletedDocuments.length, 1, "the first approval's document was left live");
+  assert.notEqual(deletedDocuments[0], secondDoc!);
+});
+
+test("reopening withdraws the sent document; a signature on it reaches the admins", async () => {
+  const { quoteId, token, jane } = await sentQuote();
+  await actions.approveCooperativeQuote(approveForm(token, jane));
+  const doc = String((await quoteRow(quoteId)).client_signature_documenso_id);
+  await actions.undoCooperativeQuoteDecision(tokenForm(token));
+  assert.deepEqual(deletedDocuments, [doc], "the old signing document is still live");
+
+  // The client signs the old link anyway (withdrawal can fail, or race).
+  const res = await webhook("document.completed", doc, `quote:${quoteId}:signature`, "COMPLETED");
+  assert.equal(res.handled, false);
+  const row = await quoteRow(quoteId);
+  assert.equal(row.status, "viewed");
+  assert.equal(row.client_signature_document_status, null);
+  assert.equal(await auditCount(quoteId, "quote.signature_on_withdrawn_document"), 1);
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND title LIKE '%signed a withdrawn quote document%'`,
+    [admin.id],
+  );
+  assert.equal(rows[0].n, 1, "no admin was told about the signature");
 });

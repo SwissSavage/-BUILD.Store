@@ -21,6 +21,12 @@ name: Build & push image to GHCR
 on:
   push:
     branches: [main]
+  # Every pull request into main runs the typecheck, guards, unit tests
+  # and the integration suite, so a regression shows on the PR instead
+  # of on main after the merge. Nothing is built or deployed from a PR:
+  # build-and-push below only runs on a push or a manual dispatch.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -147,6 +153,9 @@ jobs:
     # Nothing is published unless the guards pass. A green image next
     # to a broken branch is worse than no image.
     needs: [typecheck, integration]
+    # Publishing and deploying are for main only. On a pull request the
+    # checks above run and this job is skipped.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

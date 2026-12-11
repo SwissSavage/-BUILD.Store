@@ -1,0 +1,283 @@
+/**
+ * The SOW record: what the app knows about a SOW that went out from
+ * Documenso, and the inbox of Documenso documents nobody has claimed.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-11, PR 3 of the contract flow)
+ *
+ * Every SOW is custom and is sent from Documenso by hand (decisions 5
+ * to 7 in docs/contract-flow-review.md). The app does not build or
+ * send it. It learns about it, attaches it to the contract, follows
+ * it to execution and keeps the signed copy.
+ *
+ * Executed means Documenso reports the whole document completed, never
+ * one recipient. The webhook already refuses a recipient-level
+ * "completed" before it reaches anything here. The account owner's
+ * countersignature is read off the recipients: FM_COUNTERSIGNER_EMAIL
+ * has to be among the signers, and a completed SOW without it says so
+ * on the contract rather than passing as executed.
+ *
+ * Shared by the webhook and the admin actions, so the two cannot come
+ * to disagree about what a status or a countersignature is.
+ * ─────────────────────────────────────────────────────────────
+ */
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { db } from "@/db/client";
+import { documensoInbox, sowVersions, type SowRecipient } from "@/db/schema";
+import {
+  downloadSignedDocument,
+  type DocumensoDocument,
+  type DocumensoEnvelope,
+} from "@/lib/documenso";
+import {
+  statusesBelow,
+  versionStatusesBelow,
+  versionStatusFor,
+  type VersionSignatureStatus,
+} from "@/lib/documenso-webhook-state";
+import { countersignerEmail } from "@/lib/countersigner";
+import type { SignatureStatus } from "@/lib/types";
+
+/**
+ * externalId prefixes the app sets on documents it sends itself. A
+ * document carrying one belongs to that flow and never lands in the
+ * inbox, even when its row is missing: that is a fault in the flow,
+ * not unclaimed paperwork.
+ */
+const APP_EXTERNAL_ID_PREFIXES = ["agreement:", "invoice:", "invite:", "quote:"];
+
+export function isAppDocument(externalId: string | null | undefined): boolean {
+  const id = String(externalId ?? "").trim();
+  return APP_EXTERNAL_ID_PREFIXES.some((p) => id.startsWith(p));
+}
+
+/**
+ * The Documenso document id in what an admin pasted: the bare number,
+ * or a link whose path holds /documents/<number>. Documenso's own links
+ * look like https://<host>/t/<team>/documents/123 or /documents/123.
+ * Anything else is refused rather than guessed at.
+ */
+export function parseDocumensoRef(raw: string): string | null {
+  const text = raw.trim();
+  if (/^\d{1,12}$/.test(text)) return text;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const match = url.pathname.match(/\/documents\/(\d{1,12})(?:\/|$)/);
+  return match ? match[1] : null;
+}
+
+type RecipientSource =
+  | Pick<DocumensoEnvelope, "recipients" | "Recipient">
+  | Pick<DocumensoDocument, "recipients">
+  | undefined;
+
+/** Recipients as the app keeps them, from a webhook payload or a document. */
+export function recipientsOf(source: RecipientSource): SowRecipient[] {
+  const raw =
+    (source as { recipients?: unknown[] } | undefined)?.recipients ??
+    (source as { Recipient?: unknown[] } | undefined)?.Recipient ??
+    [];
+  return (raw as Array<Record<string, unknown>>)
+    .filter((r) => typeof r?.email === "string" && r.email)
+    .map((r) => ({
+      email: String(r.email).trim().toLowerCase(),
+      name: typeof r.name === "string" && r.name ? r.name : null,
+      role: typeof r.role === "string" ? r.role : null,
+      signingStatus: typeof r.signingStatus === "string" ? r.signingStatus : null,
+      signedAt: typeof r.signedAt === "string" ? r.signedAt : null,
+    }));
+}
+
+/** The account owner, who countersigns for FM (decision 1). */
+export function accountOwnerEmail(): string {
+  return countersignerEmail({ email: null }).trim().toLowerCase();
+}
+
+/**
+ * When the account owner signed, read off the recipients. Null when
+ * they are not on the document or have not signed it.
+ */
+export function countersignedAt(
+  recipients: SowRecipient[],
+  fallback: string,
+): string | null {
+  const owner = accountOwnerEmail();
+  const r = recipients.find((x) => x.email === owner);
+  if (!r || String(r.signingStatus ?? "").toUpperCase() !== "SIGNED") return null;
+  return r.signedAt ?? fallback;
+}
+
+/** A document's state, read at attach time, in the version vocabulary. */
+export function versionStatusOfDocument(
+  doc: Pick<DocumensoDocument, "status" | "recipients">,
+): VersionSignatureStatus {
+  switch (String(doc.status ?? "").toUpperCase()) {
+    case "COMPLETED":
+      return "signed";
+    case "REJECTED":
+      return "declined";
+    case "CANCELLED":
+      return "voided";
+    case "PENDING":
+      return (doc.recipients ?? []).some(
+        (r) => String(r.readStatus ?? "").toUpperCase() === "OPENED",
+      )
+        ? "viewed"
+        : "sent";
+    default:
+      return "draft";
+  }
+}
+
+/**
+ * Record or advance an unclaimed document in the inbox. The status
+ * moves forward only, for the same reason every Documenso write does:
+ * deliveries retry and arrive out of order. The recipients move with
+ * it, so a late "viewed" cannot put back a list from before the
+ * signatures.
+ */
+export async function recordInboxDocument(input: {
+  documensoId: string;
+  target: DocumensoEnvelope | undefined;
+  next: SignatureStatus;
+  event: string;
+  now: string;
+}): Promise<void> {
+  const { documensoId, target, next, event, now } = input;
+  const title = typeof target?.title === "string" && target.title ? target.title : null;
+  const recipients = recipientsOf(target);
+  const below = statusesBelow(next);
+  const advancing = sql`${documensoInbox.status} in (${sql.join(
+    below.map((s) => sql`${s}`),
+    sql`, `,
+  )})`;
+  await db
+    .insert(documensoInbox)
+    .values({
+      documensoId,
+      title,
+      externalId: target?.externalId ? String(target.externalId) : null,
+      recipients,
+      status: next === "pending" ? "sent" : next,
+      lastEvent: event,
+      firstSeenAt: now,
+      lastEventAt: now,
+      completedAt: next === "completed" ? (target?.completedAt ?? now) : null,
+    })
+    .onConflictDoUpdate({
+      target: documensoInbox.documensoId,
+      set: {
+        title: sql`coalesce(excluded.title, ${documensoInbox.title})`,
+        lastEvent: event,
+        lastEventAt: now,
+        status: sql`case when ${advancing} then excluded.status else ${documensoInbox.status} end`,
+        recipients: sql`case when ${advancing} and jsonb_array_length(excluded.recipients) > 0 then excluded.recipients else ${documensoInbox.recipients} end`,
+        completedAt: sql`coalesce(${documensoInbox.completedAt}, excluded.completed_at)`,
+      },
+    });
+}
+
+/** Most a signed SOW may weigh. Documenso's own upload cap is lower. */
+const MAX_SIGNED_PDF_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Fetch a completed document's signed PDF. Never throws: Documenso
+ * serves the download only from S3 storage, so a failure can be a
+ * standing condition and the caller records why.
+ */
+export async function fetchSignedPdf(
+  documensoId: string,
+): Promise<{ ok: true; base64: string; bytes: number } | { ok: false; error: string }> {
+  try {
+    const { downloadUrl } = await downloadSignedDocument(documensoId);
+    if (!downloadUrl) {
+      return { ok: false, error: "Documenso returned no download link." };
+    }
+    const res = await fetch(downloadUrl);
+    if (!res.ok) {
+      return { ok: false, error: `The download link answered ${res.status}.` };
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_SIGNED_PDF_BYTES) {
+      return { ok: false, error: `The signed PDF is ${buf.length} bytes, over the limit.` };
+    }
+    if (buf.subarray(0, 5).toString("latin1") !== "%PDF-") {
+      return { ok: false, error: "The download was not a PDF." };
+    }
+    return { ok: true, base64: buf.toString("base64"), bytes: buf.length };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Store the signed copy on a version that does not have one yet, or
+ * the reason it could not be fetched. A stored copy is never replaced:
+ * it is the record of what was signed.
+ */
+export async function storeSignedCopy(
+  versionId: string,
+  documensoId: string,
+): Promise<{ stored: boolean; error: string | null }> {
+  const got = await fetchSignedPdf(documensoId);
+  if (got.ok) {
+    const [row] = await db
+      .update(sowVersions)
+      .set({ pdfBase64: got.base64, pdfBytes: got.bytes, pdfFetchError: null })
+      .where(and(eq(sowVersions.id, versionId), isNull(sowVersions.pdfBase64)))
+      .returning({ id: sowVersions.id });
+    return { stored: Boolean(row), error: null };
+  }
+  await db
+    .update(sowVersions)
+    .set({ pdfFetchError: got.error })
+    .where(and(eq(sowVersions.id, versionId), isNull(sowVersions.pdfBase64)));
+  return { stored: false, error: got.error };
+}
+
+/**
+ * Apply a webhook event to the SOW version holding this document.
+ * Returns whether the row moved; a replay or a late event does not.
+ */
+export async function trackSowVersion(input: {
+  versionId: string;
+  next: SignatureStatus;
+  target: DocumensoEnvelope | undefined;
+  /** Recipients from a fresh read, when the payload carried none. */
+  fetchedRecipients?: SowRecipient[];
+  now: string;
+}): Promise<VersionSignatureStatus | null> {
+  const { versionId, next, target, now } = input;
+  const status = versionStatusFor(next);
+  const fromPayload = recipientsOf(target);
+  const recipients = fromPayload.length > 0 ? fromPayload : (input.fetchedRecipients ?? []);
+
+  const set: Partial<typeof sowVersions.$inferInsert> = { signatureStatus: status };
+  if (recipients.length > 0) set.recipients = recipients;
+  if (status === "signed") {
+    set.signedAt = target?.completedAt ?? now;
+    set.countersignedAt = countersignedAt(recipients, now);
+  }
+  const [moved] = await db
+    .update(sowVersions)
+    .set({
+      ...set,
+      sentAt: sql`coalesce(${sowVersions.sentAt}, ${now})`,
+    })
+    .where(
+      and(
+        eq(sowVersions.id, versionId),
+        inArray(sowVersions.signatureStatus, versionStatusesBelow(status)),
+      ),
+    )
+    .returning({ id: sowVersions.id });
+  return moved ? status : null;
+}

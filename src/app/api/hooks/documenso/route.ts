@@ -47,6 +47,8 @@ import {
   users as usersTable,
   cooperativeQuotes as cooperativeQuotesTable,
   projects as projectsTable,
+  sowVersions as sowVersionsTable,
+  type SowRecipient,
 } from "@/db/schema";
 import { updateHubspotDealStage } from "@/lib/crm-stub";
 import {
@@ -65,6 +67,13 @@ import {
   statusesBelow,
 } from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
+import {
+  isAppDocument,
+  recipientsOf,
+  recordInboxDocument,
+  storeSignedCopy,
+  trackSowVersion,
+} from "@/lib/sow-documents";
 import { notify } from "@/lib/writers/notifications";
 import { upsertCounterparty } from "@/lib/writers/counterparties";
 import type {
@@ -815,6 +824,85 @@ export async function POST(request: Request) {
     }
   }
 
+  // 0c. A SOW attached to a contract (PR 3). Found by the document id
+  //     the attach stored, never by externalId: a SOW sent by hand from
+  //     Documenso carries none. "completed" here is already the whole
+  //     document, because the recipient-level case returned above.
+  const [sowVersion] = await db
+    .select({
+      id: sowVersionsTable.id,
+      sowId: sowVersionsTable.sowId,
+      signatureStatus: sowVersionsTable.signatureStatus,
+    })
+    .from(sowVersionsTable)
+    .where(eq(sowVersionsTable.documensoId, envelopeId))
+    .limit(1);
+  if (sowVersion) {
+    // The countersignature is read off the recipients. When the payload
+    // carries none, read them from the document itself.
+    let fetchedRecipients: SowRecipient[] | undefined;
+    if (newStatus === "completed" && recipientsOf(target).length === 0) {
+      try {
+        fetchedRecipients = recipientsOf(await getDocument(envelopeId));
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[documenso webhook] SOW ${envelopeId} completed with no recipients and the document read failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    const moved = await trackSowVersion({
+      versionId: sowVersion.id,
+      next: newStatus,
+      target,
+      fetchedRecipients,
+      now,
+    });
+    if (!moved) {
+      return NextResponse.json({
+        received: true,
+        handled: true,
+        duplicate: true,
+        targetKind: "sow_version",
+        targetId: sowVersion.id,
+      });
+    }
+    await logAuditEvent({
+      actorUserId: null,
+      actorRoleSnapshot: "system",
+      action: auditVerbForEvent(normalized),
+      resourceKind: "sow_version",
+      resourceId: sowVersion.id,
+      before: { signatureStatus: sowVersion.signatureStatus },
+      after: { signatureStatus: moved, envelopeId },
+      reason: `Documenso ${event} on SOW document ${envelopeId}.`,
+    });
+    let signedCopy: { stored: boolean; error: string | null } | null = null;
+    if (moved === "signed") {
+      signedCopy = await storeSignedCopy(sowVersion.id, envelopeId);
+      if (signedCopy.stored) {
+        await logAuditEvent({
+          actorUserId: null,
+          actorRoleSnapshot: "system",
+          action: "sow.signed_copy_stored",
+          resourceKind: "sow_version",
+          resourceId: sowVersion.id,
+          after: { envelopeId },
+          reason: `Signed copy of SOW document ${envelopeId} stored on completion.`,
+        });
+      }
+    }
+    return NextResponse.json({
+      received: true,
+      handled: true,
+      event,
+      targetKind: "sow_version",
+      targetId: sowVersion.id,
+      status: moved,
+      signedCopyStored: signedCopy?.stored ?? null,
+    });
+  }
+
   // 1. Look up an invoice row keyed to this envelope.
   const [invoice] = await db
     .select()
@@ -975,6 +1063,28 @@ export async function POST(request: Request) {
   //    NOT create the Agreement row at send time; the row is inserted
   //    here on the first `completed` event. Requires metadata on the
   //    envelope (userId + agreementType) that was set at send time.
+  // A document the app did not send and nobody has attached yet: a SOW
+  // sent by hand from Documenso, or any other paperwork. It waits in
+  // the inbox on /admin/agreements instead of being dropped (PR 3).
+  // Documents carrying one of the app's own externalIds stay out: a
+  // missing row there is a fault in that flow, not unclaimed paperwork.
+  if (!isAppDocument(externalIdRaw)) {
+    await recordInboxDocument({
+      documensoId: envelopeId,
+      target,
+      next: newStatus,
+      event: String(event),
+      now,
+    });
+    return NextResponse.json({
+      received: true,
+      handled: true,
+      event,
+      targetKind: "documenso_inbox",
+      targetId: envelopeId,
+    });
+  }
+
   if (normalized !== "completed") {
     // Non-terminal events for envelopes we don't track yet (e.g.
     // envelope.viewed on an LOI before it completes) are acknowledged
@@ -1002,18 +1112,8 @@ export async function POST(request: Request) {
   // receipts landed via the invoice-row lookup path above, so if we're
   // here we're either an LOI (auto-create Agreement row) or an NCNDA
   // whose Agreement row is created inline against the primary signer.
-  const externalId = String(target?.externalId ?? "").trim();
-  if (!externalId) {
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[documenso webhook] completed document ${envelopeId} has no externalId. Cannot auto-create the FM-side row. Log manually via /admin/agreements.`,
-    );
-    return NextResponse.json({
-      received: true,
-      handled: false,
-      reason: "missing externalId on document",
-    });
-  }
+  // Past the inbox check, externalId carries one of the app's prefixes.
+  const externalId = externalIdRaw;
   const parts = externalId.split(":");
   const kind = parts[0]; // "agreement" or "invoice"
   if (kind !== "agreement") {

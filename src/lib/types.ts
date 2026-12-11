@@ -4886,6 +4886,10 @@ export type AuditLogAction =
   // Client SOW dual-envelope dispatch (task #45)
   | "sow.dispatched"
   | "sow.dispatch_failed"
+  // A SOW sent from Documenso, attached to its contract (PR 3)
+  | "sow.attached"
+  | "sow.signed_copy_stored"
+  | "documenso_inbox.dismissed"
   // Payments hub — contributor payout rails (task #63)
   | "payout_method.added"
   | "payout_method.removed"
@@ -5048,6 +5052,9 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
     "Builder added to an RFP without a bid",
   "sow.dispatched": "SOW dual-envelope dispatched (client + talent)",
   "sow.dispatch_failed": "SOW dual-envelope dispatch failed",
+  "sow.attached": "SOW attached to its contract from Documenso",
+  "sow.signed_copy_stored": "Signed SOW copy fetched from Documenso and stored",
+  "documenso_inbox.dismissed": "Unassigned Documenso document set aside",
   "payout_method.added": "Payout method added",
   "payout_method.removed": "Payout method removed",
   "payout_method.default_changed": "Default payout method changed",
@@ -5089,7 +5096,10 @@ export type AuditLogResourceKind =
   | "config"
   // Payments hub (task #63)
   | "payout_method"
-  | "revenue_split";
+  | "revenue_split"
+  // A SOW version, and an unclaimed Documenso document (PR 3)
+  | "sow_version"
+  | "documenso_inbox";
 
 /**
  * Append-only audit log entry.

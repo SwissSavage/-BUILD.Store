@@ -64,11 +64,141 @@ import { AdminOwnerField } from "@/components/AdminOwnerField";
 import { EngagementRolePicker } from "@/components/EngagementRolePicker";
 import { getEngagementRoles } from "@/lib/readers";
 import { MilestoneProgress } from "@/components/MilestoneProgress";
+import { StatusPill, type StatusTone } from "@/components/StatusPill";
+import { AttachSowForm } from "@/components/AttachSowForm";
+import { getOpenInboxDocuments, getSowVersionsForProject, type SowVersionRow } from "@/lib/readers/sows";
+import { refetchSowSignedCopy } from "@/lib/sow-actions";
+import { accountOwnerEmail } from "@/lib/sow-documents";
 
 export const dynamic = "force-dynamic";
 
 const usd = (n: number) =>
   n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+const SOW_STATUS: Record<SowVersionRow["signatureStatus"], { tone: StatusTone; word: string }> = {
+  draft: { tone: "neutral", word: "Draft in Documenso" },
+  sent: { tone: "waiting", word: "Out for signature" },
+  viewed: { tone: "waiting", word: "Opened, not signed" },
+  signed: { tone: "good", word: "Executed" },
+  declined: { tone: "bad", word: "Declined" },
+  voided: { tone: "bad", word: "Cancelled in Documenso" },
+};
+
+const shortDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+
+/**
+ * The SOW, attached from Documenso (PR 3). Executed means Documenso
+ * reported the whole document completed AND the account owner is among
+ * the signers. A completed document without the owner says so rather
+ * than passing as done.
+ */
+function SowStage({
+  projectId,
+  versions,
+  inbox,
+}: {
+  projectId: string;
+  versions: SowVersionRow[];
+  inbox: Array<{ documensoId: string; title: string | null }>;
+}) {
+  const current = versions.find((v) => !v.supersededAt) ?? null;
+  const earlier = versions.filter((v) => v !== current);
+  const owner = accountOwnerEmail();
+  const executed = current?.signatureStatus === "signed" && Boolean(current.countersignedAt);
+  const ownerMissing = current?.signatureStatus === "signed" && !current.countersignedAt;
+
+  return (
+    <Stage
+      n={1}
+      title="Statement of work"
+      done={executed}
+      detail={
+        current
+          ? `v${current.versionNumber}: ${current.title ?? "Untitled"} (Documenso ${current.documensoId})`
+          : "No SOW attached. It is written and sent from Documenso, then attached here, so the contract holds the record of what was signed."
+      }
+    >
+      {current && (
+        <div className="space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill tone={SOW_STATUS[current.signatureStatus].tone}>
+              {SOW_STATUS[current.signatureStatus].word}
+            </StatusPill>
+            {current.signedAt && (
+              <span className="text-ink-muted">Completed {shortDate(current.signedAt)}</span>
+            )}
+          </div>
+          {ownerMissing && (
+            <p className="rounded-lg border border-[var(--fm-red-text)]/40 px-3 py-2 text-ink">
+              Documenso reports it completed, but the account owner ({owner}) is not
+              among the signers. It is not executed until FM countersigns.
+            </p>
+          )}
+          {current.recipients.length > 0 && (
+            <ul className="space-y-0.5 text-ink-muted">
+              {current.recipients.map((r) => (
+                <li key={r.email}>
+                  {r.name ?? r.email}
+                  {r.email === owner ? " (account owner)" : ""}:{" "}
+                  {String(r.signingStatus ?? "").toUpperCase() === "SIGNED"
+                    ? `signed${r.signedAt ? ` ${shortDate(r.signedAt)}` : ""}`
+                    : String(r.signingStatus ?? "").toUpperCase() === "REJECTED"
+                      ? "declined"
+                      : r.role === "CC" || r.role === "VIEWER"
+                        ? "copied"
+                        : "not signed yet"}
+                </li>
+              ))}
+            </ul>
+          )}
+          {current.signatureStatus === "signed" &&
+            (current.hasSignedCopy ? (
+              <a
+                href={`/api/admin/sow-versions/${encodeURIComponent(current.id)}/signed-copy`}
+                className="text-brand-magentaText hover:underline"
+              >
+                Signed copy (PDF) ↓
+              </a>
+            ) : (
+              <form action={refetchSowSignedCopy} className="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="versionId" value={current.id} />
+                <span className="text-ink">
+                  No signed copy stored
+                  {current.pdfFetchError ? `: ${current.pdfFetchError}` : "."}
+                </span>
+                <button
+                  type="submit"
+                  className="rounded-full border border-[var(--surface-border)] px-3 py-1 hover:border-brand-magenta hover:text-brand-magentaText"
+                >
+                  Fetch it again
+                </button>
+              </form>
+            ))}
+          {earlier.length > 0 && (
+            <details className="text-ink-muted">
+              <summary className="cursor-pointer">
+                {earlier.length} earlier {earlier.length === 1 ? "version" : "versions"}, kept on the record
+              </summary>
+              <ul className="mt-1 space-y-0.5">
+                {earlier.map((v) => (
+                  <li key={v.id}>
+                    v{v.versionNumber}: {v.title ?? "Untitled"} (Documenso {v.documensoId}),{" "}
+                    {SOW_STATUS[v.signatureStatus].word.toLowerCase()}, replaced {shortDate(v.supersededAt)}
+                    {v.changeNote ? `. ${v.changeNote}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+      <div className={current ? "mt-4 border-t border-[var(--surface-border)] pt-3" : undefined}>
+        <AttachSowForm projectId={projectId} inbox={inbox} replacing={Boolean(current)} />
+      </div>
+    </Stage>
+  );
+}
 
 /**
  * One stage of the engagement.
@@ -164,6 +294,8 @@ export default async function ContractHubPage({
     portfolio,
     milestones,
     statements,
+    sowVersions,
+    inbox,
   ] = await Promise.all([
     safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
     safely(() => getEngagementRoles(id), new Map<string, string[]>()),
@@ -210,6 +342,8 @@ export default async function ContractHubPage({
     ),
     safely(() => getMilestonesForProject(id), []),
     safely(() => getRemittancesForContract(id), []),
+    safely(() => getSowVersionsForProject(id), [] as SowVersionRow[]),
+    safely(() => getOpenInboxDocuments(), []),
   ]);
 
     // The 12% executive pool is a share of revenue, not a platform
@@ -249,6 +383,12 @@ export default async function ContractHubPage({
   if (!hasRevenue) settleBlockers.push("revenue to land on the ledger");
   if (!hasAttribution) settleBlockers.push("attribution entries");
 
+  // Executed means Documenso completed the SOW and the account owner
+  // signed it. The same test SowStage applies.
+  const currentSow = sowVersions.find((v) => !v.supersededAt);
+  const sowExecuted =
+    currentSow?.signatureStatus === "signed" && Boolean(currentSow.countersignedAt);
+
   const stage = isSettled
     ? "Settled"
     : hasRevenue
@@ -256,7 +396,9 @@ export default async function ContractHubPage({
       : project.status === "completed"
         ? "Delivered, unbilled"
         : project.status === "awarded"
-          ? "Awarded, awaiting SOW"
+          ? sowExecuted
+            ? "Awarded, SOW executed"
+            : "Awarded, awaiting SOW"
           : project.status === "open"
             ? "Open for bids"
             : project.engagementState === "awaiting_talent"
@@ -312,8 +454,14 @@ export default async function ContractHubPage({
       </p>
 
       <div className="mt-8 space-y-4">
+        <SowStage
+          projectId={project.id}
+          versions={sowVersions}
+          inbox={inbox.map((d) => ({ documensoId: d.documensoId, title: d.title }))}
+        />
+
         <Stage
-          n={1}
+          n={2}
           title="Executive share"
           done={hasOwners}
           detail={
@@ -388,7 +536,7 @@ export default async function ContractHubPage({
         </Stage>
 
         <Stage
-          n={2}
+          n={3}
           title="Delivery"
           done={milestones.length > 0 && completedMilestones === milestones.length}
           detail={
@@ -408,7 +556,7 @@ export default async function ContractHubPage({
         </Stage>
 
         <Stage
-          n={3}
+          n={4}
           title="Attribution"
           done={hasAttribution}
           detail={
@@ -421,7 +569,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={4}
+          n={5}
           title="Revenue"
           done={hasRevenue}
           detail={
@@ -434,7 +582,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={5}
+          n={6}
           title="Settlement"
           done={isSettled}
           blockedBy={isSettled ? undefined : settleBlockers}
@@ -448,7 +596,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={6}
+          n={7}
           title="Vouchers"
           done={vouchers.length > 0}
           detail={
@@ -461,7 +609,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={7}
+          n={8}
           title="Payout statements"
           done={statements.length > 0 && confirmed === statements.length}
           blockedBy={isSettled ? undefined : ["settlement"]}
@@ -479,7 +627,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={8}
+          n={9}
           title="Reviews"
           done={feedback.length > 0}
           detail={
@@ -505,7 +653,7 @@ export default async function ContractHubPage({
         />
 
         <Stage
-          n={9}
+          n={10}
           title="Portfolio"
           done={entry?.state === "published"}
           blockedBy={

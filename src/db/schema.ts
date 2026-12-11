@@ -634,6 +634,16 @@ export const sows = pgTable("sows", {
   updatedAt: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull(),
 });
 
+/** A Documenso recipient as the app keeps it on a SOW or inbox row. */
+export type SowRecipient = {
+  email: string;
+  name: string | null;
+  role: string | null;
+  /** NOT_SIGNED | SIGNED | REJECTED, as Documenso reports it. */
+  signingStatus: string | null;
+  signedAt: string | null;
+};
+
 /**
  * One row per version. A superseded version is never edited and never
  * deleted, so "what did they actually sign" has an answer years later.
@@ -679,10 +689,51 @@ export const sowVersions = pgTable("sow_versions", {
   supersededAt: timestamp("superseded_at", { mode: "string", withTimezone: true }),
   /** Why a new version was cut. Admin-written. */
   changeNote: text("change_note"),
+  /** The document's title as Documenso has it (imported versions). */
+  title: text("title"),
+  /** Who the document went to and how far each got, as Documenso last
+   *  reported it. */
+  recipients: jsonb("recipients").$type<SowRecipient[]>().notNull().default([]),
+  /** When the account owner (FM_COUNTERSIGNER_EMAIL) signed. Null while
+   *  they have not, which a completed document should never leave. */
+  countersignedAt: timestamp("countersigned_at", { mode: "string", withTimezone: true }),
+  /** Why the signed PDF is not stored, when it is not. Documenso serves
+   *  it only from S3 storage, so this can be a standing condition. */
+  pdfFetchError: text("pdf_fetch_error"),
   createdByUserId: text("created_by_user_id").references(() => users.id, {
     onDelete: "set null",
   }),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
+});
+
+/**
+ * Documenso documents the webhook saw and could not match to anything
+ * the app sent: a SOW sent by hand, or any other paperwork. An admin
+ * attaches one to a contract or sets it aside. Migration 0062.
+ */
+export const documensoInbox = pgTable("documenso_inbox", {
+  documensoId: text("documenso_id").primaryKey(),
+  title: text("title"),
+  externalId: text("external_id"),
+  recipients: jsonb("recipients").$type<SowRecipient[]>().notNull().default([]),
+  /** sent | viewed | completed | rejected | voided. Forward only. */
+  status: text("status", {
+    enum: ["sent", "viewed", "completed", "rejected", "voided"],
+  })
+    .notNull()
+    .default("sent"),
+  lastEvent: text("last_event"),
+  firstSeenAt: timestamp("first_seen_at", { mode: "string", withTimezone: true }).notNull(),
+  lastEventAt: timestamp("last_event_at", { mode: "string", withTimezone: true }).notNull(),
+  completedAt: timestamp("completed_at", { mode: "string", withTimezone: true }),
+  attachedSowVersionId: text("attached_sow_version_id").references(() => sowVersions.id, {
+    onDelete: "set null",
+  }),
+  attachedAt: timestamp("attached_at", { mode: "string", withTimezone: true }),
+  dismissedAt: timestamp("dismissed_at", { mode: "string", withTimezone: true }),
+  dismissedByUserId: text("dismissed_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
 });
 
 export const cooperativeQuotes = pgTable("cooperative_quotes", {

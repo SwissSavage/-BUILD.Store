@@ -59,6 +59,10 @@ import { notify } from "@/lib/writers/notifications";
 import { getUserById } from "@/lib/readers/users";
 import { publicName } from "@/lib/types";
 import type { ProposedBuilder } from "@/lib/types";
+import {
+  versionStatusesBelow,
+  type VersionSignatureStatus,
+} from "@/lib/documenso-webhook-state";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
@@ -369,32 +373,6 @@ export async function unwindQuoteAwardInTx(
     })
     .where(eq(cooperativeQuoteVersions.id, version.id));
   return record;
-}
-
-type VersionSignatureStatus =
-  | "draft"
-  | "sent"
-  | "viewed"
-  | "signed"
-  | "declined"
-  | "voided";
-
-const VERSION_STATUS_RANK: Record<VersionSignatureStatus, number> = {
-  draft: 0,
-  sent: 1,
-  viewed: 2,
-  signed: 3,
-  declined: 3,
-  voided: 3,
-};
-
-/** Statuses a version may hold for `next` to move it forward. */
-function versionStatusesBelow(
-  next: VersionSignatureStatus,
-): VersionSignatureStatus[] {
-  return (Object.keys(VERSION_STATUS_RANK) as VersionSignatureStatus[]).filter(
-    (s) => VERSION_STATUS_RANK[s] < VERSION_STATUS_RANK[next],
-  );
 }
 
 /**

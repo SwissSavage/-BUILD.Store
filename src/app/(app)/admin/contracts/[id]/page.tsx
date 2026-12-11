@@ -69,6 +69,7 @@ import { AttachSowForm } from "@/components/AttachSowForm";
 import { getOpenInboxDocuments, getSowVersionsForProject, type SowVersionRow } from "@/lib/readers/sows";
 import { refetchSowSignedCopy } from "@/lib/sow-actions";
 import { SowRefreshButton } from "@/components/SowRefreshButton";
+import { HubspotWinRetryButton } from "@/components/HubspotWinRetryButton";
 import { accountOwnerEmail } from "@/lib/sow-documents";
 
 export const dynamic = "force-dynamic";
@@ -98,10 +99,13 @@ function SowStage({
   projectId,
   versions,
   inbox,
+  hubspotOwed,
 }: {
   projectId: string;
   versions: SowVersionRow[];
   inbox: Array<{ documensoId: string; title: string | null }>;
+  /** The deal is won here and HubSpot has not accepted it yet. */
+  hubspotOwed: { error: string | null } | null;
 }) {
   const current = versions.find((v) => !v.supersededAt) ?? null;
   const earlier = versions.filter((v) => v !== current);
@@ -191,6 +195,15 @@ function SowStage({
               needed: reads the document and brings this version up to
               it, forward only (PR 352 review). */}
           {!executed && <SowRefreshButton versionId={current.id} />}
+          {executed && hubspotOwed && (
+            <div className="space-y-1 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2">
+              <p>
+                The SOW is executed, but HubSpot has not moved the deal to
+                closed won yet.{hubspotOwed.error ? ` ${hubspotOwed.error}` : ""}
+              </p>
+              <HubspotWinRetryButton projectId={projectId} />
+            </div>
+          )}
           {earlier.length > 0 && (
             <details className="text-ink-muted">
               <summary className="cursor-pointer">
@@ -474,6 +487,13 @@ export default async function ContractHubPage({
           projectId={project.id}
           versions={sowVersions}
           inbox={inbox.map((d) => ({ documensoId: d.documensoId, title: d.title }))}
+          hubspotOwed={
+            project.hubspotStage === "closed_won" &&
+            project.hubspotDealId &&
+            !project.hubspotWonSyncedAt
+              ? { error: project.hubspotSyncError ?? null }
+              : null
+          }
         />
 
         <Stage

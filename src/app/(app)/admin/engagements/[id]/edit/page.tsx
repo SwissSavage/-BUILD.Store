@@ -91,7 +91,7 @@ export default async function EditEngagementPage({
           title={project.title}
           scope={shown.scope}
           basis={shown.basis}
-          clientRate={String(Number(project.engagementRate ?? 0))}
+          clientRate={String(Number(pending?.clientRate ?? project.engagementRate ?? 0))}
           payout={String(shown.baseAmount + (shown.bonusAmount ?? 0))}
           ceilingHours={shown.ceilingHours === null ? null : String(shown.ceilingHours)}
           state={project.engagementState as "awaiting_talent" | "accepted"}

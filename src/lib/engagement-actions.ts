@@ -73,6 +73,7 @@ import {
   type EngagementLink,
 } from "@/lib/engagement-references";
 import { publicName, type Industry } from "@/lib/types";
+import { pushDealWon } from "@/lib/sow-documents";
 import {
   builderTermChanges,
   editedRateProblem,
@@ -443,6 +444,7 @@ export async function composeEngagement(
       projectId,
       version: 1,
       ...termsRowValues(offered),
+      clientRate: basis === "hourly" ? String(clientRate) : String(typedClientRate),
       status: "pending",
       proposedAt: now,
       proposedByUserId: admin.id,
@@ -643,9 +645,16 @@ export async function decideEngagementTerms(
         );
       const { title: _name, ...inForce } = termsProjectValues(terms);
       void _name; // the name is not a term; an admin's rename stands
+      // The client rate arrives with the basis it prices (PR 354
+      // review), never before it.
       await tx
         .update(projects)
-        .set({ ...inForce, engagementDecidedAt: now, updatedAt: now })
+        .set({
+          ...inForce,
+          ...(pending.clientRate !== null ? { engagementRate: pending.clientRate } : {}),
+          engagementDecidedAt: now,
+          updatedAt: now,
+        })
         .where(eq(projects.id, projectId));
     } else if (decision === "accept") {
       await tx
@@ -878,9 +887,16 @@ export async function createMissingEngagementDeal(
     };
   }
 
+  // Opened at closed won only when the SOW is already executed, and
+  // then HubSpot has the win from the start (PR 354 review).
+  const createdWon = project.hubspotStage === "closed_won";
   await db
     .update(projects)
-    .set({ hubspotDealId: dealId, updatedAt: new Date().toISOString() })
+    .set({
+      hubspotDealId: dealId,
+      ...(createdWon ? { hubspotWonSyncedAt: new Date().toISOString(), hubspotSyncError: null } : {}),
+      updatedAt: new Date().toISOString(),
+    })
     .where(eq(projects.id, projectId));
 
   await logAuditEvent({
@@ -989,6 +1005,9 @@ export async function linkExistingEngagementDeal(
     .update(projects)
     .set({ hubspotDealId: dealId, updatedAt: new Date().toISOString() })
     .where(eq(projects.id, projectId));
+  // A deal linked after the SOW was executed is moved to closed won
+  // like any other (PR 354 review).
+  await pushDealWon(projectId);
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -1169,6 +1188,9 @@ export async function updateEngagement(
     .limit(1);
   const shown = pendingNow ? termsOfRow(pendingNow) : termsOfProject(project);
   const shownPayout = shown.baseAmount + (shown.bonusAmount ?? 0);
+  // The client rate that goes with those terms. It travels on the terms
+  // row because it prices the basis there (PR 354 review).
+  const shownRate = Number(pendingNow?.clientRate ?? project.engagementRate ?? 0);
 
   const payout = payoutRaw === "" ? shownPayout : Number(payoutRaw.replace(/[$,\s]/g, ""));
   // Their guaranteed part is their own ask, agreed at compose. An edit
@@ -1182,7 +1204,7 @@ export async function updateEngagement(
   const bonus = Math.max(0, Math.round((payout - base) * 100) / 100);
 
   const rateOrPayMoved =
-    clientRate !== Number(project.engagementRate ?? 0) ||
+    clientRate !== shownRate ||
     payout !== shownPayout ||
     basis !== shown.basis;
   if (rateOrPayMoved) {
@@ -1260,17 +1282,32 @@ export async function updateEngagement(
         projectId,
         version,
         ...termsRowValues(next),
+        clientRate: String(clientRate),
         status: "pending",
         proposedAt: now,
         proposedByUserId: admin.id,
       });
       return version;
     };
+    // The Builder never sees the client rate, so a rate-only change to
+    // terms already waiting on them updates that row rather than asking
+    // them again. The audit log keeps the before and after.
+    const repriceWaiting = async () => {
+      if (!pending) return;
+      await tx
+        .update(engagementTerms)
+        .set({ clientRate: String(clientRate) })
+        .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
+    };
 
-    // Never part of what the Builder accepts: always applied.
+    // Never part of what the Builder accepts: always applied. The client
+    // rate is not here. It prices a basis, so it reaches the project
+    // only together with that basis (PR 354 review): an hourly
+    // engagement with a pending change to a fixed price used to carry
+    // the fixed price as its hourly rate, and invoices read the two
+    // together.
     const material = {
       title,
-      engagementRate: String(clientRate),
       engagementLinks: links,
       ...(keepExistingFiles ? {} : { engagementAttachments: files }),
       updatedAt: now,
@@ -1279,6 +1316,7 @@ export async function updateEngagement(
     if (!accepted) {
       // Nothing agreed yet: a change replaces the offer itself.
       const version = vsShown.length > 0 ? await propose() : null;
+      if (!version) await repriceWaiting();
       const { title: _name, ...offer } = termsProjectValues(next);
       void _name;
       await tx
@@ -1286,6 +1324,7 @@ export async function updateEngagement(
         .set({
           ...material,
           ...offer,
+          engagementRate: String(clientRate),
           ...(version ? { engagementSentAt: now } : {}),
         } as Partial<typeof projects.$inferInsert>)
         .where(eq(projects.id, projectId));
@@ -1304,6 +1343,11 @@ export async function updateEngagement(
       .set(material as Partial<typeof projects.$inferInsert>)
       .where(eq(projects.id, projectId));
     if (vsInForce.length === 0) {
+      // The terms in force stand, so the rate goes with their basis.
+      await tx
+        .update(projects)
+        .set({ engagementRate: String(clientRate) })
+        .where(eq(projects.id, projectId));
       if (!pending) return { outcome: "saved" as const, changes: [], version: null, wasAccepted: true };
       // Back to what was agreed: the amendment is withdrawn.
       await tx
@@ -1313,6 +1357,7 @@ export async function updateEngagement(
       return { outcome: "withdrawn" as const, changes: [], version: pending.version, wasAccepted: true };
     }
     if (vsShown.length === 0) {
+      await repriceWaiting();
       return { outcome: "saved" as const, changes: [], version: pending?.version ?? null, wasAccepted: true };
     }
     const version = await propose();

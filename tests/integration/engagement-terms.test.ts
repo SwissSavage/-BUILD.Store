@@ -39,6 +39,8 @@ const docIds: string[] = [];
 /** Deals HubSpot was asked to open, and stage moves it was asked for. */
 const dealsOpened: { dealId: string; stage: string | undefined }[] = [];
 const stageMoves: { dealId: string; stage: string }[] = [];
+/** How many of the next stage moves HubSpot refuses. */
+let hubspotRefuses = 0;
 const documenso = new Map<string, Record<string, unknown>>();
 let actor: Record<string, unknown>;
 let admin: Record<string, unknown>;
@@ -47,6 +49,7 @@ let builder: Record<string, unknown>;
 type EngagementActions = typeof import("@/lib/engagement-actions");
 let eng: EngagementActions;
 let sowActions: typeof import("@/lib/sow-actions");
+let rates: typeof import("@/lib/invoice-contract-rates");
 let POST: (req: Request) => Promise<Response>;
 
 before(async () => {
@@ -85,6 +88,10 @@ before(async () => {
       },
       updateHubspotDealStage: async (dealId: string, stage: string) => {
         stageMoves.push({ dealId, stage });
+        if (hubspotRefuses > 0) {
+          hubspotRefuses--;
+          return false; // what the real helper returns on a failed request
+        }
         return true;
       },
     },
@@ -106,6 +113,7 @@ before(async () => {
 
   eng = await import("@/lib/engagement-actions");
   sowActions = await import("@/lib/sow-actions");
+  rates = await import("@/lib/invoice-contract-rates");
   ({ POST } = await import("@/app/api/hooks/documenso/route"));
 
   const adminId = id("u");
@@ -144,6 +152,7 @@ after(async () => {
 
 beforeEach(() => {
   actor = admin;
+  hubspotRefuses = 0;
 });
 
 // ── helpers ──────────────────────────────────────────────────────
@@ -514,6 +523,114 @@ test("the deal is won when the client's SOW is executed, once", async () => {
   assert.equal((await projectRow(projectId)).hubspot_stage, "closed_won");
 });
 
+/** An accepted engagement whose SOW is attached and out for signature. */
+async function executedSowSetup() {
+  const projectId = await compose({ ceiling: 40 });
+  await decide(projectId, "accept", 1);
+  const dealId = (await projectRow(projectId)).hubspot_deal_id as string;
+  const doc = String(nextDoc++);
+  docIds.push(doc);
+  documenso.set(doc, {
+    id: Number(doc),
+    title: "Northwind SOW",
+    status: "PENDING",
+    recipients: [signer("priya@northwind.example", false), signer("owner@fm.test", false)],
+    createdAt: "2026-12-11T12:00:00.000Z",
+  });
+  const attached = await sowActions.attachSowDocument(form({ projectId, documensoRef: doc }));
+  assert.equal(attached.ok, true, JSON.stringify(attached));
+  const completed = {
+    id: Number(doc),
+    title: "Northwind SOW",
+    status: "COMPLETED",
+    completedAt: "2026-12-11T16:00:00.000Z",
+    recipients: [signer("priya@northwind.example", true), signer("owner@fm.test", true)],
+  };
+  documenso.set(doc, completed);
+  const event = {
+    event: "DOCUMENT_COMPLETED",
+    payload: { ...completed, externalId: null },
+    createdAt: "2026-12-11T16:00:01.000Z",
+  };
+  return { projectId, dealId, event };
+}
+
+// PR 354 review: the win was recorded locally before HubSpot answered,
+// and a failed push was never tried again.
+test("#354 review: a HubSpot failure when the SOW executes is retried by a replay", async () => {
+  const { projectId, dealId, event } = await executedSowSetup();
+  hubspotRefuses = 1;
+  await webhook(event);
+  const moves = () => stageMoves.filter((m) => m.dealId === dealId).map((m) => m.stage);
+  assert.deepEqual(moves(), ["closedwon"], "the first push is attempted and refused");
+
+  // Documenso redelivers the completion. The push must be tried again.
+  await webhook(event);
+  assert.deepEqual(moves(), ["closedwon", "closedwon"], "a replay retries the push");
+
+  // Once HubSpot has it, further replays leave it alone.
+  await webhook(event);
+  assert.deepEqual(moves(), ["closedwon", "closedwon"]);
+  const p = await projectRow(projectId);
+  assert.equal(p.hubspot_stage, "closed_won");
+  assert.ok(p.hubspot_won_synced_at, "HubSpot's acceptance is recorded");
+  assert.equal(p.hubspot_sync_error, null);
+});
+
+test("#354 review: an admin can push a refused win to HubSpot again", async () => {
+  const { projectId, dealId, event } = await executedSowSetup();
+  hubspotRefuses = 1;
+  await webhook(event);
+  const failed = await projectRow(projectId);
+  assert.equal(failed.hubspot_won_synced_at, null);
+  assert.match(String(failed.hubspot_sync_error), /HubSpot/);
+
+  const res = await sowActions.retryHubspotDealWon(form({ projectId }));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual(
+    stageMoves.filter((m) => m.dealId === dealId).map((m) => m.stage),
+    ["closedwon", "closedwon"],
+  );
+  assert.ok((await projectRow(projectId)).hubspot_won_synced_at);
+});
+
+// PR 354 review: the client rate was applied at once while the basis
+// waited in the amendment, and invoices read the two together.
+test("#354 review: a pending hourly-to-fixed amendment never bills its price per hour", async () => {
+  const billed = async (projectId: string) => {
+    const [r] = await rates.contractRatesForProject(projectId);
+    return `${r.rate} ${r.basis}`;
+  };
+  const amendToFixed = async (projectId: string) => {
+    const res = await save(projectId, {
+      engagementBasis: "fixed",
+      engagementRate: 5000,
+      builderPayout: 4250,
+      engagementCeilingHours: "",
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal((res as { reAccepted: boolean }).reAccepted, true);
+  };
+
+  // Declined: the agreed hourly rate and basis stay together.
+  const declinedId = await compose({ ceiling: 40 });
+  await decide(declinedId, "accept", 1);
+  const hourly = await billed(declinedId);
+  assert.match(hourly, / hourly$/);
+  await amendToFixed(declinedId);
+  assert.equal(await billed(declinedId), hourly, "while pending, invoices bill the agreed terms");
+  await decide(declinedId, "decline", 2, "I would rather stay hourly.");
+  assert.equal(await billed(declinedId), hourly, "a declined amendment leaves no trace on billing");
+
+  // Accepted: the fixed price and basis arrive together.
+  const acceptedId = await compose({ ceiling: 40 });
+  await decide(acceptedId, "accept", 1);
+  await amendToFixed(acceptedId);
+  assert.match(await billed(acceptedId), / hourly$/);
+  await decide(acceptedId, "accept", 2);
+  assert.equal(await billed(acceptedId), "5000.00 fixed");
+});
+
 // ── the backfill ─────────────────────────────────────────────────
 test("the migration gives an existing engagement version 1 of its terms, once", async () => {
   const projectId = id("p");
@@ -539,4 +656,11 @@ test("the migration gives an existing engagement version 1 of its terms, once", 
   assert.equal(Number(rows[0].base_amount), 50);
   assert.equal(Number(rows[0].bonus_amount), 9);
   assert.equal(Number(rows[0].ceiling_hours), 30);
+
+  // 0064 gives the row the client rate that prices it.
+  const sql64 = readFileSync("drizzle/0064_engagement_rate_and_deal_sync.sql", "utf8");
+  const update = sql64.slice(sql64.indexOf("UPDATE"), sql64.indexOf(";", sql64.indexOf("UPDATE")) + 1);
+  await pool.query(update);
+  await pool.query(update); // idempotent
+  assert.equal(Number((await termsRows(projectId))[0].client_rate), 70);
 });

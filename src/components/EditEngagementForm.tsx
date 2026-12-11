@@ -105,8 +105,9 @@ export function EditEngagementForm(props: EditEngagementProps) {
           This engagement is already accepted. Changing what the Builder is
           paid, the hours cap or the scope goes to them as an amendment.
           The work carries on under the agreed terms until they accept it,
-          and if they decline, nothing changes. The name, the client rate
-          and reference material change without that.
+          and if they decline, nothing changes. A new client rate goes with
+          the amendment, so billing never pairs it with the old basis. The
+          name and reference material change without that.
         </div>
       )}
 

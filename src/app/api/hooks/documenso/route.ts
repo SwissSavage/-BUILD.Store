@@ -307,8 +307,8 @@ async function handleSowVersionEvent(input: {
         .limit(1);
       if (copy?.missing) signedCopy = await storeSignedCopy(versionId, envelopeId);
     }
-    const dealClosed =
-      newStatus === "completed" ? await closeDealOnExecutedSow(versionId) : false;
+    const deal =
+      newStatus === "completed" ? await closeDealOnExecutedSow(versionId) : null;
     return NextResponse.json({
       received: true,
       handled: true,
@@ -317,7 +317,8 @@ async function handleSowVersionEvent(input: {
       targetId: versionId,
       countersignatureFilledIn: filledIn,
       signedCopyStored: signedCopy?.stored ?? null,
-      dealClosed,
+      dealClosed: deal?.closed ?? false,
+      dealSynced: deal?.synced ?? null,
     });
   }
 
@@ -346,7 +347,7 @@ async function handleSowVersionEvent(input: {
       });
     }
   }
-  const dealClosed = moved === "signed" ? await closeDealOnExecutedSow(versionId) : false;
+  const deal = moved === "signed" ? await closeDealOnExecutedSow(versionId) : null;
   return NextResponse.json({
     received: true,
     handled: true,
@@ -355,7 +356,8 @@ async function handleSowVersionEvent(input: {
     targetId: versionId,
     status: moved,
     signedCopyStored: signedCopy?.stored ?? null,
-    dealClosed,
+    dealClosed: deal?.closed ?? false,
+    dealSynced: deal?.synced ?? null,
   });
 }
 

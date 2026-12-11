@@ -358,24 +358,33 @@ export async function fillInCountersignature(
  * contract page applies: Documenso completed the current version and
  * the account owner countersigned it.
  *
- * Guarded on the project's recorded stage, so it fires once however
- * many times a completion, a replay, an attach or a refresh arrives.
- * Returns whether this call closed it.
+ * Two records, deliberately apart (PR 354 review). hubspotStage is the
+ * app's decision and is written once, guarded on its own value.
+ * hubspotWonSyncedAt is HubSpot's acceptance, written only when HubSpot
+ * says yes. The push used to be fired without waiting for the answer,
+ * after the local stage was set, so one failed request left HubSpot
+ * showing the deal open for good: every later replay saw closed_won
+ * and stopped. Now every completion, replay, attach and refresh pushes
+ * again until HubSpot accepts, and an admin can push from the contract
+ * page (retryHubspotDealWon).
  */
-export async function closeDealOnExecutedSow(versionId: string): Promise<boolean> {
+export async function closeDealOnExecutedSow(
+  versionId: string,
+): Promise<{ closed: boolean; synced: boolean | null }> {
   const [v] = await db
     .select({
       projectId: sows.projectId,
       status: sowVersions.signatureStatus,
       countersignedAt: sowVersions.countersignedAt,
       supersededAt: sowVersions.supersededAt,
-      documensoId: sowVersions.documensoId,
     })
     .from(sowVersions)
     .innerJoin(sows, eq(sows.id, sowVersions.sowId))
     .where(eq(sowVersions.id, versionId))
     .limit(1);
-  if (!v || v.status !== "signed" || !v.countersignedAt || v.supersededAt) return false;
+  if (!v || v.status !== "signed" || !v.countersignedAt || v.supersededAt) {
+    return { closed: false, synced: null };
+  }
 
   const [won] = await db
     .update(projects)
@@ -386,14 +395,48 @@ export async function closeDealOnExecutedSow(versionId: string): Promise<boolean
         sql`${projects.hubspotStage} is distinct from 'closed_won'`,
       ),
     )
-    .returning({ dealId: projects.hubspotDealId });
-  if (!won) return false;
-  if (won.dealId) {
-    void updateHubspotDealStage(
-      won.dealId,
-      "closedwon",
-      `SOW executed (Documenso ${v.documensoId ?? "document"}): the client and the account owner have both signed.`,
-    );
+    .returning({ id: projects.id });
+  return { closed: Boolean(won), synced: await pushDealWon(v.projectId) };
+}
+
+/**
+ * Push a won deal to HubSpot if HubSpot has not accepted it yet.
+ *
+ * true: HubSpot has it (now or before). false: HubSpot refused, and the
+ * reason is on the project for the contract page. null: nothing owed,
+ * because the deal is not won here or there is no deal to move.
+ */
+export async function pushDealWon(projectId: string): Promise<boolean | null> {
+  const [p] = await db
+    .select({
+      dealId: projects.hubspotDealId,
+      stage: projects.hubspotStage,
+      syncedAt: projects.hubspotWonSyncedAt,
+    })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!p || p.stage !== "closed_won" || !p.dealId) return null;
+  if (p.syncedAt) return true;
+
+  const accepted = await updateHubspotDealStage(
+    p.dealId,
+    "closedwon",
+    "SOW executed: the client and the account owner have both signed.",
+  );
+  const now = new Date().toISOString();
+  if (accepted) {
+    await db
+      .update(projects)
+      .set({ hubspotWonSyncedAt: now, hubspotSyncError: null })
+      .where(and(eq(projects.id, projectId), isNull(projects.hubspotWonSyncedAt)));
+    return true;
   }
-  return true;
+  await db
+    .update(projects)
+    .set({
+      hubspotSyncError: `HubSpot did not accept the move to closed won (last tried ${now}). The deal there may still show as open.`,
+    })
+    .where(and(eq(projects.id, projectId), isNull(projects.hubspotWonSyncedAt)));
+  return false;
 }

@@ -211,6 +211,21 @@ test("the signed copy emailed on approval marks the chosen lead and prints the s
   assert.ok(flat(text).includes("I am authorised to accept this proposal on behalf of Northwind Labs."));
 });
 
+test("the signed total is the whole crew, not the lead alone", async () => {
+  // Decided 2026-12-11: the client's signature accepts the price,
+  // timeline and work of every Builder on the quote. An early review
+  // read the crew total as a bug and proposed the lead's price; this
+  // holds the decision so that change cannot land by accident.
+  const { token, jane } = await sentQuote();
+  await actions.approveCooperativeQuote(approveForm(token, jane));
+  const pdf = sentEmails.find((m) => m.to === "priya@northwind.example")?.attachments?.[0]?.content;
+  assert.ok(pdf, "no signed copy was emailed to the client");
+  const lines = (await pdfText(pdf)).split("\n");
+  const total = lines[lines.indexOf("Total") + 1];
+  // Jane 9,500 + Marco 7,200 (sentQuote's crew). Jane alone is 9,500.
+  assert.equal(total, "$16,700");
+});
+
 test("simultaneous approvals: one wins, one document is sent", async () => {
   // Deterministic, not left to timing. The test holds the quote row
   // locked, so every approval reads "sent" and then queues on its

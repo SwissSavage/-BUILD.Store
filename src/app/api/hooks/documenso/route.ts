@@ -38,7 +38,7 @@
  * doesn't retry-storm the endpoint.
  */
 import { NextResponse } from "next/server";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   agreements as agreementsTable,
@@ -68,6 +68,7 @@ import {
 } from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
 import {
+  fillInCountersignature,
   isAppDocument,
   recipientsOf,
   recordInboxDocument,
@@ -234,6 +235,122 @@ function auditVerbForEvent(ev: NormalizedEvent): AuditLogAction {
     case "rejected": return "document.signature_rejected";
     case "voided": return "document.signature_voided";
   }
+}
+
+// ────────────────────────────────────────────────────────────────
+//  SOW attached to a contract (PR 3)
+// ────────────────────────────────────────────────────────────────
+
+/** The signers on a completion: the payload's, or a fresh read. */
+async function completionRecipients(
+  target: ReturnType<typeof getPayloadTarget>,
+  envelopeId: string,
+): Promise<SowRecipient[]> {
+  const fromPayload = recipientsOf(target);
+  if (fromPayload.length > 0) return fromPayload;
+  try {
+    return recipientsOf(await getDocument(envelopeId));
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[documenso webhook] SOW ${envelopeId} completed with no recipients and the document read failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return [];
+  }
+}
+
+/**
+ * Apply an event to the SOW version holding this document. A replayed
+ * completion does not move the version, but it does fill in what the
+ * first one could not: the signers and countersignature when they could
+ * not be read, and the signed copy when it could not be fetched (PR 352
+ * review). Neither is ever replaced once on the record.
+ */
+async function handleSowVersionEvent(input: {
+  versionId: string;
+  before: string;
+  event: DocumensoWebhookEventType;
+  normalized: NormalizedEvent;
+  newStatus: SignatureStatus;
+  target: ReturnType<typeof getPayloadTarget>;
+  envelopeId: string;
+  now: string;
+}) {
+  const { versionId, event, normalized, newStatus, target, envelopeId, now } = input;
+  const recipients =
+    newStatus === "completed"
+      ? await completionRecipients(target, envelopeId)
+      : recipientsOf(target);
+  const moved = await trackSowVersion({
+    versionId,
+    next: newStatus,
+    target,
+    fetchedRecipients: recipients,
+    now,
+  });
+
+  if (!moved) {
+    let filledIn = false;
+    let signedCopy: { stored: boolean; error: string | null } | null = null;
+    if (newStatus === "completed") {
+      filledIn = await fillInCountersignature(versionId, recipients, now);
+      const [copy] = await db
+        .select({ missing: sql<boolean>`${sowVersionsTable.pdfBase64} is null` })
+        .from(sowVersionsTable)
+        .where(
+          and(
+            eq(sowVersionsTable.id, versionId),
+            eq(sowVersionsTable.signatureStatus, "signed"),
+          ),
+        )
+        .limit(1);
+      if (copy?.missing) signedCopy = await storeSignedCopy(versionId, envelopeId);
+    }
+    return NextResponse.json({
+      received: true,
+      handled: true,
+      duplicate: true,
+      targetKind: "sow_version",
+      targetId: versionId,
+      countersignatureFilledIn: filledIn,
+      signedCopyStored: signedCopy?.stored ?? null,
+    });
+  }
+
+  await logAuditEvent({
+    actorUserId: null,
+    actorRoleSnapshot: "system",
+    action: auditVerbForEvent(normalized),
+    resourceKind: "sow_version",
+    resourceId: versionId,
+    before: { signatureStatus: input.before },
+    after: { signatureStatus: moved, envelopeId },
+    reason: `Documenso ${event} on SOW document ${envelopeId}.`,
+  });
+  let signedCopy: { stored: boolean; error: string | null } | null = null;
+  if (moved === "signed") {
+    signedCopy = await storeSignedCopy(versionId, envelopeId);
+    if (signedCopy.stored) {
+      await logAuditEvent({
+        actorUserId: null,
+        actorRoleSnapshot: "system",
+        action: "sow.signed_copy_stored",
+        resourceKind: "sow_version",
+        resourceId: versionId,
+        after: { envelopeId },
+        reason: `Signed copy of SOW document ${envelopeId} stored on completion.`,
+      });
+    }
+  }
+  return NextResponse.json({
+    received: true,
+    handled: true,
+    event,
+    targetKind: "sow_version",
+    targetId: versionId,
+    status: moved,
+    signedCopyStored: signedCopy?.stored ?? null,
+  });
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -838,68 +955,15 @@ export async function POST(request: Request) {
     .where(eq(sowVersionsTable.documensoId, envelopeId))
     .limit(1);
   if (sowVersion) {
-    // The countersignature is read off the recipients. When the payload
-    // carries none, read them from the document itself.
-    let fetchedRecipients: SowRecipient[] | undefined;
-    if (newStatus === "completed" && recipientsOf(target).length === 0) {
-      try {
-        fetchedRecipients = recipientsOf(await getDocument(envelopeId));
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn(
-          `[documenso webhook] SOW ${envelopeId} completed with no recipients and the document read failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    const moved = await trackSowVersion({
+    return handleSowVersionEvent({
       versionId: sowVersion.id,
-      next: newStatus,
-      target,
-      fetchedRecipients,
-      now,
-    });
-    if (!moved) {
-      return NextResponse.json({
-        received: true,
-        handled: true,
-        duplicate: true,
-        targetKind: "sow_version",
-        targetId: sowVersion.id,
-      });
-    }
-    await logAuditEvent({
-      actorUserId: null,
-      actorRoleSnapshot: "system",
-      action: auditVerbForEvent(normalized),
-      resourceKind: "sow_version",
-      resourceId: sowVersion.id,
-      before: { signatureStatus: sowVersion.signatureStatus },
-      after: { signatureStatus: moved, envelopeId },
-      reason: `Documenso ${event} on SOW document ${envelopeId}.`,
-    });
-    let signedCopy: { stored: boolean; error: string | null } | null = null;
-    if (moved === "signed") {
-      signedCopy = await storeSignedCopy(sowVersion.id, envelopeId);
-      if (signedCopy.stored) {
-        await logAuditEvent({
-          actorUserId: null,
-          actorRoleSnapshot: "system",
-          action: "sow.signed_copy_stored",
-          resourceKind: "sow_version",
-          resourceId: sowVersion.id,
-          after: { envelopeId },
-          reason: `Signed copy of SOW document ${envelopeId} stored on completion.`,
-        });
-      }
-    }
-    return NextResponse.json({
-      received: true,
-      handled: true,
+      before: sowVersion.signatureStatus,
       event,
-      targetKind: "sow_version",
-      targetId: sowVersion.id,
-      status: moved,
-      signedCopyStored: signedCopy?.stored ?? null,
+      normalized,
+      newStatus,
+      target,
+      envelopeId,
+      now,
     });
   }
 
@@ -1069,13 +1133,35 @@ export async function POST(request: Request) {
   // Documents carrying one of the app's own externalIds stay out: a
   // missing row there is a fault in that flow, not unclaimed paperwork.
   if (!isAppDocument(externalIdRaw)) {
-    await recordInboxDocument({
+    const { attachedSowVersionId } = await recordInboxDocument({
       documensoId: envelopeId,
       target,
       next: newStatus,
       event: String(event),
       now,
     });
+    // An attach committed while this event was on its way: the lookup
+    // above missed the version, the inbox row names it. The event is
+    // the version's (PR 352 review).
+    if (attachedSowVersionId) {
+      const [attached] = await db
+        .select({ signatureStatus: sowVersionsTable.signatureStatus })
+        .from(sowVersionsTable)
+        .where(eq(sowVersionsTable.id, attachedSowVersionId))
+        .limit(1);
+      if (attached) {
+        return handleSowVersionEvent({
+          versionId: attachedSowVersionId,
+          before: attached.signatureStatus,
+          event,
+          normalized,
+          newStatus,
+          target,
+          envelopeId,
+          now,
+        });
+      }
+    }
     return NextResponse.json({
       received: true,
       handled: true,

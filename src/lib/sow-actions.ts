@@ -36,12 +36,22 @@ import {
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getDocument } from "@/lib/documenso";
 import {
+  accountOwnerEmail,
+  advanceSowVersion,
   countersignedAt,
+  fillInCountersignature,
   parseDocumensoRef,
   recipientsOf,
   storeSignedCopy,
+  versionAhead,
   versionStatusOfDocument,
 } from "@/lib/sow-documents";
+import {
+  versionStatusFor,
+  type VersionSignatureStatus,
+} from "@/lib/documenso-webhook-state";
+import type { SowRecipient } from "@/db/schema";
+import type { SignatureStatus } from "@/lib/types";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 
 export interface SowActionResult {
@@ -131,8 +141,9 @@ export async function attachSowDocument(
   let versionId: string;
   let versionNumber: number;
   let supersededId: string | null;
+  let finalStatus: VersionSignatureStatus;
   try {
-    ({ versionId, versionNumber, supersededId } = await db.transaction(async (tx) => {
+    ({ versionId, versionNumber, supersededId, finalStatus } = await db.transaction(async (tx) => {
       // One attach at a time per contract, so two cannot both become
       // version 2 or both supersede version 1.
       await tx
@@ -218,15 +229,56 @@ export async function attachSowDocument(
         .update(sows)
         .set({ currentVersionId: id, updatedAt: now })
         .where(eq(sows.id, sow.id));
-      await tx
-        .update(documensoInbox)
-        .set({ attachedSowVersionId: id, attachedAt: now })
-        .where(eq(documensoInbox.documensoId, documensoId));
+      // The inbox row is how an attach and a webhook find each other
+      // (PR 352 review). Documenso can complete the document between the
+      // read above and this write; a webhook in that window finds no
+      // version and records the event here. Writing the row (creating it
+      // for a pasted link) waits on such a webhook and returns what it
+      // recorded, and a webhook arriving after this waits on the attach
+      // and is handed the version. So whatever the row holds now that is
+      // further along than the read is applied to the version.
+      const [inbox] = await tx
+        .insert(documensoInbox)
+        .values({
+          documensoId,
+          title,
+          externalId: doc.externalId ? String(doc.externalId) : null,
+          recipients,
+          status: inboxStatusFor(status),
+          lastEvent: null,
+          firstSeenAt: now,
+          lastEventAt: now,
+          completedAt: signedAt,
+          attachedSowVersionId: id,
+          attachedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: documensoInbox.documensoId,
+          set: { attachedSowVersionId: id, attachedAt: now },
+        })
+        .returning({
+          status: documensoInbox.status,
+          recipients: documensoInbox.recipients,
+          completedAt: documensoInbox.completedAt,
+        });
+      let final: VersionSignatureStatus = status;
+      const recorded = versionStatusFor(inbox.status as SignatureStatus);
+      if (versionAhead(recorded, status)) {
+        const moved = await advanceSowVersion(tx, {
+          versionId: id,
+          status: recorded,
+          recipients: (inbox.recipients as SowRecipient[]).length > 0 ? inbox.recipients : recipients,
+          completedAt: inbox.completedAt,
+          now,
+        });
+        if (moved) final = moved;
+      }
 
       return {
         versionId: id,
         versionNumber: number,
         supersededId: superseded[0]?.id ?? null,
+        finalStatus: final,
       };
     }));
   } catch (err) {
@@ -253,7 +305,7 @@ export async function attachSowDocument(
       projectId,
       documensoId,
       versionNumber,
-      signatureStatus: status,
+      signatureStatus: finalStatus,
       title,
       source: picked ? "inbox" : "pasted",
     },
@@ -261,7 +313,7 @@ export async function attachSowDocument(
   });
 
   let copyNote = "";
-  if (status === "signed") {
+  if (finalStatus === "signed") {
     const copy = await storeSignedCopy(versionId, documensoId);
     copyNote = copy.stored
       ? " The signed copy is stored."
@@ -272,6 +324,112 @@ export async function attachSowDocument(
   return {
     ok: true,
     message: `Attached as SOW v${versionNumber}${supersededId ? ", replacing the previous version" : ""}.${copyNote}`,
+  };
+}
+
+/** A version status, in the inbox's vocabulary. */
+function inboxStatusFor(
+  status: VersionSignatureStatus,
+): "sent" | "viewed" | "completed" | "rejected" | "voided" {
+  switch (status) {
+    case "draft":
+    case "sent":
+      return "sent";
+    case "viewed":
+      return "viewed";
+    case "signed":
+      return "completed";
+    case "declined":
+      return "rejected";
+    case "voided":
+      return "voided";
+  }
+}
+
+/**
+ * Read the document from Documenso again and bring the current version
+ * up to it: its status, its signers and the countersignature, and the
+ * signed copy. For an event that never arrived or arrived without what
+ * it needed (PR 352 review). Forward only, and nothing already on the
+ * record is replaced.
+ */
+export async function refreshSowFromDocumenso(
+  formData: FormData,
+): Promise<SowActionResult> {
+  const admin = await getCurrentUser();
+  if (!admin?.isAdmin) return { ok: false, message: "Admin only." };
+  const versionId = String(formData.get("versionId") ?? "").trim();
+  const [row] = await db
+    .select({
+      id: sowVersions.id,
+      documensoId: sowVersions.documensoId,
+      signatureStatus: sowVersions.signatureStatus,
+      hasCopy: sql<boolean>`${sowVersions.pdfBase64} is not null`,
+      projectId: sows.projectId,
+    })
+    .from(sowVersions)
+    .innerJoin(sows, eq(sows.id, sowVersions.sowId))
+    .where(eq(sowVersions.id, versionId))
+    .limit(1);
+  if (!row?.documensoId) return { ok: false, message: "No such SOW version." };
+
+  let doc: Awaited<ReturnType<typeof getDocument>>;
+  try {
+    doc = await getDocument(row.documensoId);
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Could not read the document from Documenso: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  const now = new Date().toISOString();
+  const status = versionStatusOfDocument(doc);
+  const recipients = recipientsOf(doc);
+  const moved = versionAhead(status, row.signatureStatus)
+    ? await advanceSowVersion(db, {
+        versionId: row.id,
+        status,
+        recipients,
+        completedAt: doc.completedAt,
+        now,
+      })
+    : null;
+  const filledIn = await fillInCountersignature(row.id, recipients, now);
+  const signed = (moved ?? row.signatureStatus) === "signed";
+  const copy = signed && !row.hasCopy ? await storeSignedCopy(row.id, row.documensoId) : null;
+
+  if (moved || filledIn || copy?.stored) {
+    await logAuditEvent({
+      actorUserId: admin.id,
+      actorRoleSnapshot: snapshotActorRole(admin),
+      action: "sow.refreshed_from_documenso",
+      resourceKind: "sow_version",
+      resourceId: row.id,
+      before: { signatureStatus: row.signatureStatus },
+      after: {
+        signatureStatus: moved ?? row.signatureStatus,
+        countersignatureFilledIn: filledIn,
+        signedCopyStored: copy?.stored ?? false,
+      },
+      reason: "Checked with Documenso again by an admin.",
+    });
+  }
+  revalidateSow(row.projectId);
+  const changed = [
+    moved ? `now ${moved}` : null,
+    filledIn ? "countersignature filled in" : null,
+    copy?.stored ? "signed copy stored" : null,
+  ].filter(Boolean);
+  if (changed.length > 0) {
+    return { ok: true, message: `Brought up to date with Documenso: ${changed.join(", ")}.` };
+  }
+  const owner = recipients.find((r) => r.email === accountOwnerEmail());
+  return {
+    ok: true,
+    message:
+      status === "signed" && !owner
+        ? `Documenso lists ${recipients.length} ${recipients.length === 1 ? "recipient" : "recipients"} and the account owner is not one of them.`
+        : "Nothing new in Documenso.",
   };
 }
 

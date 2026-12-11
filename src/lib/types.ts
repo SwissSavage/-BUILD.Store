@@ -4889,6 +4889,7 @@ export type AuditLogAction =
   // A SOW sent from Documenso, attached to its contract (PR 3)
   | "sow.attached"
   | "sow.signed_copy_stored"
+  | "sow.refreshed_from_documenso"
   | "documenso_inbox.dismissed"
   // Payments hub — contributor payout rails (task #63)
   | "payout_method.added"
@@ -5054,6 +5055,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "sow.dispatch_failed": "SOW dual-envelope dispatch failed",
   "sow.attached": "SOW attached to its contract from Documenso",
   "sow.signed_copy_stored": "Signed SOW copy fetched from Documenso and stored",
+  "sow.refreshed_from_documenso": "SOW brought up to date with Documenso by an admin",
   "documenso_inbox.dismissed": "Unassigned Documenso document set aside",
   "payout_method.added": "Payout method added",
   "payout_method.removed": "Payout method removed",

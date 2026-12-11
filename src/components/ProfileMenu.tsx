@@ -9,8 +9,8 @@ import { Button } from "@/components/Button";
  *   - Notifications (bell — was called "Inbox" in the old flat nav)
  *   - Locker
  *   - Wallet
- *   - Signed agreements (/profile/edit/paperwork)
- *   - Open agreements — pending signature (Documenso in-flight)
+ *   - Agreements (/profile/edit/paperwork): signed, and waiting for
+ *     a signature, in one list
  *   - Current jobs / Completed jobs (/projects filtered)
  *   - Sign out
  *
@@ -23,6 +23,7 @@ import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/Avatar";
 import { ContextualNotificationLink } from "@/components/ContextualNotificationLink";
 import type { ContextualNotificationArea } from "@/lib/contextual-notifications";
+import { PROFILE_MENU_LINKS } from "@/lib/account-menu-links";
 import type { User } from "@/lib/types";
 
 interface ProfileMenuProps {
@@ -45,57 +46,14 @@ export function ProfileMenu({
   unreadNotificationCount,
   walletNotificationCount,
 }: ProfileMenuProps) {
-  const items: MenuItem[] = [
-    {
-      href: "/profile",
-      label: "Profile",
-      blurb: "Edit your name, tagline, skills, portfolio.",
-    },
-    {
-      href: "/notifications",
-      label: "Notifications",
-      icon: "🔔",
-      blurb: "Activity, mentions, and system pings.",
-      badge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
-    },
-    {
-      href: "/locker",
-      label: "Locker",
-      blurb: "Your media assets, uploads, and in-review submissions.",
-    },
-    {
-      href: "/wallet",
-      label: "Wallet",
-      blurb: "$BUILD balance, payout method, transaction ledger.",
-      badge: walletNotificationCount > 0 ? walletNotificationCount : undefined,
-      area: "wallet",
-    },
-    {
-      href: "/profile/edit/paperwork",
-      label: "Signed agreements",
-      blurb: "Every LOI, Agreement, and receipt you've signed.",
-    },
-    {
-      href: "/profile/edit/paperwork",
-      label: "Open agreements",
-      blurb: "Pending your signature — complete in-app or download.",
-    },
-    {
-      href: "/projects?status=active",
-      label: "Current jobs",
-      blurb: "Contracts and projects in flight.",
-    },
-    {
-      href: "/projects?status=completed",
-      label: "Completed jobs",
-      blurb: "Wrapped work and case studies.",
-    },
-    {
-      href: "/policies/covenant",
-      label: "Review T&C",
-      blurb: "The Cooperative Covenant — what you agreed to. Always browseable.",
-    },
-  ];
+  const counts = {
+    notifications: unreadNotificationCount,
+    wallet: walletNotificationCount,
+  };
+  const items: MenuItem[] = PROFILE_MENU_LINKS.map(({ count, ...link }) => ({
+    ...link,
+    badge: count && counts[count] > 0 ? counts[count] : undefined,
+  }));
 
   return (
     <details className="relative">

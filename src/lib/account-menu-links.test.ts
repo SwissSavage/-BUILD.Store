@@ -47,7 +47,7 @@ test("menu copy has no em-dashes", () => {
   for (const links of Object.values(LISTS)) {
     for (const l of links) {
       const copy = [l.label, "blurb" in l ? (l as { blurb?: string }).blurb ?? "" : ""].join(" ");
-      assert.ok(!copy.includes("—"), `em-dash in "${copy}"`);
+      assert.ok(!copy.includes("\u2014"), `em-dash in "${copy}"`);
     }
   }
 });

@@ -36,6 +36,7 @@ import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { richTextValuePlainText } from "@/lib/rich-text";
 import { formatProposalHours } from "@/lib/proposal-terms";
 import { newQuoteClientToken } from "@/lib/secure-token";
+import { recordSentQuoteVersion } from "@/lib/quote-award";
 import {
   clientPricingFromBuilderPayout,
   formatUsdCents,
@@ -435,7 +436,9 @@ export async function compileBidsIntoQuote(formData: FormData) {
 
   await db.transaction(async (tx) => {
     if (existingQuote) {
-      await tx
+      // Only a draft is rewritten. Two admins sending at once used to
+      // both pass the draft check above and both overwrite the row.
+      const [rewritten] = await tx
         .update(cooperativeQuotes)
         .set({
           clientDisplayName: row.clientDisplayName,
@@ -444,7 +447,18 @@ export async function compileBidsIntoQuote(formData: FormData) {
           status: row.status,
           sentAt: row.sentAt,
         })
-        .where(eq(cooperativeQuotes.id, row.id));
+        .where(
+          and(
+            eq(cooperativeQuotes.id, row.id),
+            eq(cooperativeQuotes.status, "draft"),
+          ),
+        )
+        .returning({ id: cooperativeQuotes.id });
+      if (!rewritten) {
+        throw new Error(
+          "This quote was sent from another window. Reload to see the version the client has.",
+        );
+      }
     } else {
       await tx.insert(cooperativeQuotes).values(row);
     }
@@ -454,6 +468,14 @@ export async function compileBidsIntoQuote(formData: FormData) {
         .update(projectApplications)
         .set({ clientPresentedAt: now })
         .where(inArray(projectApplications.id, applicationIds));
+      // And the quote itself: each Builder's terms as sent, the
+      // Builder's record of what they proposed.
+      const [sent] = await tx
+        .select()
+        .from(cooperativeQuotes)
+        .where(eq(cooperativeQuotes.id, row.id))
+        .limit(1);
+      if (sent) await recordSentQuoteVersion(tx, sent, admin.id);
     }
   });
 

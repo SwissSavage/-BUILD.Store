@@ -52,9 +52,14 @@ import { requireAdmin } from "@/lib/auth-stub";
 import { getUserById } from "@/lib/readers/users";
 import { updateHubspotDealStage } from "@/lib/crm-stub";
 import {
-  DOCUMENSO_TEMPLATES,
-  inviteRecipientToTemplate,
-} from "@/lib/documenso";
+  awardQuoteInTx,
+  notifyQuoteAward,
+  notifyQuoteAwardUnwound,
+  recordSentQuoteVersion,
+  setQuoteVersionSignature,
+  supersedeCurrentQuoteVersion,
+  unwindQuoteAwardInTx,
+} from "@/lib/quote-award";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import {
   aggregateHeadline,
@@ -369,6 +374,13 @@ export async function createCooperativeQuote(formData: FormData) {
     selectedLeadUserId: null,
   };
   await db.insert(cooperativeQuotes).values(row);
+  // Sent straight to the client, so freeze what they were sent.
+  const [inserted] = await db
+    .select()
+    .from(cooperativeQuotes)
+    .where(eq(cooperativeQuotes.id, row.id))
+    .limit(1);
+  if (inserted) await recordSentQuoteVersion(db, inserted, admin.id);
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -454,6 +466,9 @@ export async function returnQuoteToDraft(formData: FormData) {
     )
     .returning({ id: cooperativeQuotes.id });
   if (claimed.length === 0) return;
+  // The version the client was sent is history now; the next send
+  // freezes a new one.
+  await supersedeCurrentQuoteVersion(db, id);
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -627,32 +642,47 @@ export async function approveCooperativeQuote(formData: FormData) {
   // retried request used to each pass that read and each write an
   // approval, then each send the client a separate signing document.
   // Only the request that actually moves the row on gets to continue.
-  const [approved] = await db
-    .update(cooperativeQuotes)
-    .set({
-      status: "approved",
-      decidedAt: now,
+  //
+  // The approval and the award are one transaction: a client cannot be
+  // approved with no crew behind it, and a crew cannot be awarded off
+  // an approval that lost the race. See src/lib/quote-award.ts.
+  const award = await db.transaction(async (tx) => {
+    const [approved] = await tx
+      .update(cooperativeQuotes)
+      .set({
+        status: "approved",
+        decidedAt: now,
+        selectedLeadUserId,
+        clientContactEmail,
+        clientContactName,
+        // The signature and what it was given against, recorded together.
+        clientSignatureTyped: signatureTyped,
+        clientSignatureStatement: signatureStatement,
+        clientSignatureIp: signerIp,
+        clientSignedAt: signedAt,
+      })
+      .where(
+        and(
+          eq(cooperativeQuotes.id, quote.id),
+          inArray(cooperativeQuotes.status, ["sent", "viewed"]),
+        ),
+      )
+      .returning({ id: cooperativeQuotes.id });
+    if (!approved) {
+      throw new Error(
+        "This quote was just decided in another window. Reload the page to see the decision.",
+      );
+    }
+    return awardQuoteInTx(tx, quote, {
       selectedLeadUserId,
-      clientContactEmail,
-      clientContactName,
-      // The signature and what it was given against, recorded together.
-      clientSignatureTyped: signatureTyped,
-      clientSignatureStatement: signatureStatement,
-      clientSignatureIp: signerIp,
-      clientSignedAt: signedAt,
-    })
-    .where(
-      and(
-        eq(cooperativeQuotes.id, quote.id),
-        inArray(cooperativeQuotes.status, ["sent", "viewed"]),
-      ),
-    )
-    .returning({ id: cooperativeQuotes.id });
-  if (!approved) {
-    throw new Error(
-      "This quote was just decided in another window. Reload the page to see the decision.",
-    );
-  }
+      signature: {
+        typed: signatureTyped,
+        statement: signatureStatement,
+        ip: signerIp,
+        signedAt,
+      },
+    });
+  });
   // Reflect changes in the in-memory object for notification helper.
   quote.status = "approved";
   quote.decidedAt = now;
@@ -690,7 +720,7 @@ export async function approveCooperativeQuote(formData: FormData) {
     void updateHubspotDealStage(
       project.hubspotDealId,
       "contractsent",
-      `Client ${quote.clientDisplayName} selected ${leadName} as lead. Awaiting LOI + SOW signatures.`,
+      `Client ${quote.clientDisplayName} approved the crew with ${leadName} as lead. Awaiting the SOW.`,
     );
   }
 
@@ -831,6 +861,9 @@ export async function approveCooperativeQuote(formData: FormData) {
         )
         .returning({ id: cooperativeQuotes.id });
       if (held) {
+        await setQuoteVersionSignature(db, quote.id, {
+          documensoId: String(signing.documentId),
+        });
         quoteSigningUrl = signing.signingUrl;
       } else {
         // The approval this document was made for no longer stands, so
@@ -891,24 +924,34 @@ export async function approveCooperativeQuote(formData: FormData) {
     quote,
     "quote_approved",
     `${quote.clientDisplayName} approved: ${projectTitle}`,
-    `Lead: ${leadName}. Kick off contracts + calendar within one business day.`,
+    `Lead: ${leadName}. The crew is on the project and the RFP is closed. Prepare the SOW in Documenso.`,
   );
 
-  // Task #45 — dispatch the two envelopes. Kept OUT of the approve
-  // transaction so a Documenso outage doesn't roll back the client's
-  // approval. Errors are audit-logged; admin gets a follow-up nudge
-  // via the sow.dispatch_failed entry in /admin/audit-log.
-  await dispatchSowDualEnvelope({
-    quoteId: quote.id,
-    clientToken: quote.clientToken,
-    projectId: quote.projectId,
-    projectTitle,
-    clientContactEmail,
-    clientContactName,
-    leadUserId: selectedLeadUserId,
-    leadName,
+  // No SOW goes out from here. This used to fire two Documenso
+  // templates (client SOW, Builder engagement confirmation) that were
+  // never configured, so it failed on every approval. The SOW is custom
+  // per project and is sent from Documenso by the account owner; the
+  // Builders' bids are their confirmation. Approval is the award.
+  await logAuditEvent({
     actorUserId: quote.createdByUserId,
+    actorRoleSnapshot: "system",
+    action: "quote.awarded",
+    resourceKind: "project",
+    resourceId: quote.projectId,
+    before: {
+      status: award.previousProjectStatus,
+    },
+    after: {
+      status: award.previousProjectStatus ? "awarded" : null,
+      crew: award.crewUserIds,
+      lead: award.selectedLeadUserId,
+      addedMemberIds: award.addedMemberIds,
+      selectedApplicationIds: award.selectedApplicationIds,
+      notThisRoundApplicationIds: award.notThisRoundApplicationIds,
+    },
+    reason: `${quote.clientDisplayName} approved quote ${quote.id}; the crew is awarded and the RFP is closed to bids.`,
   });
+  await notifyQuoteAward(quote, projectTitle, award);
 
   revalidatePath("/admin/cooperative-quotes");
   revalidatePath(`/quotes/${quote.clientToken}`);
@@ -919,167 +962,6 @@ export async function approveCooperativeQuote(formData: FormData) {
   return quoteSigningUrl;
 }
 
-/**
- * Task #45 — dispatch client SOW + talent engagement confirmation
- * envelopes via Documenso. Best-effort: if a template id is not
- * configured or the Documenso call fails, log the failure and continue
- * (the approval itself stays valid). Admin gets the failure via audit
- * log and can retry from /admin/cooperative-quotes.
- *
- * On success both envelope ids are persisted onto the quote row so the
- * webhook route (existing infra from task #19) can match inbound
- * signature-completed events back to the quote and stamp
- * sowClientSignedAt / sowTalentSignedAt.
- */
-async function dispatchSowDualEnvelope(input: {
-  quoteId: string;
-  clientToken: string;
-  projectId: string;
-  projectTitle: string;
-  clientContactEmail: string;
-  clientContactName: string;
-  leadUserId: string;
-  leadName: string;
-  actorUserId: string;
-}): Promise<void> {
-  const {
-    quoteId,
-    clientToken,
-    projectId,
-    projectTitle,
-    clientContactEmail,
-    clientContactName,
-    leadUserId,
-    leadName,
-    actorUserId,
-  } = input;
-
-  // Fetch the picked talent's email for the engagement envelope.
-  const [leadRow] = await db
-    .select({
-      email: usersTable.email,
-      firstName: usersTable.firstName,
-      lastName: usersTable.lastName,
-    })
-    .from(usersTable)
-    .where(eq(usersTable.id, leadUserId))
-    .limit(1);
-
-  const leadEmail = leadRow?.email ?? null;
-  const leadFullName = leadRow
-    ? `${leadRow.firstName ?? ""} ${leadRow.lastName ?? ""}`.trim() || leadName
-    : leadName;
-
-  const clientTemplateId = DOCUMENSO_TEMPLATES.CLIENT_SOW;
-  const talentTemplateId = DOCUMENSO_TEMPLATES.TALENT_ENGAGEMENT_CONFIRMATION;
-
-  let clientSowDocumensoId: string | null = null;
-  let talentEngagementDocumensoId: string | null = null;
-  const failures: string[] = [];
-
-  // 1) Client SOW envelope.
-  if (!clientTemplateId) {
-    failures.push(
-      "CLIENT_SOW template id is not configured (DOCUMENSO_TEMPLATE_CLIENT_SOW).",
-    );
-  } else {
-    try {
-      const doc = await inviteRecipientToTemplate({
-        templateEnvelopeId: clientTemplateId,
-        recipient: {
-          name: clientContactName,
-          email: clientContactEmail,
-          role: "SIGNER",
-        },
-        title: `SOW — ${projectTitle}`,
-        externalId: `quote:${quoteId}:client_sow`,
-      });
-      clientSowDocumensoId = String(doc.documentId ?? doc.id ?? "");
-    } catch (e) {
-      failures.push(
-        `Client SOW dispatch failed: ${(e as Error).message}`,
-      );
-    }
-  }
-
-  // 2) Talent engagement envelope.
-  if (!talentTemplateId) {
-    failures.push(
-      "TALENT_ENGAGEMENT_CONFIRMATION template id is not configured (DOCUMENSO_TEMPLATE_TALENT_ENGAGEMENT_CONFIRMATION).",
-    );
-  } else if (!leadEmail) {
-    failures.push(
-      `Lead talent ${leadUserId} has no email on file — cannot send engagement envelope.`,
-    );
-  } else {
-    try {
-      const doc = await inviteRecipientToTemplate({
-        templateEnvelopeId: talentTemplateId,
-        recipient: {
-          name: leadFullName,
-          email: leadEmail,
-          role: "SIGNER",
-        },
-        title: `Engagement Confirmation — ${projectTitle}`,
-        externalId: `quote:${quoteId}:talent_engagement`,
-      });
-      talentEngagementDocumensoId = String(doc.documentId ?? doc.id ?? "");
-    } catch (e) {
-      failures.push(
-        `Talent engagement dispatch failed: ${(e as Error).message}`,
-      );
-    }
-  }
-
-  const dispatchedAt = new Date().toISOString();
-  await db
-    .update(cooperativeQuotes)
-    .set({
-      clientSowDocumensoId,
-      talentEngagementDocumensoId,
-      sowDispatchedAt: dispatchedAt,
-    })
-    .where(eq(cooperativeQuotes.id, quoteId));
-
-  if (failures.length > 0) {
-    await logAuditEvent({
-      actorUserId,
-      actorRoleSnapshot: "system",
-      action: "sow.dispatch_failed",
-      resourceKind: "cooperative_quote",
-      resourceId: quoteId,
-      before: null,
-      after: {
-        projectId,
-        clientContactEmail,
-        leadUserId,
-        clientSowDocumensoId,
-        talentEngagementDocumensoId,
-        failures,
-      },
-      reason: failures.join(" | "),
-    });
-  } else {
-    await logAuditEvent({
-      actorUserId,
-      actorRoleSnapshot: "system",
-      action: "sow.dispatched",
-      resourceKind: "cooperative_quote",
-      resourceId: quoteId,
-      before: null,
-      after: {
-        projectId,
-        clientContactEmail,
-        leadUserId,
-        clientSowDocumensoId,
-        talentEngagementDocumensoId,
-        dispatchedAt,
-      },
-      reason: `SOW + engagement envelopes dispatched for ${projectTitle}.`,
-    });
-  }
-  void clientToken;
-}
 
 /**
  * Client-facing decline action. Same auth model as approve (token is
@@ -1127,6 +1009,7 @@ export async function declineCooperativeQuote(formData: FormData) {
       "This quote was just decided in another window. Reload the page to see the decision.",
     );
   }
+  await setQuoteVersionSignature(db, quote.id, { signatureStatus: "declined" });
   quote.status = "declined";
   quote.decidedAt = now;
   // Preserve selectedLeadUserId if it was chosen before the decline —
@@ -1248,44 +1131,53 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
   // Clears the signature with the decision. A reopened quote that kept
   // the old signature fields would read as signed the next time anyone
   // looked, and a fresh approval writes all of them again anyway.
-  const [reopened] = await db
-    .update(cooperativeQuotes)
-    .set({
-      status: "viewed",
-      decidedAt: null,
-      selectedLeadUserId: null,
-      clientSignatureTyped: null,
-      clientSignatureStatement: null,
-      clientSignatureIp: null,
-      clientSignedAt: null,
-      clientSignatureDocumensoId: null,
-      clientSignatureDocumentStatus: null,
-      clientSignatureDocumentCompletedAt: null,
-    })
-    .where(
-      and(
-        eq(cooperativeQuotes.id, quote.id),
-        eq(cooperativeQuotes.status, previousStatus),
-        // The document this reopen withdraws must be the one it clears.
-        // An approval's upload finishing between the read and this write
-        // would otherwise be cleared here and left live in Documenso.
-        previousDocumentId
-          ? eq(cooperativeQuotes.clientSignatureDocumensoId, previousDocumentId)
-          : isNull(cooperativeQuotes.clientSignatureDocumensoId),
-        // The webhook may complete the signature between the read and
-        // this write. Only an unsigned approval can be reopened.
-        or(
-          isNull(cooperativeQuotes.clientSignatureDocumentStatus),
-          ne(cooperativeQuotes.clientSignatureDocumentStatus, "completed"),
+  // The reopen and the reversal of the award are one transaction, so a
+  // reopened quote never leaves a crew, a closed RFP or decided bids
+  // behind it. unwindQuoteAwardInTx reverses exactly what the award
+  // recorded, nothing it did not do.
+  const unwound = await db.transaction(async (tx) => {
+    const [reopened] = await tx
+      .update(cooperativeQuotes)
+      .set({
+        status: "viewed",
+        decidedAt: null,
+        selectedLeadUserId: null,
+        clientSignatureTyped: null,
+        clientSignatureStatement: null,
+        clientSignatureIp: null,
+        clientSignedAt: null,
+        clientSignatureDocumensoId: null,
+        clientSignatureDocumentStatus: null,
+        clientSignatureDocumentCompletedAt: null,
+      })
+      .where(
+        and(
+          eq(cooperativeQuotes.id, quote.id),
+          eq(cooperativeQuotes.status, previousStatus),
+          // The document this reopen withdraws must be the one it clears.
+          // An approval's upload finishing between the read and this write
+          // would otherwise be cleared here and left live in Documenso.
+          previousDocumentId
+            ? eq(cooperativeQuotes.clientSignatureDocumensoId, previousDocumentId)
+            : isNull(cooperativeQuotes.clientSignatureDocumensoId),
+          // The webhook may complete the signature between the read and
+          // this write. Only an unsigned approval can be reopened.
+          or(
+            isNull(cooperativeQuotes.clientSignatureDocumentStatus),
+            ne(cooperativeQuotes.clientSignatureDocumentStatus, "completed"),
+          ),
         ),
-      ),
-    )
-    .returning({ id: cooperativeQuotes.id });
-  if (!reopened) {
-    throw new Error(
-      "This quote changed while you were reopening it. Reload the page to see where it stands.",
-    );
-  }
+      )
+      .returning({ id: cooperativeQuotes.id });
+    if (!reopened) {
+      throw new Error(
+        "This quote changed while you were reopening it. Reload the page to see where it stands.",
+      );
+    }
+    if (previousStatus === "approved") return unwindQuoteAwardInTx(tx, quote);
+    await setQuoteVersionSignature(tx, quote.id, { signatureStatus: "sent" });
+    return null;
+  });
   quote.status = "viewed";
   quote.decidedAt = null;
   quote.selectedLeadUserId = null;
@@ -1308,6 +1200,27 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
     .where(eq(projects.id, quote.projectId))
     .limit(1);
   const projectTitle = project?.title ?? quote.projectId;
+
+  if (unwound) {
+    await logAuditEvent({
+      actorUserId: quote.createdByUserId,
+      actorRoleSnapshot: "system",
+      action: "quote.award_unwound",
+      resourceKind: "project",
+      resourceId: quote.projectId,
+      before: { status: "awarded", crew: unwound.crewUserIds },
+      after: {
+        status: unwound.previousProjectStatus,
+        removedMemberIds: unwound.addedMemberIds,
+        reopenedApplicationIds: [
+          ...unwound.selectedApplicationIds,
+          ...unwound.notThisRoundApplicationIds,
+        ],
+      },
+      reason: `${quote.clientDisplayName} reopened quote ${quote.id} before signing; the award is reversed.`,
+    });
+    await notifyQuoteAwardUnwound(quote, projectTitle, unwound);
+  }
 
   await logAuditEvent({
     actorUserId: quote.createdByUserId,
@@ -1342,57 +1255,3 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
   revalidatePath(`/quotes/${quote.clientToken}`);
 }
 
-/**
- * Task #45 — admin retry for SOW dual-envelope dispatch. Fires when
- * the initial dispatch failed on one or both envelopes (Documenso
- * outage, missing template id at approve time, lead had no email on
- * file). Reads the current quote row, re-runs dispatchSowDualEnvelope
- * with the saved client contact + selected lead.
- */
-export async function retrySowDispatch(formData: FormData) {
-  const admin = await requireAdmin();
-  const quoteId = String(formData.get("id") ?? "").trim();
-  if (!quoteId) throw new Error("Quote id required.");
-
-  const [quote] = await db
-    .select()
-    .from(cooperativeQuotes)
-    .where(eq(cooperativeQuotes.id, quoteId))
-    .limit(1);
-  if (!quote) throw new Error("Quote not found.");
-  if (quote.status !== "approved" || !quote.selectedLeadUserId) {
-    throw new Error(
-      "Only approved quotes with a picked lead can retry SOW dispatch.",
-    );
-  }
-  if (!quote.clientContactEmail || !quote.clientContactName) {
-    throw new Error(
-      "Missing client contact — no way to re-dispatch. Ask the client to re-submit.",
-    );
-  }
-
-  const leadUser = await getUserById(quote.selectedLeadUserId);
-  const leadName = leadUser
-    ? `${leadUser.firstName} ${leadUser.lastName}`.trim()
-    : quote.selectedLeadUserId;
-
-  const [project] = await db
-    .select({ title: projects.title })
-    .from(projects)
-    .where(eq(projects.id, quote.projectId))
-    .limit(1);
-
-  await dispatchSowDualEnvelope({
-    quoteId: quote.id,
-    clientToken: quote.clientToken,
-    projectId: quote.projectId,
-    projectTitle: project?.title ?? quote.projectId,
-    clientContactEmail: quote.clientContactEmail,
-    clientContactName: quote.clientContactName,
-    leadUserId: quote.selectedLeadUserId,
-    leadName,
-    actorUserId: admin.id,
-  });
-
-  revalidatePath("/admin/cooperative-quotes");
-}

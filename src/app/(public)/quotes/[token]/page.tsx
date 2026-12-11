@@ -251,10 +251,12 @@ export default async function CooperativeQuotePage({
               <strong className="text-ink">
                 {publicName(selectedLead.user)}
               </strong>
-              . We&apos;re kicking off contracts and calendar within one
-              business day. You&apos;ll hear from Future Modern on
-              email; this same URL will evolve into your engagement
-              dashboard so keep it handy.
+              , with the crew you approved. Next, Future Modern sends
+              the statement of work for signature: it sets out the
+              detailed timeline and what happens if something comes up
+              that this quote did not cover. Work starts once it is
+              signed. This same URL will evolve into your engagement
+              dashboard, so keep it handy.
             </p>
           )}
           {quote.decidedAt && (

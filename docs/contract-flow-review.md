@@ -147,10 +147,12 @@ Dropped: the Builder engagement confirmation, the in-app SOW editor and generato
 - Mint client tokens with `secureToken`.
 
 **2. Award hand-off, and stop dispatching at approval.**
-- Remove `dispatchSowDualEnvelope`, `retrySowDispatch` and the two template env vars. Approval no longer sends any SOW or confirmation.
-- Write a `cooperative_quote_versions` row on send and attach the signature to it on approval.
-- On approval: put the lead on the crew, set basis and rate from their client pricing, close the RFP to new bids, notify the chosen and the other Builders. The contract moves to "awaiting SOW", not `in_progress`.
-- The bid is the Builder's record of confirmation, so freeze it: the selected bid's terms are kept on the quote version and can no longer be edited.
+- Remove `dispatchSowDualEnvelope`, `retrySowDispatch` and the two template env vars. Approval no longer sends any SOW or confirmation. Done in PR 2.
+- Write a `cooperative_quote_versions` row on send and attach the signature to it on approval. Done in PR 2.
+- On approval: put every Builder on the quote on the crew, not only the lead (decision 9: the signature accepts the whole crew's proposal). Close the RFP to new bids, select the crew's bids, mark every other open bid "Not this round", and notify both groups. The project moves to a new status, `awarded` ("Awarded, awaiting SOW"), not `in_progress`. Done in PR 2.
+- No single rate is written to the project. `projects.engagement_rate` is one rate for a direct engagement; a crew has one per Builder, and `invoice-contract-rates.ts` already reads those from the quote. Writing the lead's rate there would put a wrong number where direct engagements read. Done in PR 2.
+- The bid is the Builder's record of confirmation, so freeze it: each Builder's terms are kept on the quote version as sent, and a bid that has gone to the client can no longer be edited, now guarded in the write as well as checked before it. Done in PR 2.
+- Reopening an unsigned approval reverses exactly what the award recorded on the version, and nothing it did not do (a Builder already on the project stays; a bid an admin had already turned down stays turned down). Done in PR 2.
 
 **3. Attach the Documenso SOW to the contract.** The app never builds or sends the SOW; it learns about it and holds the record.
 - **Unassigned paperwork inbox.** Today the webhook acknowledges and drops any document it cannot match. Instead, record it (Documenso id, title, recipients, status, timestamps) in an inbox on `/admin/agreements`.

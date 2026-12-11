@@ -58,7 +58,7 @@
  * way the composer does it for any other Builder.
  * ─────────────────────────────────────────────────────────────
  */
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db/client";
 import { cooperativeQuotes, users } from "@/db/schema";
@@ -185,10 +185,24 @@ export async function replaceQuoteBuilder(
     relevance,
   };
 
-  await db
+  // Draft only, checked again in the write itself: a send that lands
+  // between the check above and this update must not have its Builders
+  // swapped after the client has them.
+  const [swapped] = await db
     .update(cooperativeQuotes)
     .set({ proposedBuilders: next })
-    .where(eq(cooperativeQuotes.id, quoteId));
+    .where(
+      and(
+        eq(cooperativeQuotes.id, quoteId),
+        eq(cooperativeQuotes.status, "draft"),
+      ),
+    )
+    .returning({ id: cooperativeQuotes.id });
+  if (!swapped) {
+    throw new Error(
+      "This quote was sent while you were editing it. Pull it back to draft to change the Builders.",
+    );
+  }
 
   const outName = await nameOf(outgoingUserId);
   const inName = await nameOf(incomingUserId);

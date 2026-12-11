@@ -183,8 +183,14 @@ export const projects = pgTable("projects", {
   }).notNull(),
   skillsRequired: jsonb("skills_required").$type<string[]>().notNull().default([]),
   budget: numeric("budget", { precision: 12, scale: 2 }).notNull(),
+  /**
+   * "awarded" (2026-12-11): the client approved a cooperative quote, so
+   * the crew is chosen and the RFP is closed to bids, but work waits on
+   * the SOW. Everything that takes or lists bids checks for "open", so
+   * an awarded RFP leaves the board by itself. See src/lib/quote-award.ts.
+   */
   status: text("status", {
-    enum: ["open", "in_progress", "completed", "cancelled"],
+    enum: ["open", "awarded", "in_progress", "completed", "cancelled"],
   }).notNull(),
   /**
    * Legacy free-text client label. Kept because existing rows carry it

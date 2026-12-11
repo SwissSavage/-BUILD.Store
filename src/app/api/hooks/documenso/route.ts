@@ -58,6 +58,7 @@ import {
 } from "@/lib/documenso";
 import { dispatchInviteEmail } from "@/lib/invite-email";
 import { reportSignatureOnWithdrawnDocument } from "@/lib/quote-signature-document";
+import { setQuoteVersionSignature } from "@/lib/quote-award";
 import {
   advances,
   isDocumentCompleted,
@@ -322,6 +323,21 @@ async function handleQuoteSignatureEvent(input: {
       status: current,
     });
   }
+
+  // The version the client signed carries the same state, so the
+  // frozen record says whether it was signed, not only the live row.
+  await setQuoteVersionSignature(db, quoteId, {
+    signatureStatus:
+      next === "completed"
+        ? "signed"
+        : next === "rejected"
+          ? "declined"
+          : next === "voided"
+            ? "voided"
+            : next === "viewed"
+              ? "viewed"
+              : "sent",
+  });
 
   await logAuditEvent({
     actorUserId: null,

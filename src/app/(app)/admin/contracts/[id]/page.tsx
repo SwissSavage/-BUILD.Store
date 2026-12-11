@@ -255,9 +255,20 @@ export default async function ContractHubPage({
       ? "Ready to settle"
       : project.status === "completed"
         ? "Delivered, unbilled"
-        : project.engagementState === "awaiting_talent"
-          ? "Awaiting the Builder"
-          : "In flight";
+        : project.status === "awarded"
+          ? "Awarded, awaiting SOW"
+          : project.status === "open"
+            ? "Open for bids"
+            : project.engagementState === "awaiting_talent"
+              ? "Awaiting the Builder"
+              : "In flight";
+
+  // Who is on the crew, by name. An awarded RFP puts every Builder on
+  // the approved quote here; without it the page never said who won.
+  const crewNames = (project.assignedMemberIds ?? []).map((uid) => {
+    const u = roster.find((r) => r.id === uid);
+    return u ? publicName(u) : uid;
+  });
 
   return (
     <div className="mx-auto max-w-3xl px-6 py-12">
@@ -293,6 +304,11 @@ export default async function ContractHubPage({
       <p className="mt-2 text-sm text-ink-muted">
         Every stage of this engagement, and what each one is waiting on.
         Actions still happen on the surface that owns them.
+      </p>
+
+      <p className="mt-3 text-sm text-ink">
+        <span className="text-ink-muted">Crew: </span>
+        {crewNames.length > 0 ? crewNames.join(", ") : "nobody assigned yet"}
       </p>
 
       <div className="mt-8 space-y-4">

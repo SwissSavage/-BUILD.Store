@@ -393,7 +393,7 @@ export interface Project {
   industry: Industry;
   skillsRequired: string[];
   budget: string; // numeric(12,2)
-  status: "open" | "in_progress" | "completed" | "cancelled";
+  status: "open" | "awarded" | "in_progress" | "completed" | "cancelled";
   clientId: string;
   /** The client as a record. Null while the backfill settles. */
   clientRefId: string | null;
@@ -4692,6 +4692,10 @@ export type AuditLogAction =
   | "quote.builder_replaced"
   | "engagement.roles_set"
   | "quote.approved"
+  | "quote.signature_document_withdrawn"
+  | "quote.signature_on_withdrawn_document"
+  | "quote.awarded"
+  | "quote.award_unwound"
   | "quote.declined"
   // Circumvention review
   | "profile.disclosure_reviewed"
@@ -4901,6 +4905,10 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "quote.builder_replaced": "Builder swapped on a draft quote",
   "engagement.roles_set": "Roles set on an engagement",
   "quote.approved": "Cooperative Quote approved by client",
+  "quote.signature_document_withdrawn": "Quote signing document withdrawn",
+  "quote.signature_on_withdrawn_document": "Client signed a withdrawn quote document",
+  "quote.awarded": "Crew awarded from an approved quote",
+  "quote.award_unwound": "Award reversed when the client reopened the quote",
   "quote.declined": "Cooperative Quote declined by client",
   "profile.disclosure_reviewed": "Profile disclosure reviewed, no action",
   "profile.disclosure_fix_requested": "Member asked to fix their profile text",

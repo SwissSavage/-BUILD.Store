@@ -59,20 +59,10 @@ export const DOCUMENSO_TEMPLATES = {
   /** Mutual NCNDA — multi-party (FM + up to 3 counterparties). */
   MUTUAL_NCNDA_MULTI:
     process.env.DOCUMENSO_TEMPLATE_MUTUAL_NCNDA_MULTI ?? "",
-  /**
-   * Client SOW (task #45) — engagement scope + pricing dispatched to the
-   * client when they pick a lead on the cooperative-quote surface. First
-   * half of the dual-envelope pattern.
-   */
-  CLIENT_SOW: process.env.DOCUMENSO_TEMPLATE_CLIENT_SOW ?? "",
-  /**
-   * Talent Engagement Confirmation (task #45) — dispatched to the
-   * lead talent picked by the client, confirming the gig, quoted rate,
-   * and referencing the master Talent Partner Agreement. Second half
-   * of the dual-envelope pattern.
-   */
-  TALENT_ENGAGEMENT_CONFIRMATION:
-    process.env.DOCUMENSO_TEMPLATE_TALENT_ENGAGEMENT_CONFIRMATION ?? "",
+  // CLIENT_SOW and TALENT_ENGAGEMENT_CONFIRMATION were removed on
+  // 2026-12-11. Approval no longer sends either: the SOW is custom per
+  // project and goes out from Documenso, and a Builder's bid is their
+  // confirmation. See src/lib/quote-award.ts.
 } as const;
 
 // ────────────────────────────────────────────────────────────────
@@ -276,6 +266,27 @@ export async function getDocument(
   return documensoFetch<DocumensoDocument>(
     `/api/v1/documents/${documentId}`,
     { method: "GET" },
+  );
+}
+
+/**
+ * Delete a document, which is how v1 withdraws one that was sent and
+ * not yet signed. Used when the approval a signing document was made
+ * for no longer stands, so the client is not left holding a live link
+ * to terms they reopened.
+ *
+ * Wraps DELETE /api/v1/documents/:id (operationId deleteDocument; 200
+ * returns the document). v1 marks it deprecated but still supported.
+ * The spec does not say what a recipient sees afterwards, so callers
+ * treat it as best effort and the webhook still guards against a
+ * signature landing on a withdrawn document.
+ */
+export async function deleteDocument(
+  documentId: string | number,
+): Promise<DocumensoDocument> {
+  return documensoFetch<DocumensoDocument>(
+    `/api/v1/documents/${documentId}`,
+    { method: "DELETE" },
   );
 }
 

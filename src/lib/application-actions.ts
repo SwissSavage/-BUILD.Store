@@ -20,7 +20,7 @@ import { notify } from "@/lib/writers/notifications";
 import { validateLandingFiles } from "@/lib/landing-inbound-validation";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { jobApplications, jobs, projectApplications, projects } from "@/db/schema";
 import { getCurrentUser, requireAdmin } from "@/lib/auth-stub";
@@ -401,7 +401,7 @@ async function contractBid(formData: FormData): Promise<ProposalResult> {
   if (existing) {
     // Revise in place. Same row, so the admin queue shows one current
     // proposal per contractor rather than a pile of near-duplicates.
-    await db
+    const revised = await db
       .update(projectApplications)
       .set({
         proposedRole: proposedRole.length > 0 ? proposedRole : "Contractor",
@@ -413,7 +413,25 @@ async function contractBid(formData: FormData): Promise<ProposalResult> {
         // pitch would otherwise silently delete the attachments.
         ...(attachedDocs.length > 0 ? { attachments: attachedDocs } : {}),
       })
-      .where(eq(projectApplications.id, existing.id));
+      // Guarded on the state checked above. The bid is the Builder's
+      // record of confirmation once it goes to a client: an edit that
+      // was mid-flight when the admin sent the quote, or when the
+      // client chose the team, must not rewrite what was sent.
+      .where(
+        and(
+          eq(projectApplications.id, existing.id),
+          eq(projectApplications.status, "pending"),
+          isNull(projectApplications.clientPresentedAt),
+        ),
+      )
+      .returning({ id: projectApplications.id });
+    if (revised.length === 0) {
+      return {
+        ok: false,
+        message:
+          "This proposal was just sent to the client, so it is locked. Message admin if it needs to change.",
+      };
+    }
 
     await afterCommit("PROPOSAL_REVISE", async () => {
       await logAuditEvent({

@@ -41,7 +41,6 @@ import { ReplaceQuoteBuilder } from "@/components/ReplaceQuoteBuilder";
 import {
   removeCooperativeQuote,
   returnQuoteToDraft,
-  retrySowDispatch,
 } from "@/lib/quote-actions";
 import { CopyLinkButton } from "@/components/CopyLinkButton";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
@@ -411,42 +410,16 @@ export default async function AdminCooperativeQuotesPage() {
                               quote.clientSignatureDocumensoId,
                             )}
                           </div>
+                          {/* What approval did, stated so nobody waits
+                              on the old SOW dispatch, which is gone. */}
                           <div>
-                            Client SOW:{" "}
-                            {quote.sowClientSignedAt
-                              ? `✓ signed ${new Date(quote.sowClientSignedAt).toLocaleDateString()}`
-                              : quote.clientSowDocumensoId
-                                ? `sent (envelope ${quote.clientSowDocumensoId})`
-                                : "⚠ not dispatched"}
+                            Crew: on the project, RFP closed to new bids.
                           </div>
                           <div>
-                            Talent engagement:{" "}
-                            {quote.sowTalentSignedAt
-                              ? `✓ signed ${new Date(quote.sowTalentSignedAt).toLocaleDateString()}`
-                              : quote.talentEngagementDocumensoId
-                                ? `sent (envelope ${quote.talentEngagementDocumensoId})`
-                                : "⚠ not dispatched"}
+                            SOW: send it from Documenso to the client and
+                            the account owner.
                           </div>
                         </div>
-                        {(!quote.clientSowDocumensoId ||
-                          !quote.talentEngagementDocumensoId) && (
-                          <form
-                            action={retrySowDispatch}
-                            className="mt-2"
-                          >
-                            <input
-                              type="hidden"
-                              name="id"
-                              value={quote.id}
-                            />
-                            <Button
-                              type="submit"
-                              className="rounded-full border border-brand-magenta px-3 py-1 text-[10px] font-medium text-brand-magentaText hover:bg-brand-magenta hover:text-black"
-                            >
-                              Retry SOW dispatch
-                            </Button>
-                          </form>
-                        )}
                       </div>
                     )}
 

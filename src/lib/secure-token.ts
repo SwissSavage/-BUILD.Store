@@ -47,3 +47,14 @@ export function secureToken(prefix: string, bytes = 16): string {
   const raw = randomBytes(bytes).toString("base64url");
   return prefix ? `${prefix}_${raw}` : raw;
 }
+
+/**
+ * The client's quote link. The token is the only thing between a
+ * stranger and the signature page, so both places that mint one call
+ * this. rfp-bid-compile-actions.ts used to build it from the RFP id
+ * plus six Math.random characters, and RFP ids appear in public URLs.
+ * A token must not describe what it unlocks.
+ */
+export function newQuoteClientToken(): string {
+  return secureToken("q");
+}

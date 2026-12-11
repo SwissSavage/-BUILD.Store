@@ -1,0 +1,45 @@
+/**
+ * Regression tests for the webhook's state rules (PR 1, 2026-12-11).
+ *
+ * normalizeEvent folds recipient-level signatures into "completed" for
+ * the invite path. Everywhere else that fold filed two-signer documents
+ * as fully signed after the first signature. And nothing stopped a late
+ * or replayed event from moving a row backwards or stamping it twice.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { advances, isDocumentCompleted } from "./documenso-webhook-state";
+import { newQuoteClientToken } from "./secure-token";
+
+test("only document-level completion counts as complete", () => {
+  assert.equal(isDocumentCompleted("document.completed", undefined), true);
+  assert.equal(isDocumentCompleted("envelope.completed", undefined), true);
+  assert.equal(isDocumentCompleted("DOCUMENT_COMPLETED" as never, undefined), true);
+  // One recipient signing is not the document completing...
+  assert.equal(isDocumentCompleted("document.signed", { status: "PENDING" }), false);
+  assert.equal(isDocumentCompleted("recipient.completed", undefined), false);
+  assert.equal(isDocumentCompleted("envelope.signed", {}), false);
+  // ...unless Documenso reports the document itself as complete.
+  assert.equal(isDocumentCompleted("document.signed", { status: "COMPLETED" }), true);
+});
+
+test("signature state only moves forward", () => {
+  assert.equal(advances(null, "sent"), true);
+  assert.equal(advances("sent", "viewed"), true);
+  assert.equal(advances("viewed", "completed"), true);
+  assert.equal(advances("sent", "rejected"), true);
+  // Late, out-of-order and replayed events change nothing.
+  assert.equal(advances("completed", "viewed"), false);
+  assert.equal(advances("completed", "completed"), false);
+  assert.equal(advances("viewed", "sent"), false);
+  // Terminal states are final.
+  assert.equal(advances("rejected", "completed"), false);
+  assert.equal(advances("completed", "voided"), false);
+});
+
+test("quote client tokens are random and say nothing about the quote", () => {
+  const a = newQuoteClientToken();
+  const b = newQuoteClientToken();
+  assert.match(a, /^q_[A-Za-z0-9_-]{22}$/);
+  assert.notEqual(a, b);
+});

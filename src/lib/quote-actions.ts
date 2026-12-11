@@ -30,7 +30,7 @@
 
 import { revalidatePath } from "next/cache";
 import { notify } from "@/lib/writers/notifications";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   isPlausibleSignature,
@@ -41,7 +41,7 @@ import { buildSignedQuotePdf } from "@/lib/quote-signed-pdf";
 import { createDocumentFromPdf } from "@/lib/documenso";
 import { sendTransactionalEmail } from "@/lib/email";
 import { headers } from "next/headers";
-import { secureToken } from "@/lib/secure-token";
+import { newQuoteClientToken } from "@/lib/secure-token";
 import {
   cooperativeQuotes,
   projects,
@@ -77,14 +77,7 @@ function newQuoteId(): string {
     .slice(2, 5)}`;
 }
 
-function newClientToken(_projectId: string): string {
-  // The project id used to be embedded here, and project ids appear in
-  // public URLs, so six random characters were all that separated a
-  // known contract from its quote. A token must not describe what it
-  // unlocks.
-  void _projectId;
-  return secureToken("q");
-}
+
 
 /**
  * Fan out one notification per admin on the project's roster. Used when
@@ -354,7 +347,7 @@ export async function createCooperativeQuote(formData: FormData) {
   const now = new Date().toISOString();
   const row: CooperativeQuote = {
     id: newQuoteId(),
-    clientToken: newClientToken(projectId),
+    clientToken: newQuoteClientToken(),
     projectId,
     clientDisplayName,
     proposedBuilders,
@@ -488,8 +481,32 @@ export async function removeCooperativeQuote(formData: FormData) {
     .where(eq(cooperativeQuotes.id, id))
     .limit(1);
   if (!removed) throw new Error("Quote not found.");
+  // An approved quote holds the client's signature: who accepted, what
+  // statement they were shown, from which IP, and the Documenso
+  // document they drew on. Deleting the row erased the only record of
+  // a binding acceptance. The status is checked again in the delete
+  // itself so an approval landing between the read and the delete
+  // cannot be taken with it.
+  if (removed.status === "approved") {
+    throw new Error(
+      "An approved quote is the client's signed acceptance and cannot be removed.",
+    );
+  }
 
-  await db.delete(cooperativeQuotes).where(eq(cooperativeQuotes.id, id));
+  const [deleted] = await db
+    .delete(cooperativeQuotes)
+    .where(
+      and(
+        eq(cooperativeQuotes.id, id),
+        ne(cooperativeQuotes.status, "approved"),
+      ),
+    )
+    .returning({ id: cooperativeQuotes.id });
+  if (!deleted) {
+    throw new Error(
+      "This quote was approved while you were removing it. It has been kept.",
+    );
+  }
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -605,7 +622,11 @@ export async function approveCooperativeQuote(formData: FormData) {
   let quoteSigningUrl: string | null = null;
   const previousStatus = quote.status;
   const now = new Date().toISOString();
-  await db
+  // Guarded on the status read above. Two tabs, a double click or a
+  // retried request used to each pass that read and each write an
+  // approval, then each send the client a separate signing document.
+  // Only the request that actually moves the row on gets to continue.
+  const [approved] = await db
     .update(cooperativeQuotes)
     .set({
       status: "approved",
@@ -619,7 +640,18 @@ export async function approveCooperativeQuote(formData: FormData) {
       clientSignatureIp: signerIp,
       clientSignedAt: signedAt,
     })
-    .where(eq(cooperativeQuotes.id, quote.id));
+    .where(
+      and(
+        eq(cooperativeQuotes.id, quote.id),
+        inArray(cooperativeQuotes.status, ["sent", "viewed"]),
+      ),
+    )
+    .returning({ id: cooperativeQuotes.id });
+  if (!approved) {
+    throw new Error(
+      "This quote was just decided in another window. Reload the page to see the decision.",
+    );
+  }
   // Reflect changes in the in-memory object for notification helper.
   quote.status = "approved";
   quote.decidedAt = now;
@@ -719,6 +751,7 @@ export async function approveCooperativeQuote(formData: FormData) {
           deliverables: b.deliverables ?? [],
           rate: pricingHeadline(priced),
           timeline: b.timeline,
+          isLead: b.userId === selectedLeadUserId,
         };
       }),
       leadName,
@@ -727,6 +760,7 @@ export async function approveCooperativeQuote(formData: FormData) {
         signerEmail: clientContactEmail,
         signedAt,
         signerIp,
+        statement: signatureStatement,
       },
     });
     // ──────────────────────────────────────────────────────────
@@ -748,7 +782,7 @@ export async function approveCooperativeQuote(formData: FormData) {
     //
     // Best-effort, like the HubSpot deal: a signing outage must not
     // unwind an approval the client already gave. The gap is visible
-    // rather than silent — clientSowDocumensoId stays null and the
+    // rather than silent: clientSignatureDocumensoId stays null and the
     // repair surface can see it.
     //
     // No template, deliberately. The Builders, rates, deliverables
@@ -770,9 +804,15 @@ export async function approveCooperativeQuote(formData: FormData) {
         message:
           "Your approved proposal, ready to sign. The terms are the ones you selected.",
       });
+      // Its own columns, not client_sow_documenso_id: the SOW dispatch
+      // below writes that one and used to erase this id every time.
       await db
         .update(cooperativeQuotes)
-        .set({ clientSowDocumensoId: String(signing.documentId) })
+        .set({
+          clientSignatureDocumensoId: String(signing.documentId),
+          clientSignatureDocumentStatus: "sent",
+          clientSignatureDocumentCompletedAt: null,
+        })
         .where(eq(cooperativeQuotes.id, quote.id));
       quoteSigningUrl = signing.signingUrl;
     } catch (err) {
@@ -1043,10 +1083,23 @@ export async function declineCooperativeQuote(formData: FormData) {
 
   const previousStatus = quote.status;
   const now = new Date().toISOString();
-  await db
+  // Guarded like approve: a decline must not overwrite an approval
+  // that landed after the status was read above.
+  const [declined] = await db
     .update(cooperativeQuotes)
     .set({ status: "declined", decidedAt: now })
-    .where(eq(cooperativeQuotes.id, quote.id));
+    .where(
+      and(
+        eq(cooperativeQuotes.id, quote.id),
+        inArray(cooperativeQuotes.status, ["sent", "viewed"]),
+      ),
+    )
+    .returning({ id: cooperativeQuotes.id });
+  if (!declined) {
+    throw new Error(
+      "This quote was just decided in another window. Reload the page to see the decision.",
+    );
+  }
   quote.status = "declined";
   quote.decidedAt = now;
   // Preserve selectedLeadUserId if it was chosen before the decline —
@@ -1147,18 +1200,58 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
       "Only approved or declined quotes can be reopened.",
     );
   }
+  // Once the client has drawn their signature in Documenso the quote
+  // is a completed acceptance of the price, timeline and work. Undo
+  // used to reopen it anyway and leave the signed document pointing at
+  // a quote that said "viewed". Changing a signed acceptance goes
+  // through the account owner, as the decided-state copy already says.
+  if (
+    quote.status === "approved" &&
+    quote.clientSignatureDocumentStatus === "completed"
+  ) {
+    throw new Error(
+      "This quote is signed. Contact your Future Modern account owner to change it.",
+    );
+  }
 
   const previousStatus = quote.status;
   const previousLead = quote.selectedLeadUserId;
   const previousDecidedAt = quote.decidedAt;
-  await db
+  // Clears the signature with the decision. A reopened quote that kept
+  // the old signature fields would read as signed the next time anyone
+  // looked, and a fresh approval writes all of them again anyway.
+  const [reopened] = await db
     .update(cooperativeQuotes)
     .set({
       status: "viewed",
       decidedAt: null,
       selectedLeadUserId: null,
+      clientSignatureTyped: null,
+      clientSignatureStatement: null,
+      clientSignatureIp: null,
+      clientSignedAt: null,
+      clientSignatureDocumensoId: null,
+      clientSignatureDocumentStatus: null,
+      clientSignatureDocumentCompletedAt: null,
     })
-    .where(eq(cooperativeQuotes.id, quote.id));
+    .where(
+      and(
+        eq(cooperativeQuotes.id, quote.id),
+        eq(cooperativeQuotes.status, previousStatus),
+        // The webhook may complete the signature between the read and
+        // this write. Only an unsigned approval can be reopened.
+        or(
+          isNull(cooperativeQuotes.clientSignatureDocumentStatus),
+          ne(cooperativeQuotes.clientSignatureDocumentStatus, "completed"),
+        ),
+      ),
+    )
+    .returning({ id: cooperativeQuotes.id });
+  if (!reopened) {
+    throw new Error(
+      "This quote changed while you were reopening it. Reload the page to see where it stands.",
+    );
+  }
   quote.status = "viewed";
   quote.decidedAt = null;
   quote.selectedLeadUserId = null;

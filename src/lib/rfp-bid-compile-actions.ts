@@ -35,6 +35,7 @@ import { requireAdmin } from "@/lib/auth-stub";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { richTextValuePlainText } from "@/lib/rich-text";
 import { formatProposalHours } from "@/lib/proposal-terms";
+import { newQuoteClientToken } from "@/lib/secure-token";
 import {
   clientPricingFromBuilderPayout,
   formatUsdCents,
@@ -56,10 +57,6 @@ function newQuoteId(): string {
     .slice(2, 5)}`;
 }
 
-function newClientToken(projectId: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `q_${projectId.replace(/^p_/, "")}_${rand}`;
-}
 
 /**
  * Compile selected bids into a fresh cooperative quote for the client.
@@ -387,7 +384,7 @@ export async function compileBidsIntoQuote(formData: FormData) {
   const isSending = intent === "send";
   const row: CooperativeQuote = {
     id: existingQuote?.id ?? newQuoteId(),
-    clientToken: existingQuote?.clientToken ?? newClientToken(rfpId),
+    clientToken: existingQuote?.clientToken ?? newQuoteClientToken(),
     projectId: rfpId,
     clientDisplayName,
     proposedBuilders,

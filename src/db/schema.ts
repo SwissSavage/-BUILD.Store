@@ -723,6 +723,25 @@ export const cooperativeQuotes = pgTable("cooperative_quotes", {
    *  versioning — backfilling one would invent a record of something
    *  that was never sent as a version. */
   currentVersionId: text("current_version_id"),
+  /**
+   * The quote the client draws a signature on, in Documenso.
+   *
+   * This used to be written into client_sow_documenso_id, which the
+   * SOW dispatch then overwrote a moment later, so the id of the one
+   * document the client had actually been sent to sign was lost on
+   * every approval. The quote signature is a complete acceptance on
+   * its own (one signer: the price, timeline and work the Builders
+   * proposed), so it gets its own columns and its own state. See
+   * drizzle/0061.
+   */
+  clientSignatureDocumensoId: text("client_signature_documenso_id"),
+  clientSignatureDocumentStatus: text("client_signature_document_status", {
+    enum: ["sent", "viewed", "completed", "rejected", "voided"],
+  }),
+  clientSignatureDocumentCompletedAt: timestamp(
+    "client_signature_document_completed_at",
+    { mode: "string", withTimezone: true },
+  ),
   clientSowDocumensoId: text("client_sow_documenso_id"),
   talentEngagementDocumensoId: text("talent_engagement_documenso_id"),
   sowDispatchedAt: timestamp("sow_dispatched_at", { mode: "string", withTimezone: true }),

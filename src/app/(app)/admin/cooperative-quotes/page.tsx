@@ -396,9 +396,21 @@ export default async function AdminCooperativeQuotesPage() {
                     {quote.status === "approved" && (
                       <div className="mt-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-2 text-[11px]">
                         <div className="font-medium uppercase tracking-wider text-ink-muted">
-                          SOW dispatch
+                          Signature and SOW
                         </div>
                         <div className="mt-1 grid gap-1 text-ink">
+                          {/* The client's drawn signature on the quote:
+                              their binding acceptance of price, timeline
+                              and work. Its own line because it used to
+                              share the SOW's column and vanish. */}
+                          <div>
+                            Client signature:{" "}
+                            {quoteSignatureLine(
+                              quote.clientSignatureDocumentStatus,
+                              quote.clientSignatureDocumentCompletedAt,
+                              quote.clientSignatureDocumensoId,
+                            )}
+                          </div>
                           <div>
                             Client SOW:{" "}
                             {quote.sowClientSignedAt
@@ -481,19 +493,24 @@ export default async function AdminCooperativeQuotesPage() {
                           )}
                         </>
                       )}
-                      <form action={removeCooperativeQuote}>
-                        <input
-                          type="hidden"
-                          name="id"
-                          value={quote.id}
-                        />
-                        <Button
-                          type="submit"
-                          className="text-xs text-ink-faint hover:text-brand-magentaText"
-                        >
-                          Remove
-                        </Button>
-                      </form>
+                      {/* An approved quote is the client's signed
+                          acceptance; removeCooperativeQuote refuses it,
+                          so the control is not offered. */}
+                      {quote.status !== "approved" && (
+                        <form action={removeCooperativeQuote}>
+                          <input
+                            type="hidden"
+                            name="id"
+                            value={quote.id}
+                          />
+                          <Button
+                            type="submit"
+                            className="text-xs text-ink-faint hover:text-brand-magentaText"
+                          >
+                            Remove
+                          </Button>
+                        </form>
+                      )}
                     </div>
                   </Card>
                 </li>
@@ -504,4 +521,29 @@ export default async function AdminCooperativeQuotesPage() {
       </section>
     </div>
   );
+}
+
+/**
+ * One line for the quote signature document. A glyph and a word on
+ * every state, so it reads the same without colour.
+ */
+function quoteSignatureLine(
+  status: string | null,
+  completedAt: string | null,
+  documentId: string | null,
+): string {
+  switch (status) {
+    case "completed":
+      return `✓ signed${completedAt ? ` ${new Date(completedAt).toLocaleDateString()}` : ""}`;
+    case "rejected":
+      return "✕ refused in Documenso";
+    case "voided":
+      return "✕ cancelled in Documenso";
+    case "viewed":
+      return "opened, not signed yet";
+    case "sent":
+      return `sent${documentId ? ` (document ${documentId})` : ""}, not signed yet`;
+    default:
+      return "⚠ not sent";
+  }
 }

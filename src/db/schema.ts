@@ -90,6 +90,16 @@ export const users = pgTable("users", {
     .notNull()
     .default("0"),
   isAdmin: boolean("is_admin").notNull().default(false),
+  /**
+   * Member's own switch for the emailed copy of an allowlisted
+   * notification (#323). Defaults on, because the allowlist is scoped
+   * to things waiting on the member — silence by default would
+   * recreate the miss this was built to fix. Every such email carries
+   * an unsubscribe link that flips this off.
+   */
+  emailNotificationsEnabled: boolean("email_notifications_enabled")
+    .notNull()
+    .default(true),
   talentTags: jsonb("talent_tags").$type<string[]>().notNull().default([]),
   profilePublic: boolean("profile_public").notNull().default(true),
   suspendedAt: timestamp("suspended_at", { mode: "string", withTimezone: true }),
@@ -1013,6 +1023,13 @@ export const notifications = pgTable("notifications", {
   href: text("href").notNull(),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
   readAt: timestamp("read_at", { mode: "string", withTimezone: true }),
+  /**
+   * Send receipt for the email copy (#323). Set only after SMTP
+   * accepts, so a retry can't double-deliver. Null means no email was
+   * sent for this row — the correct state for every kind outside
+   * EMAILED_NOTIFICATION_KINDS and for every admin recipient.
+   */
+  emailedAt: timestamp("emailed_at", { mode: "string", withTimezone: true }),
 });
 
 export const auditLogEntries = pgTable("audit_log_entries", {

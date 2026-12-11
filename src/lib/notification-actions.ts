@@ -17,7 +17,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { notifications } from "@/db/schema";
+import { notifications, users } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth-stub";
 import {
   CONTEXTUAL_NOTIFICATION_KINDS,
@@ -96,5 +96,30 @@ export async function markContextualNotificationsRead(
     );
 
   revalidatePath("/", "layout");
+  revalidatePath("/notifications");
+}
+
+/**
+ * Flip the member's own switch for emailed notifications (#323).
+ *
+ * userId comes from the session, never the form — same rule as the
+ * read-marking actions above. The unsubscribe link in email is the
+ * other way in, and it carries an HMAC instead of a session because
+ * the member following it is not signed in.
+ */
+export async function setEmailNotificationPreference(formData: FormData) {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Sign in required");
+
+  // Checkbox semantics: present means on. The form posts a hidden
+  // "off" alongside, so an unchecked box is an explicit false rather
+  // than a missing field we have to guess about.
+  const enabled = String(formData.get("enabled") ?? "") === "on";
+
+  await db
+    .update(users)
+    .set({ emailNotificationsEnabled: enabled })
+    .where(eq(users.id, user.id));
+
   revalidatePath("/notifications");
 }

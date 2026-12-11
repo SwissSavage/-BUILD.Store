@@ -3173,6 +3173,59 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   profile_hidden_pending_fix: "Profile hidden pending a fix",
 };
 
+/**
+ * Kinds that also go out by email (#323).
+ *
+ * ─────────────────────────────────────────────────────────────
+ * THE TEST FOR BEING ON THIS LIST
+ *
+ * Two conditions, both required: the notification is about the
+ * member's OWN work, and it is waiting on them to do something or
+ * tells them a decision they cannot find out any other way. A member
+ * who never opens the app this week should still not miss it.
+ *
+ * Everything else stays in-app. "Your thing was published", "someone
+ * posted in community", "a milestone moved" — all real, none urgent
+ * enough to earn an inbox.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * DELIBERATE OMISSIONS
+ *
+ * direct_message passes the personal test and fails the volume one.
+ * One email per DM turns a conversation into a mail bomb, and the
+ * fix for that is a digest, not an allowlist entry. Same reasoning
+ * for community_message and the milestone_due_soon / _important
+ * rungs, which exist precisely so the urgent rung means something.
+ *
+ * ADMIN FAN-OUTS ARE NOT HERE AND CANNOT BE. The dispatcher also
+ * checks users.is_admin, so even if an operational kind landed on
+ * this list it would not reach an admin inbox. Two gates, because
+ * the issue that prompted this is a flooded inbox either way.
+ */
+export const EMAILED_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> =
+  new Set<NotificationKind>([
+    // Change requested on work the member submitted.
+    "epk_revision_requested",
+    "profile_disclosure_fix",
+    "profile_hidden_pending_fix",
+    // Decisions on the member's own application or work.
+    "membership_decision",
+    "project_application_decision",
+    "whitelist_decision",
+    "quote_approved",
+    "quote_declined",
+    // A contract sitting on the member's signature.
+    "engagement_terms_review",
+    "engagement_terms_declined",
+    // Last two rungs only — the ones that mean today or already late.
+    "milestone_due_urgent",
+    "milestone_overdue",
+    // Someone is trying to book the member and is waiting on a reply.
+    "booking_request_received",
+    "booking_request_approved",
+    "booking_request_declined",
+  ]);
+
 /* ------------------------------------------------------------------ */
 /*  Project milestones (Domino's-tracker style)                        */
 /*                                                                     */
@@ -3250,6 +3303,12 @@ export interface Notification {
   createdAt: string;
   /** ISO timestamp the user acknowledged the entry. Null = unread. */
   readAt: string | null;
+  /**
+   * ISO timestamp the emailed copy was accepted by SMTP (#323). Null
+   * for every kind outside EMAILED_NOTIFICATION_KINDS, every admin
+   * recipient, and anyone who has turned notification email off.
+   */
+  emailedAt?: string | null;
 }
 
 /* --------------------------------------------------------------------

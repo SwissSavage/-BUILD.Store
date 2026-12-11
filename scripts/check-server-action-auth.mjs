@@ -51,6 +51,15 @@ const PUBLIC = new Map([
       "recipient has no account yet. sendInviteLoiForSignature checks " +
       "the code exists, is unrevoked, unconsumed and unexpired.",
   ],
+  [
+    "confirmUnsubscribe",
+    "notification unsubscribe (#323): the member who needs this most " +
+      "is the one not signed in, so requiring a session would defeat " +
+      "it. The HMAC in the link is the credential — verified by " +
+      "verifyUnsubscribeToken before any write — and the only thing " +
+      "it authorises is setting email_notifications_enabled false for " +
+      "that one user.",
+  ],
 ]);
 
 const AUTH_CALLS = ["requireAdmin", "getCurrentUser", "requireUser"];

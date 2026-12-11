@@ -37,6 +37,7 @@ const id = (p: string) => `${p}_${run}_${randomBytes(3).toString("hex")}`;
 let nextDoc = 100_000_000 + Math.floor(Math.random() * 800_000_000);
 const docIds: string[] = [];
 const clientSigner = `priya.${run}@northwind.example`;
+const counsel = `counsel.${run}@northwind.example`;
 
 // ── stubs at the edges ───────────────────────────────────────────
 const documenso = new Map<string, Record<string, unknown>>();
@@ -140,7 +141,7 @@ after(async () => {
   const mine = `%[${run}]%`;
   const inMine = `(SELECT id FROM projects WHERE title LIKE $1)`;
   await pool.query(`DELETE FROM agreements WHERE project_id IN ${inMine}`, [mine]);
-  await pool.query(`DELETE FROM counterparties WHERE email = $1`, [clientSigner]);
+  await pool.query(`DELETE FROM counterparties WHERE email = ANY($1)`, [[clientSigner, counsel]]);
   await pool.query(`DELETE FROM documenso_inbox WHERE documenso_id = ANY($1)`, [docIds]);
   await pool.query(`DELETE FROM sows WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM engagement_terms WHERE project_id IN ${inMine}`, [mine]);
@@ -228,19 +229,17 @@ const signer = (email: string, signed: boolean) => ({
   signedAt: signed ? "2026-12-11T16:00:00.000Z" : null,
 });
 
-/** Attach a SOW, out for signature. Returns the completion event. */
-async function attachSow(projectId: string) {
+/** Attach a SOW, out for signature. Returns the completion event. By
+ *  default a crew lead signs as well as the client and the owner. */
+async function attachSow(projectId: string, signers?: string[]) {
+  const who = signers ?? [`${builder.id}@test.example`, clientSigner, "owner@fm.test"];
   const doc = String(nextDoc++);
   docIds.push(doc);
   documenso.set(doc, {
     id: Number(doc),
     title: "Northwind SOW",
     status: "PENDING",
-    recipients: [
-      signer(`${builder.id}@test.example`, false),
-      signer(clientSigner, false),
-      signer("owner@fm.test", false),
-    ],
+    recipients: who.map((e) => signer(e, false)),
     createdAt: "2026-12-11T12:00:00.000Z",
   });
   actor = admin;
@@ -252,11 +251,7 @@ async function attachSow(projectId: string) {
     status: "COMPLETED",
     completedAt: "2026-12-11T16:00:00.000Z",
     // A crew lead signing as well is on our side, not the client.
-    recipients: [
-      signer(`${builder.id}@test.example`, true),
-      signer(clientSigner, true),
-      signer("owner@fm.test", true),
-    ],
+    recipients: who.map((e) => signer(e, true)),
   };
   return {
     doc,
@@ -594,6 +589,123 @@ test("an amended SOW out for signature does not stop work the executed one allow
     [projectId],
   );
   assert.deepEqual(rows.map((r) => r.version), ["1", "2"]);
+});
+
+async function filedUnder(projectId: string) {
+  const { rows } = await pool.query(
+    `SELECT c.email FROM agreements a JOIN counterparties c ON c.id = a.counterparty_id
+      WHERE a.project_id = $1 AND a.agreement_type = 'sow'`,
+    [projectId],
+  );
+  return rows.map((r) => r.email);
+}
+
+async function currentVersion(projectId: string) {
+  const { rows } = await pool.query(
+    `SELECT v.id FROM sow_versions v JOIN sows s ON s.id = v.sow_id
+      WHERE s.project_id = $1 AND v.superseded_at IS NULL`,
+    [projectId],
+  );
+  return rows[0].id as string;
+}
+
+test("the client is filed as the client, even with an account here, and is never guessed", async () => {
+  const docs = await import("@/lib/sow-documents");
+  // Clients can sign up as viewers. Having an account does not make
+  // someone our side (PR 360 review).
+  await pool.query(
+    `INSERT INTO users (id, email, handle, first_name, last_name, is_admin, membership_tier)
+     VALUES ($1, $2, $1, 'Priya', 'Shah', false, 'viewer')`,
+    [id("u"), clientSigner],
+  );
+  const withAccount = await awardedContract("Client with an account");
+  const res = await (await attachSow(withAccount)).execute();
+  assert.equal(res.sowFiled, true, JSON.stringify(res));
+  assert.deepEqual(await filedUnder(withAccount), [clientSigner]);
+
+  // Two people outside the cooperative signed and the client record
+  // names neither: not guessed, not filed, and the page says so.
+  const twoOutside = await awardedContract("Two outside signers");
+  const two = await (
+    await attachSow(twoOutside, [`${builder.id}@test.example`, counsel, clientSigner, "owner@fm.test"])
+  ).execute();
+  assert.equal(two.sowFiled, false);
+  assert.deepEqual(await filedUnder(twoOutside), []);
+  const v = await currentVersion(twoOutside);
+  const status = await docs.sowFilingStatus(v);
+  assert.equal(status.kind, "unfiled");
+  assert.equal(status.kind === "unfiled" && status.choice.kind, "ambiguous");
+  assert.deepEqual(
+    status.kind === "unfiled" && status.choice.kind === "ambiguous"
+      ? status.choice.candidates.map((c) => c.email).sort()
+      : [],
+    [clientSigner, counsel].sort(),
+    "the crew lead is not offered as the client",
+  );
+  // The admin picks. The crew lead is refused; the client is filed once.
+  actor = admin;
+  const wrong = await sowActions.fileSowAgreement(
+    form({ projectId: twoOutside, versionId: v, signerEmail: `${builder.id}@test.example` }),
+  );
+  assert.equal(wrong.ok, false);
+  const picked = await sowActions.fileSowAgreement(
+    form({ projectId: twoOutside, versionId: v, signerEmail: clientSigner }),
+  );
+  assert.equal(picked.ok, true, picked.message);
+  await sowActions.fileSowAgreement(form({ projectId: twoOutside, versionId: v, signerEmail: counsel }));
+  assert.deepEqual(await filedUnder(twoOutside), [clientSigner], "filed once, under the pick");
+  actor = builder;
+  assert.equal((await sowActions.fileSowAgreement(form({ versionId: v }))).ok, false, "admin only");
+  actor = admin;
+
+  // With the client's primary contact on record, the record decides.
+  const onRecord = await awardedContract("Contact on record");
+  await pool.query(
+    `UPDATE clients SET primary_contact_email = $1
+      WHERE id = (SELECT client_ref_id FROM projects WHERE id = $2)`,
+    [clientSigner, onRecord],
+  );
+  const rec = await (
+    await attachSow(onRecord, [counsel, clientSigner, "owner@fm.test"])
+  ).execute();
+  assert.equal(rec.sowFiled, true, JSON.stringify(rec));
+  assert.deepEqual(await filedUnder(onRecord), [clientSigner]);
+
+  // Only our side signed besides the owner: nothing to file, and the
+  // page says that rather than offering a retry.
+  const ours = await awardedContract("Only our side signed");
+  await (await attachSow(ours, [`${builder.id}@test.example`, "owner@fm.test"])).execute();
+  const none = await docs.sowFilingStatus(await currentVersion(ours));
+  assert.equal(none.kind === "unfiled" && none.choice.kind, "none");
+});
+
+test("an executed SOW that was never filed can be filed later, one at a time or all at once", async () => {
+  const docs = await import("@/lib/sow-documents");
+  // Executed before filing existed, or its filing failed: the row is
+  // missing and the SOW is executed.
+  const one = await awardedContract("Executed before filing");
+  const two = await awardedContract("Filing failed");
+  await (await attachSow(one)).execute();
+  await (await attachSow(two)).execute();
+  await pool.query(`DELETE FROM agreements WHERE project_id = ANY($1)`, [[one, two]]);
+
+  const v1 = await currentVersion(one);
+  const status = await docs.sowFilingStatus(v1);
+  assert.equal(status.kind === "unfiled" && status.choice.kind, "found", "a retry is offered");
+  const listed = (await docs.unfiledExecutedSows()).map((r) => r.projectId);
+  assert.ok(listed.includes(one) && listed.includes(two), "the registry lists both");
+
+  actor = admin;
+  const retried = await sowActions.fileSowAgreement(form({ projectId: one, versionId: v1 }));
+  assert.equal(retried.ok, true, retried.message);
+  assert.equal((await docs.sowFilingStatus(v1)).kind, "filed");
+
+  const swept = await sowActions.fileAllUnfiledSows(form({}));
+  assert.equal(swept.ok, true, swept.message);
+  assert.deepEqual(await filedUnder(two), [clientSigner]);
+  assert.deepEqual(await filedUnder(one), [clientSigner], "the sweep does not file twice");
+  const after = (await docs.unfiledExecutedSows()).map((r) => r.projectId);
+  assert.ok(!after.includes(one) && !after.includes(two));
 });
 
 // ── the migration ────────────────────────────────────────────────

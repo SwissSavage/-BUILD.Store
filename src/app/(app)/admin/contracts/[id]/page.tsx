@@ -72,9 +72,10 @@ import { SowRefreshButton } from "@/components/SowRefreshButton";
 import { HubspotWinRetryButton } from "@/components/HubspotWinRetryButton";
 import { accountOwnerEmail } from "@/lib/sow-documents";
 import { SowWaiverForm } from "@/components/SowWaiverForm";
+import { SowFilingForm } from "@/components/SowFilingForm";
+import { sowFilingStatus, type SowFilingStatus } from "@/lib/sow-documents";
 import {
   completedContractsForSameClient,
-  filedAgreementFor,
   paperworkFor,
   type PaperworkState,
 } from "@/lib/sow-gate";
@@ -109,7 +110,7 @@ function SowStage({
   hubspotOwed,
   paperwork,
   returningEvidence,
-  filed,
+  filing,
 }: {
   projectId: string;
   versions: SowVersionRow[];
@@ -121,8 +122,8 @@ function SowStage({
   paperwork: PaperworkState | null;
   /** The client's other completed contracts, if any. */
   returningEvidence: Array<{ id: string; title: string }>;
-  /** Whether the executed version is filed in agreements. */
-  filed: boolean;
+  /** Where the executed version stands in the agreements registry. */
+  filing: SowFilingStatus | null;
 }) {
   const current = versions.find((v) => !v.supersededAt) ?? null;
   const earlier = versions.filter((v) => v !== current);
@@ -212,22 +213,40 @@ function SowStage({
               needed: reads the document and brings this version up to
               it, forward only (PR 352 review). */}
           {!executed && <SowRefreshButton versionId={current.id} />}
-          {executed &&
-            (filed ? (
-              <p className="text-ink-muted">
-                Filed in the{" "}
-                <Link href="/admin/agreements" className="text-brand-magentaText hover:underline">
-                  agreements registry
-                </Link>
-                .
+          {executed && filing?.kind === "filed" && (
+            <p className="text-ink-muted">
+              Filed in the{" "}
+              <Link href="/admin/agreements" className="text-brand-magentaText hover:underline">
+                agreements registry
+              </Link>
+              .
+            </p>
+          )}
+          {executed && filing?.kind === "unfiled" && (
+            <div className="space-y-2 rounded-lg border border-[var(--fm-red-text)]/40 px-3 py-2 text-ink">
+              <p>
+                <StatusPill tone="bad">Not filed</StatusPill>{" "}
+                {filing.choice.kind === "found"
+                  ? `Not in the agreements registry yet: it was executed before filing existed, or the filing failed. It will be filed under ${filing.choice.signer.name ?? filing.choice.signer.email} (${filing.choice.signer.email}).`
+                  : filing.choice.kind === "ambiguous"
+                    ? "Not filed: more than one person outside the cooperative signed, and none is the client's primary contact on record, so who signed for the client is not guessed."
+                    : "Not filed: nobody outside the cooperative signed this version (only the account owner, an admin or the crew), so there is no client to file it under."}
               </p>
-            ) : (
-              <p className="rounded-lg border border-[var(--fm-red-text)]/40 px-3 py-2 text-ink">
-                Not filed in the agreements registry: no signer other than
-                the account owner has signed this version, so there is no
-                client to file it under.
-              </p>
-            ))}
+              {filing.choice.kind === "found" && (
+                <SowFilingForm projectId={projectId} versionId={current.id} />
+              )}
+              {filing.choice.kind === "ambiguous" && (
+                <SowFilingForm
+                  projectId={projectId}
+                  versionId={current.id}
+                  candidates={filing.choice.candidates.map((c) => ({
+                    email: c.email,
+                    name: c.name ?? null,
+                  }))}
+                />
+              )}
+            </div>
+          )}
           {executed && hubspotOwed && (
             <div className="space-y-1 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2">
               <p>
@@ -493,10 +512,10 @@ export default async function ContractHubPage({
   // signed it. One test, the gate's, for the header, the stage and
   // every writer that refuses work (contract flow PR 5).
   const currentSow = sowVersions.find((v) => !v.supersededAt);
-  const [paperwork, returningEvidence, filedRow] = await Promise.all([
+  const [paperwork, returningEvidence, filing] = await Promise.all([
     safely(() => paperworkFor(id), null),
     safely(() => completedContractsForSameClient(id), []),
-    currentSow ? safely(() => filedAgreementFor(currentSow.id), null) : Promise.resolve(null),
+    currentSow ? safely(() => sowFilingStatus(currentSow.id), null) : Promise.resolve(null),
   ]);
   const sowExecuted = paperwork?.kind === "executed" || paperwork?.kind === "amending";
 
@@ -580,7 +599,7 @@ export default async function ContractHubPage({
           }
           paperwork={paperwork}
           returningEvidence={returningEvidence}
-          filed={Boolean(filedRow)}
+          filing={filing}
         />
 
         <Stage

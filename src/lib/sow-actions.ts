@@ -37,6 +37,8 @@ import { getCurrentUser } from "@/lib/auth-stub";
 import { getDocument } from "@/lib/documenso";
 import {
   recordExecutedSow,
+  fileExecutedSow,
+  unfiledExecutedSows,
   pushDealWon,
   accountOwnerEmail,
   advanceSowVersion,
@@ -616,4 +618,78 @@ export async function dismissInboxDocument(formData: FormData): Promise<void> {
     });
   }
   revalidatePath("/admin/agreements");
+}
+
+function filingMessage(o: Awaited<ReturnType<typeof fileExecutedSow>>): SowActionResult {
+  switch (o.kind) {
+    case "filed":
+      return { ok: true, message: "Filed in the agreements registry." };
+    case "already_filed":
+      return { ok: true, message: "It was already in the agreements registry." };
+    case "not_executed":
+      return { ok: false, message: "This version is not executed, so there is nothing to file." };
+    case "none":
+      return {
+        ok: false,
+        message: "Nobody outside the cooperative signed this version, so there is no client to file it under.",
+      };
+    case "ambiguous":
+      return { ok: false, message: "More than one person outside the cooperative signed. Pick the client's signer." };
+    case "not_a_candidate":
+      return { ok: false, message: "That person did not sign this version for the client. Pick one of the signers listed." };
+  }
+}
+
+/**
+ * Files an executed SOW version that is not in the agreements registry
+ * yet (PR 360 review): one executed before filing existed, one whose
+ * filing failed, or one where an admin has to say who signed for the
+ * client. Writes the same row the webhook would, through the same
+ * function, so a retry and the first attempt cannot differ.
+ */
+export async function fileSowAgreement(formData: FormData): Promise<SowActionResult> {
+  const admin = await getCurrentUser();
+  if (!admin?.isAdmin) return { ok: false, message: "Admin only." };
+  const versionId = String(formData.get("versionId") ?? "").trim();
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const signerEmail = String(formData.get("signerEmail") ?? "").trim() || null;
+  if (!versionId) return { ok: false, message: "No SOW version given." };
+  try {
+    const outcome = await fileExecutedSow(versionId, signerEmail);
+    if (projectId) revalidateSow(projectId);
+    else revalidatePath("/admin/agreements");
+    return filingMessage(outcome);
+  } catch (err) {
+    console.error("[sow] filing from the contract page failed", versionId, err);
+    return { ok: false, message: "Filing failed. Nothing was written; try again." };
+  }
+}
+
+/**
+ * The registry's sweep: files every executed SOW that is not on file
+ * and whose client signer is clear. The rest are listed with the
+ * reason, for an admin to settle on the contract page.
+ */
+export async function fileAllUnfiledSows(_formData: FormData): Promise<SowActionResult> {
+  const admin = await getCurrentUser();
+  if (!admin?.isAdmin) return { ok: false, message: "Admin only." };
+  const pending = await unfiledExecutedSows();
+  let filed = 0;
+  let undecided = 0;
+  let failed = 0;
+  for (const p of pending) {
+    try {
+      const o = await fileExecutedSow(p.versionId);
+      if (o.kind === "filed" || o.kind === "already_filed") filed++;
+      else undecided++;
+    } catch (err) {
+      console.error("[sow] sweep filing failed", p.versionId, err);
+      failed++;
+    }
+  }
+  revalidatePath("/admin/agreements");
+  const parts = [`Filed ${filed} of ${pending.length}.`];
+  if (undecided > 0) parts.push(`${undecided} need a decision on the contract page.`);
+  if (failed > 0) parts.push(`${failed} failed; try again.`);
+  return { ok: failed === 0, message: parts.join(" ") };
 }

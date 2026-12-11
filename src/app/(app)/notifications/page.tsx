@@ -22,9 +22,13 @@ import {
   notificationsForUser,
   unreadNotificationCount,
 } from "@/lib/readers/notifications";
+import { eq } from "drizzle-orm";
+import { db } from "@/db/client";
+import { users } from "@/db/schema";
 import {
   markAllNotificationsRead,
   markNotificationRead,
+  setEmailNotificationPreference,
 } from "@/lib/notification-actions";
 import { NOTIFICATION_KIND_LABELS, type NotificationKind } from "@/lib/types";
 import { Card, CardEyebrow } from "@/components/Card";
@@ -104,6 +108,22 @@ export default async function NotificationsPage() {
   const earlier = all.filter((n) => n.readAt !== null);
   const unreadCount = await unreadNotificationCount(user.id);
 
+  // Read the switch straight from the row rather than the session
+  // object: the unsubscribe link flips it without a session, so a
+  // cached session value would show the member the opposite of what
+  // they just did.
+  let emailEnabled = true;
+  try {
+    const [prefRow] = await db
+      .select({ enabled: users.emailNotificationsEnabled })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    emailEnabled = prefRow?.enabled ?? true;
+  } catch (err) {
+    console.error(`NOTIFICATION_PREF_READ_FAILED user=${user.id}`, err);
+  }
+
   return (
     <div className="mx-auto max-w-app px-6 py-12">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -129,6 +149,44 @@ export default async function NotificationsPage() {
           </form>
         )}
       </div>
+
+      {/*
+        The member's control over the emailed copy (#323). It lives
+        here rather than on a settings page nobody opens: this is the
+        screen somebody lands on when they want these to stop, and the
+        unsubscribe link in every email points back to it.
+      */}
+      <Card className="mt-8">
+        <CardEyebrow>By email</CardEyebrow>
+        <form
+          action={setEmailNotificationPreference}
+          className="mt-3 flex flex-wrap items-center justify-between gap-4"
+        >
+          <label className="flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              name="enabled"
+              defaultChecked={emailEnabled}
+              className="mt-1 h-4 w-4 accent-[var(--brand-magenta)]"
+            />
+            <span>
+              Email me when something is waiting on me
+              <span className="mt-1 block text-xs text-ink-muted">
+                Changes requested on your work, decisions on what you
+                submitted, a contract needing your signature, and
+                milestones due today or already late. Everything else
+                stays in the app.
+              </span>
+            </span>
+          </label>
+          <Button
+            type="submit"
+            className="rounded-full border border-[var(--surface-border)] px-4 py-2 text-xs hover:border-brand-magenta hover:text-brand-magentaText"
+          >
+            Save
+          </Button>
+        </form>
+      </Card>
 
       {all.length === 0 ? (
         <Card className="mt-10">

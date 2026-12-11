@@ -48,6 +48,23 @@ export const STATUS_RANK: Record<SignatureStatus, number> = {
   rejected: 3,
   voided: 3,
 };
+/**
+ * The statuses a row may hold for `next` to move it forward: everything
+ * ranked strictly below it. The write is guarded on this set rather
+ * than on the one status the handler read, because Documenso can send
+ * "viewed" and "completed" for the same document at nearly the same
+ * moment. Guarded on the status read, the completion that lost the race
+ * matched no row, was answered as a duplicate, and left a signed
+ * document marked viewed. Guarded on "anything earlier", it still moves
+ * the row, and a late "viewed" still cannot pull a completed one back.
+ * (PR 341 review, 2026-12-11.)
+ */
+export function statusesBelow(next: SignatureStatus): SignatureStatus[] {
+  return (Object.keys(STATUS_RANK) as SignatureStatus[]).filter(
+    (s) => STATUS_RANK[s] < STATUS_RANK[next],
+  );
+}
+
 export function advances(
   current: SignatureStatus | null | undefined,
   next: SignatureStatus,

@@ -280,6 +280,27 @@ export async function getDocument(
 }
 
 /**
+ * Delete a document, which is how v1 withdraws one that was sent and
+ * not yet signed. Used when the approval a signing document was made
+ * for no longer stands, so the client is not left holding a live link
+ * to terms they reopened.
+ *
+ * Wraps DELETE /api/v1/documents/:id (operationId deleteDocument; 200
+ * returns the document). v1 marks it deprecated but still supported.
+ * The spec does not say what a recipient sees afterwards, so callers
+ * treat it as best effort and the webhook still guards against a
+ * signature landing on a withdrawn document.
+ */
+export async function deleteDocument(
+  documentId: string | number,
+): Promise<DocumensoDocument> {
+  return documensoFetch<DocumensoDocument>(
+    `/api/v1/documents/${documentId}`,
+    { method: "DELETE" },
+  );
+}
+
+/**
  * Low-level: generate a document from a template. Verified against
  * ZGenerateDocumentFromTemplateMutationSchema in the v1 contract.
  *

@@ -39,6 +39,7 @@ import {
 } from "@/lib/quote-signature";
 import { buildSignedQuotePdf } from "@/lib/quote-signed-pdf";
 import { createDocumentFromPdf } from "@/lib/documenso";
+import { withdrawQuoteSignatureDocument } from "@/lib/quote-signature-document";
 import { sendTransactionalEmail } from "@/lib/email";
 import { headers } from "next/headers";
 import { newQuoteClientToken } from "@/lib/secure-token";
@@ -806,15 +807,41 @@ export async function approveCooperativeQuote(formData: FormData) {
       });
       // Its own columns, not client_sow_documenso_id: the SOW dispatch
       // below writes that one and used to erase this id every time.
-      await db
+      //
+      // Only onto the approval that made this document. The upload
+      // takes seconds; if the client reopened in that time, or reopened
+      // and approved again, writing by quote id alone put a stale id
+      // back on a reopened quote or over the newer approval's document.
+      // clientSignedAt is this approval's own stamp and a reopen clears
+      // it, so it identifies the approval. (PR 341 review.)
+      const [held] = await db
         .update(cooperativeQuotes)
         .set({
           clientSignatureDocumensoId: String(signing.documentId),
           clientSignatureDocumentStatus: "sent",
           clientSignatureDocumentCompletedAt: null,
         })
-        .where(eq(cooperativeQuotes.id, quote.id));
-      quoteSigningUrl = signing.signingUrl;
+        .where(
+          and(
+            eq(cooperativeQuotes.id, quote.id),
+            eq(cooperativeQuotes.status, "approved"),
+            eq(cooperativeQuotes.clientSignedAt, signedAt),
+            isNull(cooperativeQuotes.clientSignatureDocumensoId),
+          ),
+        )
+        .returning({ id: cooperativeQuotes.id });
+      if (held) {
+        quoteSigningUrl = signing.signingUrl;
+      } else {
+        // The approval this document was made for no longer stands, so
+        // nobody should be able to sign it.
+        await withdrawQuoteSignatureDocument({
+          quoteId: quote.id,
+          clientDisplayName: quote.clientDisplayName,
+          documentId: String(signing.documentId),
+          reason: "approval_no_longer_stands",
+        });
+      }
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error("[quote] signature dispatch failed", quote.id, err);
@@ -1217,6 +1244,7 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
   const previousStatus = quote.status;
   const previousLead = quote.selectedLeadUserId;
   const previousDecidedAt = quote.decidedAt;
+  const previousDocumentId = quote.clientSignatureDocumensoId;
   // Clears the signature with the decision. A reopened quote that kept
   // the old signature fields would read as signed the next time anyone
   // looked, and a fresh approval writes all of them again anyway.
@@ -1238,6 +1266,12 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
       and(
         eq(cooperativeQuotes.id, quote.id),
         eq(cooperativeQuotes.status, previousStatus),
+        // The document this reopen withdraws must be the one it clears.
+        // An approval's upload finishing between the read and this write
+        // would otherwise be cleared here and left live in Documenso.
+        previousDocumentId
+          ? eq(cooperativeQuotes.clientSignatureDocumensoId, previousDocumentId)
+          : isNull(cooperativeQuotes.clientSignatureDocumensoId),
         // The webhook may complete the signature between the read and
         // this write. Only an unsigned approval can be reopened.
         or(
@@ -1255,6 +1289,18 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
   quote.status = "viewed";
   quote.decidedAt = null;
   quote.selectedLeadUserId = null;
+
+  // The document the client was asked to sign is for the approval just
+  // reopened. Left live, the client could still sign it, and the
+  // webhook would find no matching id. (PR 341 review.)
+  if (previousDocumentId) {
+    await withdrawQuoteSignatureDocument({
+      quoteId: quote.id,
+      clientDisplayName: quote.clientDisplayName,
+      documentId: previousDocumentId,
+      reason: "reopened",
+    });
+  }
 
   const [project] = await db
     .select({ title: projects.title })

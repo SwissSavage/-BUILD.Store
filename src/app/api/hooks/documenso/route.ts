@@ -38,7 +38,7 @@
  * doesn't retry-storm the endpoint.
  */
 import { NextResponse } from "next/server";
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   agreements as agreementsTable,
@@ -57,9 +57,11 @@ import {
   type DocumensoWebhookEventType,
 } from "@/lib/documenso";
 import { dispatchInviteEmail } from "@/lib/invite-email";
+import { reportSignatureOnWithdrawnDocument } from "@/lib/quote-signature-document";
 import {
   advances,
   isDocumentCompleted,
+  statusesBelow,
 } from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
 import { notify } from "@/lib/writers/notifications";
@@ -261,6 +263,17 @@ async function handleQuoteSignatureEvent(input: {
     console.warn(
       `[documenso webhook] quote signature ${event} on ${envelopeId} does not match quote ${quoteId} (holds ${row.documentId ?? "none"}). Not recorded.`,
     );
+    // Still not this quote's signature, but the client signed something:
+    // a document withdrawn by a reopen, or one whose withdrawal failed.
+    // Dropping it silently is how a real acceptance got lost.
+    if (statusForEvent(normalized) === "completed") {
+      await reportSignatureOnWithdrawnDocument({
+        quoteId,
+        clientDisplayName: row.clientDisplayName,
+        documentId: envelopeId,
+        heldDocumentId: row.documentId,
+      });
+    }
     return NextResponse.json({
       received: true,
       handled: false,
@@ -288,9 +301,13 @@ async function handleQuoteSignatureEvent(input: {
           and(
             eq(cooperativeQuotesTable.id, quoteId),
             eq(cooperativeQuotesTable.clientSignatureDocumensoId, envelopeId),
-            current
-              ? eq(cooperativeQuotesTable.clientSignatureDocumentStatus, current)
-              : isNull(cooperativeQuotesTable.clientSignatureDocumentStatus),
+            or(
+              isNull(cooperativeQuotesTable.clientSignatureDocumentStatus),
+              inArray(
+                cooperativeQuotesTable.clientSignatureDocumentStatus,
+                statusesBelow(next) as Exclude<SignatureStatus, "pending">[],
+              ),
+            ),
           ),
         )
         .returning({ id: cooperativeQuotesTable.id })
@@ -801,9 +818,10 @@ export async function POST(request: Request) {
           .where(
             and(
               eq(invoicesTable.id, invoice.id),
-              invoice.signatureStatus
-                ? eq(invoicesTable.signatureStatus, invoice.signatureStatus)
-                : isNull(invoicesTable.signatureStatus),
+              or(
+                isNull(invoicesTable.signatureStatus),
+                inArray(invoicesTable.signatureStatus, statusesBelow(newStatus)),
+              ),
             ),
           )
           .returning({ id: invoicesTable.id })
@@ -877,12 +895,10 @@ export async function POST(request: Request) {
           .where(
             and(
               eq(agreementsTable.id, existingAgreement.id),
-              existingAgreement.signatureStatus
-                ? eq(
-                    agreementsTable.signatureStatus,
-                    existingAgreement.signatureStatus,
-                  )
-                : isNull(agreementsTable.signatureStatus),
+              or(
+                isNull(agreementsTable.signatureStatus),
+                inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
+              ),
             ),
           )
           .returning({ id: agreementsTable.id })

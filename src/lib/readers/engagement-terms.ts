@@ -6,7 +6,7 @@
  * until they answer, so the project row alone cannot say one is
  * waiting; this does.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { engagementTerms, projects } from "@/db/schema";
 import { termsDecisionRefusal } from "@/lib/engagement-terms";
@@ -59,4 +59,22 @@ export async function hasPendingAmendment(projectId: string): Promise<boolean> {
     )
     .limit(1);
   return Boolean(row);
+}
+
+/**
+ * Who the latest terms on an engagement are addressed to, pending or
+ * not, or null when it has none. Every version is addressed to the same
+ * Builder, so this is whose pay the project row carries; the panel
+ * passes it to engagementPanelView.
+ */
+export async function getLatestTermsAddressee(
+  projectId: string,
+): Promise<{ talentUserId: string | null } | null> {
+  const [row] = await db
+    .select({ talentUserId: engagementTerms.talentUserId })
+    .from(engagementTerms)
+    .where(eq(engagementTerms.projectId, projectId))
+    .orderBy(desc(engagementTerms.version))
+    .limit(1);
+  return row ?? null;
 }

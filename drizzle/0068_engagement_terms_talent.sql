@@ -23,19 +23,34 @@
 -- vanishing with it (a cascade) or losing who it was for (SET NULL).
 -- deleteMember already translates the 23503.
 --
--- Backfill: a row on an engagement with exactly one person on its
--- roster is addressed to that person, which is how every direct
--- engagement starts. A row on an engagement with nobody or with two or
--- more is left null, because the roster cannot say which of them the
--- terms were for. How many rows that is cannot be known from here:
--- production is not reachable from where this was written. A null row
--- fails closed: nobody may decide it, the Builder is shown why, and
--- the review page and dashboard stop offering it. The way out is the
--- same rule applied when the row is read (termsAddressee): once an
--- admin leaves only the right Builder on the engagement, that Builder
--- can decide it, and their decision records them on the row.
+-- Backfill, in two steps.
 --
--- Only roster ids that are real users are written, so a stale id in
+-- 1. A row already decided (accepted or declined, including one later
+--    superseded by an amendment) is addressed to the
+--    Builder who decided it, decided_by_user_id. Only a roster member
+--    could decide terms, from the day engagement_terms was created
+--    (PR 354), so that is the person they were put to. The roster
+--    today is not used for these: after a replacement or an addition
+--    it can name somebody else, and attributing an acceptance to the
+--    wrong Builder would put another person's hours and rate on them.
+--    decided_by_user_id is SET NULL when that account goes, so a
+--    decided row can still have none; it falls through to step 2.
+--
+-- 2. Any other row on an engagement with exactly one person on its
+--    roster is addressed to that person, which is how every direct
+--    engagement starts. A row on an engagement with nobody or with two
+--    or more is left null, because the roster cannot say which of them
+--    the terms were for. How many rows that is cannot be known from
+--    here: production is not reachable from where this was written. A
+--    null row fails closed: nobody may decide it, the Builder is shown
+--    why, and the review page and dashboard stop offering it. The way
+--    out is the same rule applied when the row is read
+--    (termsAddressee): once an admin leaves only the right Builder on
+--    the engagement, that Builder can decide it, and their decision
+--    records them on the row. updateEngagement refuses to write a new
+--    version that names nobody.
+--
+-- Only ids that are real users are written, so a stale id in
 -- assigned_member_ids leaves the row null rather than failing the
 -- foreign key and stopping the container.
 --
@@ -50,6 +65,13 @@ DO $$ BEGIN
     FOREIGN KEY ("talent_user_id") REFERENCES "users"("id");
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+UPDATE "engagement_terms" t
+SET "talent_user_id" = t."decided_by_user_id"
+WHERE t."talent_user_id" IS NULL
+  AND t."status" IN ('accepted', 'declined', 'superseded')
+  AND t."decided_by_user_id" IS NOT NULL
+  AND EXISTS (SELECT 1 FROM "users" u WHERE u."id" = t."decided_by_user_id");
 
 UPDATE "engagement_terms" t
 SET "talent_user_id" = p."assigned_member_ids"->>0

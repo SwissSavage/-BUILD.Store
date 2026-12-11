@@ -33,11 +33,15 @@
 -- rejected or voided are left alone (status only moves forward), as
 -- is anything that already has a signed_at.
 --
--- Timestamp. signature_completed_at on the proving row: the webhook
--- wrote it at the moment the completion event arrived, which is the
--- closest thing on record to when the document was signed. The audit
--- entry's created_at is the same moment and covers a row where it is
--- somehow null. updated_at is not used; any later edit moves it.
+-- Timestamp. The created_at of the earliest audit entry that proves
+-- the envelope complete: the moment the webhook first heard the whole
+-- document had completed. Not signature_completed_at. Before PR 341
+-- the webhook rewrote that column on every completed-type event with
+-- no guard, so a later document.signed, recipient.completed or a
+-- replayed completion reset it, and it can hold the time of the last
+-- such event rather than the completion. The audit entry is written
+-- once per event and never changed, so the earliest one is the more
+-- exact time. updated_at is not used either; any later edit moves it.
 --
 -- Left outstanding on purpose: a 'completed' row with no such audit
 -- entry. It may be signed by FM alone. The webhook files it when
@@ -52,7 +56,7 @@
 WITH proven AS (
   SELECT DISTINCT ON (a."documenso_envelope_id")
     a."documenso_envelope_id" AS envelope_id,
-    COALESCE(a."signature_completed_at", l."created_at") AS completed_at
+    l."created_at" AS completed_at
   FROM "agreements" a
   JOIN "audit_log_entries" l
     ON l."resource_kind" = 'agreement'

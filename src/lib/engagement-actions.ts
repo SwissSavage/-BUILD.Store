@@ -1088,6 +1088,14 @@ export type UpdateEngagementResult =
   | { ok: false; error: string };
 
 /**
+ * Why an edit that would send the Builder new terms is refused when the
+ * terms do not say which Builder they are for (a row from before
+ * drizzle/0068) and the roster cannot say either.
+ */
+const UNADDRESSED_TERMS_EDIT =
+  "Not saved. These terms do not name the Builder they are for, and this engagement does not have exactly one Builder on it, so the change would reach nobody. Leave only that Builder on the engagement and save again, or compose new terms for the Builder you mean.";
+
+/**
  * Change an engagement after it has been sent.
  *
  * ─────────────────────────────────────────────────────────────
@@ -1285,7 +1293,10 @@ export async function updateEngagement(
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId));
     // Every version of the terms is addressed to the same Builder as
-    // the one before it, never to whoever else is on the roster now.
+    // the one before it, never to whoever else is on the roster now. A
+    // row from before drizzle/0068 may name nobody; then the same rule
+    // the decision uses applies (termsAddressee): a roster of exactly
+    // one is that person, and the new version records them.
     const [latest] = await tx
       .select({ talentUserId: engagementTerms.talentUserId })
       .from(engagementTerms)
@@ -1296,6 +1307,15 @@ export async function updateEngagement(
       latest ?? { talentUserId: null },
       (locked.assignedMemberIds ?? []) as string[],
     );
+    // A new version that names nobody could be accepted by nobody, and
+    // the notice below would go to nobody, so the change would sit
+    // unseen. Refused before anything is written, with what to do.
+    const writesVersion = accepted
+      ? vsInForce.length > 0 && vsShown.length > 0
+      : vsShown.length > 0;
+    if (writesVersion && talentUserId === null) {
+      return { error: UNADDRESSED_TERMS_EDIT };
+    }
     const propose = async () => {
       if (pending) {
         await tx

@@ -298,23 +298,144 @@ test("a legacy row with no Builder on a shared roster fails closed, until the ro
   assert.equal(row.talent_user_id, builderA.id);
 });
 
-test("the migration addresses legacy rows only where the roster says whose they are, once", async () => {
+test("an amendment to a legacy row is addressed by the roster of one, recorded, and sent", async () => {
+  const projectId = await compose({ ceiling: 40 });
+  assert.deepEqual(await decide(builderA, projectId, "accept", 1), { ok: true, state: "accepted" });
+  // As a row from before 0068 the backfill could not attribute.
+  await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [projectId]);
+
+  const saved = await save(projectId, { engagementCeilingHours: 60 });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const rows = await termsRows(projectId);
+  assert.deepEqual(rows.map((r) => r.status), ["accepted", "pending"]);
+  assert.equal(rows[1].talent_user_id, builderA.id, "the new version names the one Builder");
+
+  const { rows: notes } = await pool.query(
+    `SELECT user_id FROM notifications WHERE href = $1 AND title LIKE 'Amended terms:%'`,
+    [`/projects/${projectId}/review`],
+  );
+  assert.deepEqual(notes.map((n) => n.user_id), [builderA.id], "the amendment reaches A");
+  assert.ok((await waitingOn(builderA)).includes(projectId));
+});
+
+test("an amendment to a legacy row on a shared roster is refused, with what to do, and writes nothing", async () => {
+  for (const acceptFirst of [true, false]) {
+    const projectId = await compose({ ceiling: 40 });
+    if (acceptFirst) {
+      assert.deepEqual(await decide(builderA, projectId, "accept", 1), { ok: true, state: "accepted" });
+    }
+    await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [projectId]);
+    await setRoster(projectId, [builderA.id, builderB.id]);
+    const before = await projectRow(projectId);
+    const termsBefore = await termsRows(projectId);
+
+    const res = await save(projectId, {
+      engagementCeilingHours: 60,
+      title: `Launch site renamed [${run}]`,
+    });
+    assert.equal(res.ok, false, JSON.stringify(res));
+    const error = (res as { error: string }).error;
+    assert.match(error, /do not name the Builder/);
+    assert.match(error, /Leave only that Builder on the engagement/);
+    assert.match(error, /compose new terms/);
+    assert.doesNotMatch(error, /\u2014/, "no em-dash in the message");
+
+    assert.deepEqual(await termsRows(projectId), termsBefore, "no version written");
+    const after = await projectRow(projectId);
+    assert.equal(after.title, before.title, "nothing on the project moved either");
+    assert.equal(after.engagement_ceiling_hours, before.engagement_ceiling_hours);
+    const { rows: notes } = await pool.query(
+      `SELECT 1 FROM notifications
+        WHERE href = $1 AND (title LIKE 'Amended terms:%' OR title LIKE 'Updated:%')`,
+      [`/projects/${projectId}/review`],
+    );
+    assert.equal(notes.length, 0, "nobody was told about a change that was not made");
+  }
+});
+
+test("the migration addresses legacy rows by who decided them, else by a roster of one, once", async () => {
   const single = await compose();
   const shared = await compose();
   const stale = await compose();
+  // Accepted by A; B has since replaced A, so the roster is B alone.
+  const replaced = await compose();
+  assert.deepEqual(await decide(builderA, replaced, "accept", 1), { ok: true, state: "accepted" });
+  await setRoster(replaced, [builderB.id]);
+  // Declined by a Builder whose account has gone (SET NULL): the
+  // roster of one is all there is to go on.
+  const orphaned = await compose();
+  assert.deepEqual(await decide(builderA, orphaned, "decline", 1), { ok: true, state: "declined" });
+  await pool.query(`UPDATE engagement_terms SET decided_by_user_id = NULL WHERE project_id = $1`, [orphaned]);
+  // Accepted by A on a roster that is now shared.
+  const decidedShared = await compose();
+  assert.deepEqual(await decide(builderA, decidedShared, "accept", 1), { ok: true, state: "accepted" });
+  await setRoster(decidedShared, [builderA.id, builderB.id]);
+  // Accepted by A, then superseded by a later amendment; B is on the
+  // roster alone now. The row still says who decided it.
+  const supersededDecided = await compose();
+  assert.deepEqual(await decide(builderA, supersededDecided, "accept", 1), { ok: true, state: "accepted" });
+  await pool.query(`UPDATE engagement_terms SET status = 'superseded' WHERE project_id = $1`, [supersededDecided]);
+  await setRoster(supersededDecided, [builderB.id]);
+
   await setRoster(shared, [builderA.id, builderB.id]);
   await setRoster(stale, [`gone_${run}`]);
+  const mine = [single, shared, stale, replaced, orphaned, decidedShared, supersededDecided];
   await pool.query(
     `UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = ANY($1)`,
-    [[single, shared, stale]],
+    [mine],
   );
 
   const sql = readFileSync("drizzle/0068_engagement_terms_talent.sql", "utf8");
-  const update = sql.slice(sql.indexOf("UPDATE"));
-  await pool.query(update);
-  await pool.query(update); // idempotent
+  const backfill = sql.slice(sql.indexOf("UPDATE"));
 
-  assert.equal((await termsRows(single))[0].talent_user_id, builderA.id);
-  assert.equal((await termsRows(shared))[0].talent_user_id, null, "two on the roster: unknowable");
-  assert.equal((await termsRows(stale))[0].talent_user_id, null, "a stale id does not break the FK");
+  // The backfill touches every engagement_terms row, and other test
+  // files share this database and run at the same time. So it runs on
+  // its own connection inside a transaction that is rolled back, and
+  // everything is asserted before the rollback: nothing outside this
+  // test's rows is ever changed.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: others } = await client.query(
+      `SELECT id, talent_user_id FROM engagement_terms WHERE NOT (project_id = ANY($1)) ORDER BY id`,
+      [mine],
+    );
+    await client.query(backfill);
+    await client.query(backfill); // idempotent
+
+    const talentOf = async (projectId: string) => {
+      const { rows } = await client.query(
+        `SELECT talent_user_id FROM engagement_terms WHERE project_id = $1 ORDER BY version`,
+        [projectId],
+      );
+      return rows[0].talent_user_id;
+    };
+    assert.equal(await talentOf(single), builderA.id);
+    assert.equal(await talentOf(shared), null, "two on the roster: unknowable");
+    assert.equal(await talentOf(stale), null, "a stale id does not break the FK");
+    assert.equal(await talentOf(replaced), builderA.id, "decided by A, not the roster's B");
+    assert.equal(await talentOf(orphaned), builderA.id, "no decider left: the roster of one");
+    assert.equal(await talentOf(decidedShared), builderA.id, "decided by A on a shared roster");
+    assert.equal(await talentOf(supersededDecided), builderA.id, "decided by A, later superseded");
+
+    // Rows that are not this test's are only ever filled in, never
+    // changed, and the rollback below puts even those back.
+    const { rows: othersAfter } = await client.query(
+      `SELECT id, talent_user_id FROM engagement_terms WHERE NOT (project_id = ANY($1)) ORDER BY id`,
+      [mine],
+    );
+    const before = new Map(others.map((r) => [r.id, r.talent_user_id]));
+    for (const r of othersAfter) {
+      const was = before.get(r.id);
+      if (was !== null && was !== undefined) assert.equal(r.talent_user_id, was, r.id);
+    }
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+
+  // Rolled back: this test's rows are as it left them.
+  for (const projectId of mine) {
+    assert.equal((await termsRows(projectId))[0].talent_user_id, null, projectId);
+  }
 });

@@ -327,17 +327,23 @@ test("backfill 0067 files envelopes the audit log proves complete, and only thos
   const unproven = await sendNcnda();
   const oldState = async (envelope: string, event: string) => {
     const [first] = await rows(envelope);
+    // Before PR 341 the update was unguarded and wrote
+    // signature_completed_at on every completed-type event, so a later
+    // replay left it at the replay's time, not the completion's.
     await pool.query(
-      `UPDATE agreements SET signature_status = 'completed', signature_completed_at = '2026-11-20T15:00:00Z'
+      `UPDATE agreements SET signature_status = 'completed', signature_completed_at = '2026-11-24T09:30:00Z'
         WHERE id = $1`,
       [first.id],
     );
-    // The reason format the webhook has written since 2026-08-13.
-    await pool.query(
-      `INSERT INTO audit_log_entries (id, actor_role_snapshot, action, resource_kind, resource_id, reason, created_at)
-       VALUES ($1, 'system', 'document.signature_completed', 'agreement', $2, $3, '2026-11-20T15:00:01Z')`,
-      [id("audit"), first.id, `Documenso ${event} — envelope ${envelope} on agreement ${first.id}.`],
-    );
+    // The reason format the webhook has written since 2026-08-13: one
+    // entry when the event first arrived, another for the replay.
+    for (const at of ["2026-11-20T15:00:01Z", "2026-11-24T09:30:00Z"]) {
+      await pool.query(
+        `INSERT INTO audit_log_entries (id, actor_role_snapshot, action, resource_kind, resource_id, reason, created_at)
+         VALUES ($1, 'system', 'document.signature_completed', 'agreement', $2, $3, $4)`,
+        [id("audit"), first.id, `Documenso ${event} — envelope ${envelope} on agreement ${first.id}.`, at],
+      );
+    }
     return first.id;
   };
   await oldState(proven, "DOCUMENT_COMPLETED");
@@ -349,7 +355,9 @@ test("backfill 0067 files envelopes the audit log proves complete, and only thos
 
   const filed = await rows(proven);
   assert.ok(filed.every((r) => r.signature_status === "completed"));
-  assert.ok(filed.every((r) => r.signed_at?.toISOString() === "2026-11-20T15:00:00.000Z"));
+  // Dated to the first completion entry in the audit log, not to the
+  // signature_completed_at a later replay reset.
+  for (const r of filed) assert.equal(r.signed_at?.toISOString(), "2026-11-20T15:00:01.000Z", r.id);
   assert.deepEqual(await outstandingOn(proven), []);
 
   const left = await rows(unproven);
@@ -361,4 +369,102 @@ test("backfill 0067 files envelopes the audit log proves complete, and only thos
   await pool.query(sql);
   assert.deepEqual(await rows(proven), filed);
   assert.deepEqual(await rows(unproven), left);
+});
+
+test("two overlapping deliveries of one completion file, audit and notify each row once", async () => {
+  // A retried or replayed delivery can arrive while the first is still
+  // in the route, so two deliveries of one completion can overlap.
+  // The route makes two guarded writes: advance the status, then file
+  // signedAt. If they are not one transaction, one delivery can advance
+  // the status, the other can then file signedAt, and both see a change
+  // and audit and notify.
+  //
+  // That needs the second delivery to run between the first one's two
+  // writes, a window too short to hit reliably. So the first status
+  // write the route makes is held for a moment after Postgres answers
+  // it, at the driver, which is where the real gap is. Nothing else
+  // about the route or the database is changed.
+  const UPDATE_STATUS = 'update "agreements" set "signature_status"';
+  let armed = false;
+  const hold = <T>(sql: unknown, result: T): T | Promise<T> => {
+    const text = typeof sql === "string" ? sql : (sql as { text?: string } | null)?.text;
+    if (!armed || typeof text !== "string" || !text.startsWith(UPDATE_STATUS)) return result;
+    armed = false;
+    return new Promise((resolve) => setTimeout(() => resolve(result), 300));
+  };
+  const pg = await import("pg");
+  const protos = [pg.Pool.prototype, pg.Client.prototype] as unknown as Array<{
+    query: (...args: unknown[]) => unknown;
+  }>;
+  const originals = protos.map((p) => p.query);
+  protos.forEach((p, i) => {
+    p.query = function (this: unknown, ...args: unknown[]) {
+      const out = originals[i].apply(this, args);
+      // Callback-style calls (pg-pool's own) pass straight through.
+      if (typeof args[args.length - 1] === "function" || !(out instanceof Promise)) return out;
+      return out.then((res) => hold(args[0], res));
+    };
+  });
+
+  const adminId = admin.id as string;
+  try {
+    for (const events of [
+      ["DOCUMENT_COMPLETED", "ENVELOPE_COMPLETED"],
+      ["DOCUMENT_COMPLETED", "DOCUMENT_COMPLETED"],
+    ]) {
+      const envelope = await sendNcnda();
+      const sent = await rows(envelope);
+      assert.equal(sent.length, 2);
+      await webhook({ event: "DOCUMENT_OPENED", payload: { id: Number(envelope), status: "PENDING" } });
+
+      armed = true;
+      const results = await Promise.all(
+        events.map((event) => webhook({ ...completion(envelope), event })),
+      );
+      assert.equal(armed, false, "the first status write was held");
+      const reported = results.filter((r) => r.duplicate !== true);
+      assert.equal(reported.length, 1, `exactly one delivery reports the change: ${JSON.stringify(results)}`);
+
+      const done = await rows(envelope);
+      for (const r of done) {
+        assert.equal(r.signature_status, "completed", r.id);
+        assert.equal(r.signed_at?.toISOString(), COMPLETED_AT, r.id);
+      }
+
+      // One completion audit entry per row, not one per delivery.
+      const { rows: audits } = await pool.query(
+        `SELECT resource_id, count(*)::int AS n FROM audit_log_entries
+          WHERE action = 'document.signature_completed' AND resource_id = ANY($1)
+          GROUP BY resource_id ORDER BY resource_id`,
+        [sent.map((r) => r.id)],
+      );
+      assert.deepEqual(
+        audits.map((a) => [a.resource_id, a.n]),
+        sent.map((r) => [r.id, 1]),
+      );
+
+      // One admin notification per row. notify() is fire-and-continue,
+      // so wait for the inserts to land, then give a second one time to
+      // arrive if it was going to.
+      const notesFor = async () => {
+        const { rows: notes } = await pool.query(
+          `SELECT body FROM notifications
+            WHERE user_id = $1 AND kind = 'agreement_signature_completed'
+              AND body LIKE $2`,
+          [adminId, `Envelope ${envelope} %`],
+        );
+        return sent.map((r) => notes.filter((n) => n.body.includes(`filed as ${r.id}.`)).length);
+      };
+      const deadline = Date.now() + 5000;
+      while ((await notesFor()).some((n) => n < 1) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.deepEqual(await notesFor(), sent.map(() => 1));
+    }
+  } finally {
+    protos.forEach((p, i) => {
+      p.query = originals[i];
+    });
+  }
 });

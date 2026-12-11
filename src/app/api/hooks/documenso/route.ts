@@ -557,6 +557,33 @@ async function handleQuoteSignatureEvent(input: {
 const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 /**
+ * The event type as it may appear in a log line: letters, digits,
+ * dots, dashes and underscores, else a placeholder. The body is
+ * authenticated, but nothing from it beyond this is ever logged.
+ */
+function describeEventForLog(event: unknown): string {
+  return typeof event === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(event)
+    ? event
+    : "(unrecognised event)";
+}
+
+/**
+ * Which of the places an envelope id can live were present, and
+ * whether each carried an id. Names and booleans only, never a value.
+ */
+function describeIdFields(payload: DocumensoWebhookPayload): string {
+  const containers = ["envelope", "document", "data", "payload"] as const;
+  return containers
+    .map((key) => {
+      const value = (payload as Record<string, unknown>)[key];
+      if (value === null || typeof value !== "object") return `${key}:absent`;
+      const id = (value as { id?: unknown }).id;
+      return `${key}.id:${id == null || id === "" ? "absent" : "present"}`;
+    })
+    .join(",");
+}
+
+/**
  * Read the body once, stopping as soon as it passes `limit` bytes.
  * Returns null when it is too large. Content-Length is checked first as
  * a cheap early exit, but it is not trusted: a chunked body has none,
@@ -658,37 +685,33 @@ export async function POST(request: Request) {
   // Postgres for consistency with the rest of the FM domain model.
   const envelopeId = target?.id != null ? String(target.id) : null;
 
-  // TEMP debug: when envelope id lookup misses, log the actual shape
-  // Documenso self-hosted is sending so we can add the right accessor.
-  // Removes after webhook is green end-to-end.
   if (!envelopeId) {
+    // Nothing to route to without an envelope id. Acknowledge so
+    // Documenso does not retry, but say which id fields were there so
+    // the accessor can be fixed from the deploy log. Only field NAMES
+    // and present/absent are logged, never a value: the body carries
+    // each recipient's signingUrl (a bearer link that signs as that
+    // person), names and emails.
     // eslint-disable-next-line no-console
-    console.log(
-      `[documenso webhook] DEBUG payload keys=[${Object.keys(payload).join(",")}] ` +
-        `dataKeys=[${payload.data ? Object.keys(payload.data as object).join(",") : "n/a"}] ` +
-        `bodyPreview=${rawBody.slice(0, 800)}`,
+    console.warn(
+      `[documenso webhook] ${describeEventForLog(event)} arrived without an envelope id, cannot route to a DB row. ` +
+        `idFields=[${describeIdFields(payload)}]`,
     );
+    if (!normalizeEvent(event)) {
+      return NextResponse.json({ received: true, handled: false, event });
+    }
+    return NextResponse.json({ received: true, handled: false, reason: "no envelope id" });
   }
 
-  // Always log for the audit trail — even events we don't route.
+  // Always log for the audit trail, even events we don't route.
   // eslint-disable-next-line no-console
   console.log(
-    `[documenso webhook] ${event} targetId=${envelopeId ?? "n/a"} recipient=${recipient?.email ?? "n/a"}`,
+    `[documenso webhook] ${event} targetId=${envelopeId} recipient=${recipient?.email ?? "n/a"}`,
   );
 
   const normalized = normalizeEvent(event);
   if (!normalized) {
     return NextResponse.json({ received: true, handled: false, event });
-  }
-
-  if (!envelopeId) {
-    // Nothing to route to without an envelope id — acknowledge so
-    // Documenso doesn't retry, but flag it.
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[documenso webhook] ${event} arrived without an envelope id — cannot route to a DB row.`,
-    );
-    return NextResponse.json({ received: true, handled: false, reason: "no envelope id" });
   }
 
   const now = new Date().toISOString();
@@ -1134,51 +1157,62 @@ export async function POST(request: Request) {
     // retried hours later does not date the signature to the retry.
     const signedAt = completed ? completionTime(target?.completedAt, now) : null;
 
-    // Forward-only across the whole envelope, guarded on "anything
-    // earlier" exactly as for an invoice.
-    const moved = envelopeAgreements.some((a) => advances(a.signatureStatus, newStatus))
-      ? await db
-          .update(agreementsTable)
-          .set({
-            signatureStatus: newStatus,
-            ...(completed ? { signatureCompletedAt: now } : {}),
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(agreementsTable.documensoEnvelopeId, envelopeId),
-              or(
-                isNull(agreementsTable.signatureStatus),
-                inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
+    // Both guarded writes run in one transaction. Two deliveries of the
+    // same completion can overlap (a retry of a delivery whose answer
+    // Documenso did not see, or a replay). Outside a transaction
+    // each could see the other's half-done work as something left to
+    // change, and both would audit and notify. Inside one, the second
+    // delivery blocks on the row locks the first holds, and when it
+    // commits the guards re-check the committed rows and match nothing.
+    const { moved, filed } = await db.transaction(async (tx) => {
+      // Forward-only across the whole envelope, guarded on "anything
+      // earlier" exactly as for an invoice.
+      const moved = envelopeAgreements.some((a) => advances(a.signatureStatus, newStatus))
+        ? await tx
+            .update(agreementsTable)
+            .set({
+              signatureStatus: newStatus,
+              ...(completed ? { signatureCompletedAt: now } : {}),
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(agreementsTable.documensoEnvelopeId, envelopeId),
+                or(
+                  isNull(agreementsTable.signatureStatus),
+                  inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
+                ),
               ),
-            ),
-          )
-          .returning({ id: agreementsTable.id })
-      : [];
+            )
+            .returning({ id: agreementsTable.id })
+        : [];
 
-    // File every completed row on the envelope that has no signedAt.
-    // Only where it is still empty, so a replay replaces nothing.
-    //
-    // A separate write, not part of the one above, because that one
-    // rightly skips a row already marked completed, and such a row can
-    // still lack a signedAt: before PR 341 a single recipient signing
-    // counted as completion, and FM signs an NCNDA first, so FM's own
-    // signature could mark a row completed while the counterparty had
-    // signed nothing. This event is the whole document (the recipient-
-    // level case returned earlier), which is what makes filing it safe.
-    const filed = completed
-      ? await db
-          .update(agreementsTable)
-          .set({ signedAt, updatedAt: now })
-          .where(
-            and(
-              eq(agreementsTable.documensoEnvelopeId, envelopeId),
-              eq(agreementsTable.signatureStatus, "completed"),
-              isNull(agreementsTable.signedAt),
-            ),
-          )
-          .returning({ id: agreementsTable.id })
-      : [];
+      // File every completed row on the envelope that has no signedAt.
+      // Only where it is still empty, so a replay replaces nothing.
+      //
+      // A separate write, not part of the one above, because that one
+      // rightly skips a row already marked completed, and such a row can
+      // still lack a signedAt: before PR 341 a single recipient signing
+      // counted as completion, and FM signs an NCNDA first, so FM's own
+      // signature could mark a row completed while the counterparty had
+      // signed nothing. This event is the whole document (the recipient-
+      // level case returned earlier), which is what makes filing it safe.
+      const filed = completed
+        ? await tx
+            .update(agreementsTable)
+            .set({ signedAt, updatedAt: now })
+            .where(
+              and(
+                eq(agreementsTable.documensoEnvelopeId, envelopeId),
+                eq(agreementsTable.signatureStatus, "completed"),
+                isNull(agreementsTable.signedAt),
+              ),
+            )
+            .returning({ id: agreementsTable.id })
+        : [];
+
+      return { moved, filed };
+    });
 
     const movedIds = new Set(moved.map((r) => r.id));
     const changed = envelopeAgreements.filter(

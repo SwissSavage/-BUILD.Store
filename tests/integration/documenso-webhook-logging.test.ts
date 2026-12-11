@@ -244,3 +244,48 @@ test("the right secret is accepted without a Content-Type and in the legacy head
   assert.equal(legacy.status, 200);
   assertNoLeak(bare.logs + legacy.logs, EVENT, SECRET);
 });
+
+test("an authenticated body with no envelope id logs which id fields were there, never body content", async () => {
+  // Shaped like a real self-hosted Documenso delivery whose id the
+  // accessor misses: recipients with their signing links, names and
+  // emails. A signingUrl signs as that person, so none of this may be
+  // written to a log line.
+  const SIGNING_URL = "https://sign.example.test/sign/Hv5Rk9Tz3Wq7Nb1Lx";
+  const EMAIL = "kestrel.oduya@example.test";
+  const NAME = "Kestrel Oduya";
+  const body = JSON.stringify({
+    event: "DOCUMENT_COMPLETED",
+    data: {
+      externalId: "agreement:Jw6Fy2Mc8Qp4",
+      recipients: [{ id: 7, email: EMAIL, name: NAME, signingUrl: SIGNING_URL, signingStatus: "SIGNED" }],
+    },
+    recipient: { id: "7", email: EMAIL, name: NAME },
+  });
+  const r = await call(post(body, { "x-documenso-secret": SECRET }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { received: true, handled: false, reason: "no envelope id" });
+  assertNoLeak(r.logs, body, SECRET);
+  assert.ok(!r.logs.includes(SIGNING_URL), `logs contain the signing URL:\n${r.logs}`);
+  assertNoWindow(r.logs, "Hv5Rk9Tz3Wq7Nb1Lx", "signing token");
+  assert.ok(!r.logs.toLowerCase().includes(EMAIL), `logs contain the email:\n${r.logs}`);
+  assert.ok(!r.logs.includes("kestrel"), `logs contain part of the email:\n${r.logs}`);
+  assert.ok(!r.logs.includes("Oduya"), `logs contain the name:\n${r.logs}`);
+  assertNoWindow(r.logs, "Jw6Fy2Mc8Qp4", "externalId");
+  // What it does say: the event and which id fields were present.
+  assert.match(r.logs, /DOCUMENT_COMPLETED/);
+  assert.match(r.logs, /data\.id:absent/);
+  assert.match(r.logs, /envelope:absent/);
+});
+
+test("an unrouted event with no envelope id is acknowledged as before, without body content", async () => {
+  const EMAIL = "marlow.ifeka@example.test";
+  const body = JSON.stringify({
+    event: "document.unrouted_test_event",
+    payload: { recipients: [{ id: 1, email: EMAIL, signingUrl: "https://sign.example.test/sign/Gb4Ns8Kd2Rv6" }] },
+  });
+  const r = await call(post(body, { "x-documenso-secret": SECRET }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { received: true, handled: false, event: "document.unrouted_test_event" });
+  assert.ok(!r.logs.includes("marlow"), `logs contain the email:\n${r.logs}`);
+  assertNoWindow(r.logs, "Gb4Ns8Kd2Rv6", "signing token");
+});

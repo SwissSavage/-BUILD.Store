@@ -715,9 +715,11 @@ export { DocumensoError };
  */
 export interface UploadedDocumentResult {
   documentId: number;
-  /** Where to send the signer. Live only after the send step. */
-  signingUrl: string;
+  /** Where to send the signer. Null when beforeSend held the send. */
+  signingUrl: string | null;
   recipientId: number;
+  /** False when beforeSend said not to send; the document is a draft. */
+  sent: boolean;
 }
 
 export async function createDocumentFromPdf(input: {
@@ -743,6 +745,16 @@ export async function createDocumentFromPdf(input: {
     pageWidth: number;
     pageHeight: number;
   };
+  /**
+   * Runs once the document exists and before it is sent, with its id.
+   * Return false to leave it an unsent draft.
+   *
+   * Lets the caller record the id before anyone can sign (issue #349).
+   * Sending first meant a signature, or a crash, between the send and
+   * the caller's write left a live document the caller had no record
+   * of, and its signature was reported as being on a withdrawn one.
+   */
+  beforeSend?: (documentId: number) => Promise<boolean>;
 }): Promise<UploadedDocumentResult> {
   const created = await documensoFetch<{
     uploadUrl: string;
@@ -822,6 +834,15 @@ export async function createDocumentFromPdf(input: {
     }),
   });
 
+  if (input.beforeSend && !(await input.beforeSend(created.documentId))) {
+    return {
+      documentId: created.documentId,
+      signingUrl: null,
+      recipientId: recipient.recipientId,
+      sent: false,
+    };
+  }
+
   // DRAFT to PENDING. Until this runs the signing URL resolves to
   // nothing, so it must happen before the caller is handed the link.
   await sendDocument(created.documentId, { sendEmail: true });
@@ -837,5 +858,6 @@ export async function createDocumentFromPdf(input: {
     documentId: created.documentId,
     signingUrl: recipient.signingUrl,
     recipientId: recipient.recipientId,
+    sent: true,
   };
 }

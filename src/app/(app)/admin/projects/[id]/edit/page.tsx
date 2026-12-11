@@ -110,12 +110,24 @@ export default async function EditProjectPage({
             </label>
             <label className={labelClass}>
               Status
+              {/* What the status was when this page rendered. The action
+                  writes status only if the select was moved off it, and
+                  only if the row still holds it (issue #345). */}
+              <input type="hidden" name="statusWas" value={project.status} />
               <select
                 name="status"
                 defaultValue={project.status}
                 className={inputClass}
               >
-                <option value="open">Open</option>
+                <option value="open" disabled={project.status === "awarded"}>
+                  Open
+                </option>
+                {/* Only ever the current value: a contract is awarded by
+                    its client's approval, never picked here. Without
+                    this option the select fell back to "Open". */}
+                {project.status === "awarded" && (
+                  <option value="awarded">Awarded, awaiting SOW</option>
+                )}
                 <option value="in_progress">In progress</option>
                 <option value="completed">Completed</option>
                 <option value="cancelled">Cancelled</option>

@@ -93,11 +93,16 @@ export async function contractRatesForProject(
 
   if (quote) {
     const builders = (quote.proposedBuilders ?? []) as ProposedBuilder[];
-    // The lead, when the client picked one. Before that, every
+    // Once the client approves, the whole crew on the quote is awarded
+    // (quote-award.ts), so every one of them bills at their own agreed
+    // rate, not only the lead (issue #344). Someone an admin has since
+    // taken off the crew no longer bills. Before approval, every
     // proposed Builder is still a candidate and all of them are shown.
-    const chosen = quote.selectedLeadUserId
-      ? builders.filter((b) => b.userId === quote.selectedLeadUserId)
-      : builders;
+    const crew = new Set(project.assignedMemberIds ?? []);
+    const chosen =
+      quote.status === "approved"
+        ? builders.filter((b) => crew.has(b.userId))
+        : builders;
     const rates = chosen.map((b) => {
       const pricing = b.clientPricing ?? b.pricing;
       const { rate, basis } = headline(pricing);

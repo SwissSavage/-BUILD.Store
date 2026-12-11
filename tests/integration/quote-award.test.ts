@@ -60,10 +60,17 @@ before(async () => {
   mock.module("@/lib/documenso", {
     namedExports: {
       ...realDocumenso,
-      createDocumentFromPdf: async () => ({
-        documentId: nextDocumentId++,
-        signingUrl: "https://sign.test/doc",
-      }),
+      // In the real order: create, then beforeSend, then send.
+      createDocumentFromPdf: async (input: {
+        beforeSend?: (documentId: number) => Promise<boolean>;
+      }) => {
+        const documentId = nextDocumentId++;
+        if (input.beforeSend && !(await input.beforeSend(documentId))) {
+          return { documentId, signingUrl: null, recipientId: 1, sent: false };
+        }
+        return { documentId, signingUrl: "https://sign.test/doc", recipientId: 1, sent: true };
+      },
+      deleteDocument: async () => ({}),
       // Approval must not reach any template any more.
       inviteRecipientToTemplate: async (...args: unknown[]) => {
         templateCalls.push(args);
@@ -128,8 +135,8 @@ async function bid(projectId: string, userId: string, role: string, price: numbe
   return appId;
 }
 
-/** An RFP with four bids, three of them compiled and sent to the client. */
-async function sentRfpQuote(opts: { preassigned?: string[] } = {}) {
+/** An RFP with four bids, nothing sent yet. */
+async function rfpWithBids(opts: { preassigned?: string[] } = {}) {
   const adminId = await user("Ada", "Admin", true);
   admin = { id: adminId, isAdmin: true, firstName: "Ada", lastName: "Admin" };
   const jane = await user("Jane", "Doe");
@@ -150,24 +157,35 @@ async function sentRfpQuote(opts: { preassigned?: string[] } = {}) {
     ayo: await bid(projectId, ayo, "Web build", 6000),
     sam: await bid(projectId, sam, "Copywriting", 3000),
   };
+  return { projectId, jane, marco, ayo, sam, apps };
+}
+
+/** The compile form that sends three of the four bids to the client. */
+function sendForm(projectId: string, appIds: string[]) {
   const f = new FormData();
   f.set("intent", "send");
   f.set("rfpId", projectId);
   f.set("clientDisplayName", "Northwind Labs");
   f.set("scopeSummary", "Refresh the Northwind brand and ship a six page marketing site on it.");
   f.set("deliverables", "Brief\nLogo\nSite");
-  for (const appId of [apps.jane, apps.marco, apps.ayo]) {
+  for (const appId of appIds) {
     f.append("applicationIds", appId);
     f.set(`deliverables_${appId}`, "The work, as bid");
     f.set(`strengths_${appId}`, "Ships on time.");
     f.set(`weaknesses_${appId}`, "Less enterprise depth.");
   }
-  await compile.compileBidsIntoQuote(f);
+  return f;
+}
+
+/** An RFP with four bids, three of them compiled and sent to the client. */
+async function sentRfpQuote(opts: { preassigned?: string[] } = {}) {
+  const r = await rfpWithBids(opts);
+  await compile.compileBidsIntoQuote(sendForm(r.projectId, [r.apps.jane, r.apps.marco, r.apps.ayo]));
   const { rows } = await pool.query(
     `SELECT id, client_token FROM cooperative_quotes WHERE project_id = $1`,
-    [projectId],
+    [r.projectId],
   );
-  return { projectId, quoteId: rows[0].id as string, token: rows[0].client_token as string, jane, marco, ayo, sam, apps };
+  return { ...r, quoteId: rows[0].id as string, token: rows[0].client_token as string };
 }
 
 function approveForm(token: string, lead: string) {
@@ -406,4 +424,156 @@ test("pulling a quote back to draft supersedes its version; resending writes ver
   vs = await versions(q.quoteId);
   assert.deepEqual(vs.map((v) => v.version_number), [1, 2]);
   assert.equal(vs[1].superseded_at, null);
+});
+
+// ── issues #344 to #348, filed against main after PR 2 ───────────
+async function waitForLockWait(what: string) {
+  for (let i = 0; i < 300; i++) {
+    const { rows } = await pool.query(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
+    );
+    if (rows[0].n > 0) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function editForm(projectId: string, status: string, statusWas?: string) {
+  const f = new FormData();
+  f.set("id", projectId);
+  f.set("title", "Brand refresh");
+  f.set("description", "A brand refresh and a six page marketing site, edited by an admin.");
+  f.set("industry", "creative-media");
+  f.set("status", status);
+  if (statusWas !== undefined) f.set("statusWas", statusWas);
+  return f;
+}
+
+test("#345: saving an awarded contract keeps it awarded", async () => {
+  const q = await sentRfpQuote();
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  const { editProject } = await import("@/lib/project-edit-actions");
+  // What the edit page submits for an awarded contract, untouched.
+  await editProject(editForm(q.projectId, "awarded", "awarded"));
+  assert.equal((await project(q.projectId)).status, "awarded");
+});
+
+test("#345: an awarded contract cannot be reopened from the edit form", async () => {
+  const q = await sentRfpQuote();
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  const { editProject } = await import("@/lib/project-edit-actions");
+  await assert.rejects(editProject(editForm(q.projectId, "open", "awarded")));
+  assert.equal((await project(q.projectId)).status, "awarded");
+});
+
+test("#345: a form opened before the award cannot undo it on save", async () => {
+  const q = await sentRfpQuote();
+  // Rendered while the contract was open...
+  const stale = editForm(q.projectId, "open", "open");
+  // ...then the client approves...
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  // ...then the admin saves a title change.
+  const { editProject } = await import("@/lib/project-edit-actions");
+  await editProject(stale);
+  assert.equal((await project(q.projectId)).status, "awarded");
+});
+
+test("#344: invoice rates cover every awarded Builder at their own rate", async () => {
+  const q = await sentRfpQuote();
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  const { contractRatesForProject } = await import("@/lib/invoice-contract-rates");
+  const rates = await contractRatesForProject(q.projectId);
+  const byUser = new Map(rates.map((r) => [r.userId, r]));
+  assert.deepEqual([...byUser.keys()].sort(), [q.jane, q.marco, q.ayo].sort());
+  // Each at their own quoted terms, not the lead's.
+  assert.notEqual(byUser.get(q.marco)!.rate, byUser.get(q.jane)!.rate);
+  assert.notEqual(byUser.get(q.ayo)!.rate, byUser.get(q.jane)!.rate);
+});
+
+test("#344: someone taken off the crew after the award no longer bills", async () => {
+  const q = await sentRfpQuote();
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  await pool.query(
+    `UPDATE projects SET assigned_member_ids = $2::jsonb WHERE id = $1`,
+    [q.projectId, JSON.stringify([q.jane, q.marco])],
+  );
+  const { contractRatesForProject } = await import("@/lib/invoice-contract-rates");
+  const ids = (await contractRatesForProject(q.projectId)).map((r) => r.userId).sort();
+  assert.deepEqual(ids, [q.jane, q.marco].sort());
+});
+
+test("#347: a bid racing the award is refused, not left pending on a closed RFP", async () => {
+  const r = await rfpWithBids();
+  const late = await user("Lou", "Late");
+  currentUser = { id: late, isAdmin: false, membershipTier: "member", firstName: "Lou", lastName: "Late" };
+
+  // The award holds the contract row while it decides every bid.
+  const award = await pool.connect();
+  await award.query("BEGIN");
+  await award.query(`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, [r.projectId]);
+  // The bid passes its "open" check now, then reaches its write.
+  const bidding = reviseBid(r.projectId, "4000");
+  await waitForLockWait("the bid to reach its write");
+  await award.query(`UPDATE projects SET status = 'awarded' WHERE id = $1`, [r.projectId]);
+  await award.query("COMMIT");
+  award.release();
+
+  const res = await bidding;
+  assert.equal(res.ok, false, "the bid was accepted after the award");
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n FROM project_applications WHERE project_id = $1 AND user_id = $2`,
+    [r.projectId, late],
+  );
+  assert.equal(rows[0].n, 0, "a bid was saved on an awarded RFP");
+  assert.equal(
+    (await titlesFor(late)).filter((t) => t === "Proposal received").length,
+    0,
+  );
+});
+
+test("#346: a revision racing the send stops the send instead of splitting the terms", async () => {
+  const r = await rfpWithBids();
+  // Jane revises her bid: the revision holds her row as it writes.
+  const revision = await pool.connect();
+  await revision.query("BEGIN");
+  await revision.query(`SELECT 1 FROM project_applications WHERE id = $1 FOR UPDATE`, [r.apps.jane]);
+  // The admin sends: the quote is built from the bids as read now.
+  const sending = compile.compileBidsIntoQuote(sendForm(r.projectId, [r.apps.jane, r.apps.marco, r.apps.ayo]));
+  await waitForLockWait("the send to reach Jane's bid");
+  await revision.query(`UPDATE project_applications SET fixed_price_min = 12000 WHERE id = $1`, [r.apps.jane]);
+  await revision.query("COMMIT");
+  revision.release();
+
+  await assert.rejects(sending, /revised their proposal/);
+  const jane = await app(r.apps.jane);
+  assert.equal(jane.client_presented_at, null, "the revised bid was locked against terms the client never saw");
+  const { rows } = await pool.query(
+    `SELECT status FROM cooperative_quotes WHERE project_id = $1`,
+    [r.projectId],
+  );
+  assert.ok(rows.every((q) => q.status !== "sent"), "the quote went to the client with the old terms");
+});
+
+test("#348: a late 'viewed' write cannot pull a signed version back", async () => {
+  const q = await sentRfpQuote();
+  await quotes.approveCooperativeQuote(approveForm(q.token, q.jane));
+  const [v] = await versions(q.quoteId);
+  await POST(
+    new Request("http://localhost/api/hooks/documenso", {
+      method: "POST",
+      headers: { "X-Documenso-Secret": "integration-test-secret" },
+      body: JSON.stringify({
+        event: "document.completed",
+        payload: { id: Number(v.documenso_id), externalId: `quote:${q.quoteId}:signature`, status: "COMPLETED" },
+      }),
+    }),
+  );
+  assert.equal((await versions(q.quoteId))[0].signature_status, "signed");
+  // The viewed handler's second write, arriving after the completion's:
+  // it had already moved the quote, stalled, and now writes the version.
+  const { setQuoteVersionSignature } = await import("@/lib/quote-award");
+  const { db } = await import("@/db/client");
+  await setQuoteVersionSignature(db, q.quoteId, { signatureStatus: "viewed" });
+  assert.equal((await versions(q.quoteId))[0].signature_status, "signed");
 });

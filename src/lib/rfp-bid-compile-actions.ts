@@ -59,6 +59,23 @@ function newQuoteId(): string {
 }
 
 
+/** The bid columns a quote is built from, read twice when sending. */
+const BID_TERMS = {
+  id: projectApplications.id,
+  userId: projectApplications.userId,
+  proposedRole: projectApplications.proposedRole,
+  hoursPerWeek: projectApplications.hoursPerWeek,
+  hoursPerWeekMax: projectApplications.hoursPerWeekMax,
+  hourlyRate: projectApplications.hourlyRate,
+  hourlyRateMax: projectApplications.hourlyRateMax,
+  priceMode: projectApplications.priceMode,
+  fixedPriceMin: projectApplications.fixedPriceMin,
+  fixedPriceMax: projectApplications.fixedPriceMax,
+  pitch: projectApplications.pitch,
+  status: projectApplications.status,
+  addedByAdminId: projectApplications.addedByAdminId,
+};
+
 /**
  * Compile selected bids into a fresh cooperative quote for the client.
  * Admin picks between three and five bids: enough choice to compare,
@@ -140,21 +157,7 @@ export async function compileBidsIntoQuote(formData: FormData) {
   // ProposedBuilder entries. Filter to bids on THIS RFP so a leaked
   // application id from another project can't smuggle into the quote.
   const picks = await db
-    .select({
-      id: projectApplications.id,
-      userId: projectApplications.userId,
-      proposedRole: projectApplications.proposedRole,
-      hoursPerWeek: projectApplications.hoursPerWeek,
-      hoursPerWeekMax: projectApplications.hoursPerWeekMax,
-      hourlyRate: projectApplications.hourlyRate,
-      hourlyRateMax: projectApplications.hourlyRateMax,
-      priceMode: projectApplications.priceMode,
-      fixedPriceMin: projectApplications.fixedPriceMin,
-      fixedPriceMax: projectApplications.fixedPriceMax,
-      pitch: projectApplications.pitch,
-      status: projectApplications.status,
-      addedByAdminId: projectApplications.addedByAdminId,
-    })
+    .select(BID_TERMS)
     .from(projectApplications)
     .where(
       and(
@@ -463,7 +466,25 @@ export async function compileBidsIntoQuote(formData: FormData) {
       await tx.insert(cooperativeQuotes).values(row);
     }
     if (isSending) {
-      // Sending freezes exactly the bid versions the client receives.
+      // Sending freezes exactly the bid versions the client receives,
+      // so they are re-read here, locked (issue #346). The quote was
+      // built from a read taken before this transaction; a Builder
+      // revising in between used to leave the client with the old terms
+      // while the bid, now locked, held the new ones. Locked, a revision
+      // either lands first and is caught here, or waits and then finds
+      // the bid presented and refuses.
+      const current = await tx
+        .select(BID_TERMS)
+        .from(projectApplications)
+        .where(inArray(projectApplications.id, applicationIds))
+        .for("update");
+      const before = new Map(picks.map((p) => [p.id, JSON.stringify(p)]));
+      const changed = current.filter((p) => before.get(p.id) !== JSON.stringify(p));
+      if (current.length !== picks.length || changed.length > 0) {
+        throw new Error(
+          "A Builder revised their proposal while you were sending this quote. Reload the page, check the new terms, and send again.",
+        );
+      }
       await tx
         .update(projectApplications)
         .set({ clientPresentedAt: now })

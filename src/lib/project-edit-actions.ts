@@ -46,7 +46,13 @@ const INDUSTRIES: Industry[] = [
   "professional-services",
 ];
 
-const STATUSES = ["open", "in_progress", "completed", "cancelled"] as const;
+const STATUSES = [
+  "open",
+  "awarded",
+  "in_progress",
+  "completed",
+  "cancelled",
+] as const;
 type ProjectStatus = (typeof STATUSES)[number];
 
 /**
@@ -103,21 +109,60 @@ export async function editProject(formData: FormData) {
   if (!STATUSES.includes(statusRaw as ProjectStatus)) {
     throw new Error("Unknown status.");
   }
+
+  // Status moves only when the admin moved it (issue #345).
+  //
+  // The form used to send whatever its select showed, and had no
+  // "awarded" option, so saving an awarded contract sent "open" and put
+  // it back on the board with its crew still assigned. It could also
+  // undo an award that landed while the form was open. Now the form
+  // says what the status was when it was rendered: if the select still
+  // shows that, status is not written at all, so whatever the row holds
+  // now stands. A real change is written only if the row still holds
+  // what the admin saw.
+  const statusWas = String(formData.get("statusWas") ?? "").trim();
+  const statusChanged = statusWas !== "" && statusRaw !== statusWas;
+  if (statusChanged && statusRaw === "awarded") {
+    throw new Error(
+      "A contract is awarded when the client approves its quote, not from this form.",
+    );
+  }
+  if (statusChanged && statusWas === "awarded" && statusRaw === "open") {
+    throw new Error(
+      "An awarded contract reopens when the client reopens their quote, which also reverses the award. It cannot be reopened from this form.",
+    );
+  }
+  // A form without statusWas (an older tab, another surface) never
+  // changes status.
+  const writeStatus = statusChanged;
   const featuredImageUrl = await featuredImageFromForm(formData, `listings/${id}`);
 
-  await db
+  const [saved] = await db
     .update(projects)
     .set({
       title,
       description,
       featuredImageUrl,
       industry: industryRaw as Industry,
-      status: statusRaw as ProjectStatus,
+      ...(writeStatus ? { status: statusRaw as ProjectStatus } : {}),
       skillsRequired,
       adminUserIds,
       updatedAt: new Date().toISOString(),
     })
-    .where(eq(projects.id, id));
+    .where(
+      writeStatus
+        ? and(
+            eq(projects.id, id),
+            eq(projects.status, statusWas as ProjectStatus),
+          )
+        : eq(projects.id, id),
+    )
+    .returning({ id: projects.id, status: projects.status });
+  if (!saved) {
+    throw new Error(
+      "This contract's status changed while you were editing it. Reload the page to see where it stands, then make your change again.",
+    );
+  }
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -135,7 +180,7 @@ export async function editProject(formData: FormData) {
     },
     after: {
       title,
-      status: statusRaw,
+      status: saved.status,
       industry: industryRaw,
       skillsRequired,
       featuredImageUrl,

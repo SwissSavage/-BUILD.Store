@@ -41,6 +41,8 @@ const deletedDocuments: string[] = [];
 let nextDocumentId = 9000;
 /** When set, an upload in progress waits on it: the client's window to reopen. */
 let uploadGate: Promise<void> | null = null;
+/** Runs the moment a document goes live, before the caller hears back. */
+let onSent: ((documentId: number, externalId: string) => Promise<void>) | null = null;
 let admin: Record<string, unknown>;
 
 type Actions = typeof import("@/lib/quote-actions");
@@ -71,12 +73,21 @@ before(async () => {
   mock.module("@/lib/documenso", {
     namedExports: {
       ...realDocumenso,
-      createDocumentFromPdf: async (input: { externalId: string }) => {
+      // In the real order: create, then beforeSend, then send.
+      createDocumentFromPdf: async (input: {
+        externalId: string;
+        beforeSend?: (documentId: number) => Promise<boolean>;
+      }) => {
         uploads.push({ externalId: input.externalId });
         const documentId = nextDocumentId++;
         const gate = uploadGate;
         if (gate) await gate;
-        return { documentId, signingUrl: "https://sign.test/doc" };
+        if (input.beforeSend && !(await input.beforeSend(documentId))) {
+          return { documentId, signingUrl: null, recipientId: 1, sent: false };
+        }
+        const live = onSent;
+        if (live) await live(documentId, input.externalId);
+        return { documentId, signingUrl: "https://sign.test/doc", recipientId: 1, sent: true };
       },
       deleteDocument: async (documentId: string | number) => {
         deletedDocuments.push(String(documentId));
@@ -485,4 +496,25 @@ test("reopening withdraws the sent document; a signature on it reaches the admin
     [admin.id],
   );
   assert.equal(rows[0].n, 1, "no admin was told about the signature");
+});
+
+test("#349: a signature landing the instant the document goes live is the quote's signature", async () => {
+  const { quoteId, token, jane } = await sentQuote();
+  // The client signs before approve has even heard back from Documenso.
+  onSent = async (documentId, externalId) => {
+    await webhook("document.completed", String(documentId), externalId, "COMPLETED");
+  };
+  try {
+    await actions.approveCooperativeQuote(approveForm(token, jane));
+  } finally {
+    onSent = null;
+  }
+  const row = await quoteRow(quoteId);
+  assert.equal(row.client_signature_document_status, "completed", "the signature was not recorded");
+  assert.ok(row.client_signature_document_completed_at);
+  assert.equal(
+    await auditCount(quoteId, "quote.signature_on_withdrawn_document"),
+    0,
+    "the active approval's signature was reported as being on a withdrawn document",
+  );
 });

@@ -371,20 +371,85 @@ export async function unwindQuoteAwardInTx(
   return record;
 }
 
-/** Keep the current version's signature state in step with the quote's. */
+type VersionSignatureStatus =
+  | "draft"
+  | "sent"
+  | "viewed"
+  | "signed"
+  | "declined"
+  | "voided";
+
+const VERSION_STATUS_RANK: Record<VersionSignatureStatus, number> = {
+  draft: 0,
+  sent: 1,
+  viewed: 2,
+  signed: 3,
+  declined: 3,
+  voided: 3,
+};
+
+/** Statuses a version may hold for `next` to move it forward. */
+function versionStatusesBelow(
+  next: VersionSignatureStatus,
+): VersionSignatureStatus[] {
+  return (Object.keys(VERSION_STATUS_RANK) as VersionSignatureStatus[]).filter(
+    (s) => VERSION_STATUS_RANK[s] < VERSION_STATUS_RANK[next],
+  );
+}
+
+/**
+ * Keep the current version's signature state in step with the quote's.
+ *
+ * Forward only (issue #348). The webhook moves the quote row with a
+ * guarded write and then this version row with a second write. When
+ * "viewed" and "completed" overlapped, the viewed handler could move
+ * the quote, stall, and write "viewed" onto the version after the
+ * completion had already written "signed". The status write is now
+ * guarded the same way as the quote's: only from a status ranked below
+ * the new one. A deliberate step back (a declined quote reopened) uses
+ * reopenQuoteVersionSignature instead.
+ */
 export async function setQuoteVersionSignature(
   ex: Executor,
   quoteId: string,
   patch: {
     documensoId?: string | null;
-    signatureStatus?: "sent" | "viewed" | "signed" | "declined" | "voided";
+    signatureStatus?: Exclude<VersionSignatureStatus, "draft">;
   },
+): Promise<void> {
+  const version = await currentQuoteVersion(ex, quoteId);
+  if (!version) return;
+  const next = patch.signatureStatus;
+  await ex
+    .update(cooperativeQuoteVersions)
+    .set(patch)
+    .where(
+      next
+        ? and(
+            eq(cooperativeQuoteVersions.id, version.id),
+            inArray(
+              cooperativeQuoteVersions.signatureStatus,
+              versionStatusesBelow(next),
+            ),
+          )
+        : eq(cooperativeQuoteVersions.id, version.id),
+    );
+}
+
+/**
+ * Put the current version back to "sent" when the client reopens a
+ * declined quote. A deliberate step back, so it skips the forward-only
+ * guard; it runs inside the reopen's own guarded transaction.
+ */
+export async function reopenQuoteVersionSignature(
+  ex: Executor,
+  quoteId: string,
 ): Promise<void> {
   const version = await currentQuoteVersion(ex, quoteId);
   if (!version) return;
   await ex
     .update(cooperativeQuoteVersions)
-    .set(patch)
+    .set({ signatureStatus: "sent" })
     .where(eq(cooperativeQuoteVersions.id, version.id));
 }
 

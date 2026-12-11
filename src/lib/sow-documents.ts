@@ -407,10 +407,12 @@ export async function recordExecutedSow(
   // Filing is a record, not a gate: a failure here must not leave the
   // deal open or make Documenso retry a signature that landed. The
   // contract page shows a SOW that is executed and not filed.
-  const filed = await fileExecutedSow(versionId).catch((err) => {
-    console.error("[sow] filing the executed SOW failed", versionId, err);
-    return false;
-  });
+  const filed = await fileExecutedSow(versionId)
+    .then((o) => o.kind === "filed" || o.kind === "already_filed")
+    .catch((err) => {
+      console.error("[sow] filing the executed SOW failed", versionId, err);
+      return false;
+    });
 
   const [won] = await db
     .update(projects)
@@ -426,20 +428,46 @@ export async function recordExecutedSow(
 }
 
 /**
- * File an executed SOW into the agreements registry (contract flow
- * PR 5), with the contract it governs.
+ * Who signed for the client, chosen the same way by the filer and by
+ * the contract page that explains a SOW not yet filed (one function,
+ * called twice, so the two cannot disagree).
  *
- * The party is the client's signer, kept as a counterparty the way an
- * NCNDA's outside firm is, so "what has this client signed with us" is
- * answerable from /admin/agreements. One row per executed version
- * (agreements_sow_version_unique), so every replay, attach and refresh
- * may call this and only the first files anything.
- *
- * true: the version is on file (now or before). false: not filed,
- * because it is not executed or no client signer is on it; the contract
- * page says so.
+ *  1. The client record first: the client's primary contact, when they
+ *     signed. Having an account here does not matter; clients can sign
+ *     up as viewers (PR 360 review).
+ *  2. Otherwise, the signers who are not on our side. Our side is the
+ *     account owner, any admin, and the contract's crew: identified by
+ *     role and participation, never by merely having an account.
+ *  3. One left: that is the client. None: nobody outside signed. More
+ *     than one: not guessed. An admin picks on the contract page.
  */
-export async function fileExecutedSow(versionId: string): Promise<boolean> {
+export type ClientSignerChoice =
+  | { kind: "found"; signer: SowRecipient; via: "client_record" | "only_outside_signer" | "chosen" }
+  | { kind: "none" }
+  | { kind: "ambiguous"; candidates: SowRecipient[] }
+  | { kind: "not_a_candidate" };
+
+interface FilingFacts {
+  id: string;
+  projectId: string;
+  versionNumber: number;
+  title: string | null;
+  documensoId: string;
+  recipients: SowRecipient[] | null;
+  signatureStatus: SowVersionRow["signatureStatus"];
+  signedAt: string | null;
+  countersignedAt: string | null;
+  supersededAt: string | null;
+  projectTitle: string;
+  crewIds: string[] | null;
+  clientName: string | null;
+  clientEmail: string | null;
+  legacyClientName: string | null;
+}
+
+type SowVersionRow = typeof sowVersions.$inferSelect;
+
+async function filingFacts(versionId: string): Promise<FilingFacts | null> {
   const [v] = await db
     .select({
       id: sowVersions.id,
@@ -453,6 +481,7 @@ export async function fileExecutedSow(versionId: string): Promise<boolean> {
       countersignedAt: sowVersions.countersignedAt,
       supersededAt: sowVersions.supersededAt,
       projectTitle: projects.title,
+      crewIds: projects.assignedMemberIds,
       clientName: clients.displayName,
       clientEmail: clients.primaryContactEmail,
       legacyClientName: projects.clientId,
@@ -463,36 +492,110 @@ export async function fileExecutedSow(versionId: string): Promise<boolean> {
     .leftJoin(clients, eq(clients.id, projects.clientRefId))
     .where(eq(sowVersions.id, versionId))
     .limit(1);
-  if (!v || !isExecutedVersion(v)) return false;
+  return (v as FilingFacts | undefined) ?? null;
+}
+
+/** Executed at the time it was signed: superseded later or not. Filing
+ *  is a record of what was signed, so an amended v1 is filed too. */
+function wasExecuted(v: FilingFacts): boolean {
+  return v.signatureStatus === "signed" && Boolean(v.countersignedAt);
+}
+
+async function chooseClientSigner(
+  v: FilingFacts,
+  chosenEmail?: string | null,
+): Promise<ClientSignerChoice> {
+  const owner = accountOwnerEmail();
+  const lower = (e: string) => e.trim().toLowerCase();
+  const signed = (v.recipients ?? []).filter(
+    (r) =>
+      r.email &&
+      lower(r.email) !== owner &&
+      String(r.signingStatus ?? "").toUpperCase() === "SIGNED",
+  );
+  if (signed.length === 0) return { kind: "none" };
+
+  if (!chosenEmail && v.clientEmail) {
+    const contact = signed.find((r) => lower(r.email) === lower(v.clientEmail!));
+    if (contact) return { kind: "found", signer: contact, via: "client_record" };
+  }
+
+  // Our side, by role (admin) and by participation (this contract's
+  // crew). A viewer account is not either.
+  const crew = new Set(v.crewIds ?? []);
+  const accounts = await db
+    .select({ id: users.id, email: users.email, isAdmin: users.isAdmin })
+    .from(users)
+    .where(inArray(sql`lower(${users.email})`, signed.map((r) => lower(r.email))));
+  const ours = new Set(
+    accounts.filter((u) => u.isAdmin || crew.has(u.id)).map((u) => lower(u.email)),
+  );
+  const outside = signed.filter((r) => !ours.has(lower(r.email)));
+
+  if (chosenEmail) {
+    const pick = outside.find((r) => lower(r.email) === lower(chosenEmail));
+    return pick ? { kind: "found", signer: pick, via: "chosen" } : { kind: "not_a_candidate" };
+  }
+  if (outside.length === 0) return { kind: "none" };
+  if (outside.length === 1) return { kind: "found", signer: outside[0], via: "only_outside_signer" };
+  return { kind: "ambiguous", candidates: outside };
+}
+
+/**
+ * Where an executed SOW version stands in the agreements registry, for
+ * the contract page. Read only. "unfiled" with a signer found means the
+ * filing never ran (executed before filing existed) or failed, and can
+ * be retried; with none or ambiguous it says why it was not filed.
+ */
+export type SowFilingStatus =
+  | { kind: "filed"; agreementId: string }
+  | { kind: "not_executed" }
+  | { kind: "unfiled"; choice: ClientSignerChoice };
+
+export async function sowFilingStatus(versionId: string): Promise<SowFilingStatus> {
+  const [row] = await db
+    .select({ id: agreements.id })
+    .from(agreements)
+    .where(eq(agreements.sowVersionId, versionId))
+    .limit(1);
+  if (row) return { kind: "filed", agreementId: row.id };
+  const v = await filingFacts(versionId);
+  if (!v || !wasExecuted(v)) return { kind: "not_executed" };
+  return { kind: "unfiled", choice: await chooseClientSigner(v) };
+}
+
+export type SowFilingOutcome =
+  | { kind: "filed"; agreementId: string }
+  | { kind: "already_filed"; agreementId: string }
+  | { kind: "not_executed" }
+  | { kind: "none" }
+  | { kind: "ambiguous"; candidates: SowRecipient[] }
+  | { kind: "not_a_candidate" };
+
+/**
+ * File an executed SOW version into `agreements` against the client's
+ * signer, kept as a counterparty. One row per version, whatever calls
+ * it and however often: the webhook, attach, refresh, the contract
+ * page's retry, the registry's sweep. `chosenEmail` is an admin's pick
+ * when more than one person outside the cooperative signed.
+ */
+export async function fileExecutedSow(
+  versionId: string,
+  chosenEmail?: string | null,
+): Promise<SowFilingOutcome> {
+  const v = await filingFacts(versionId);
+  if (!v || !wasExecuted(v)) return { kind: "not_executed" };
 
   const [already] = await db
     .select({ id: agreements.id })
     .from(agreements)
     .where(eq(agreements.sowVersionId, versionId))
     .limit(1);
-  if (already) return true;
+  if (already) return { kind: "already_filed", agreementId: already.id };
 
-  // The client's signer: signed, not the account owner, and not a
-  // cooperative member (a crew lead can sign too, and is not the
-  // client). The client's primary contact wins when they signed.
-  const owner = accountOwnerEmail();
-  const lower = (e: string) => e.trim().toLowerCase();
-  const signed = (v.recipients ?? []).filter(
-    (r) => r.email && lower(r.email) !== owner && r.signingStatus === "SIGNED",
-  );
-  if (signed.length === 0) return false;
-  const members = new Set(
-    (
-      await db
-        .select({ email: users.email })
-        .from(users)
-        .where(inArray(sql`lower(${users.email})`, signed.map((r) => lower(r.email))))
-    ).map((u) => lower(u.email)),
-  );
-  const outside = signed.filter((r) => !members.has(lower(r.email)));
-  const signer =
-    outside.find((r) => v.clientEmail && lower(r.email) === lower(v.clientEmail)) ?? outside[0];
-  if (!signer) return false;
+  const choice = await chooseClientSigner(v, chosenEmail);
+  if (choice.kind !== "found") return choice;
+  const signer = choice.signer;
 
   const counterpartyId = await upsertCounterparty({
     email: signer.email,
@@ -530,19 +633,45 @@ export async function fileExecutedSow(versionId: string): Promise<boolean> {
     .onConflictDoNothing()
     .returning({ id: agreements.id });
 
-  if (inserted) {
-    await logAuditEvent({
-      actorUserId: null,
-      actorRoleSnapshot: "system",
-      action: "sow.filed_to_agreements",
-      resourceKind: "agreement",
-      resourceId: id,
-      before: null,
-      after: { projectId: v.projectId, sowVersionId: versionId, counterpartyId },
-      reason: "The SOW was executed: the client and the account owner have both signed it.",
-    });
-  }
-  return true;
+  if (!inserted) return { kind: "already_filed", agreementId: id };
+  await logAuditEvent({
+    actorUserId: null,
+    actorRoleSnapshot: "system",
+    action: "sow.filed_to_agreements",
+    resourceKind: "agreement",
+    resourceId: id,
+    before: null,
+    after: { projectId: v.projectId, sowVersionId: versionId, counterpartyId, via: choice.via },
+    reason: "The SOW was executed: the client and the account owner have both signed it.",
+  });
+  return { kind: "filed", agreementId: id };
+}
+
+/** Executed SOW versions with no agreements row: executed before filing
+ *  existed, or a filing that failed or was not decidable. The registry
+ *  lists them and offers to file them. */
+export async function unfiledExecutedSows(): Promise<
+  Array<{ versionId: string; projectId: string; projectTitle: string; versionNumber: number }>
+> {
+  return db
+    .select({
+      versionId: sowVersions.id,
+      projectId: sows.projectId,
+      projectTitle: projects.title,
+      versionNumber: sowVersions.versionNumber,
+    })
+    .from(sowVersions)
+    .innerJoin(sows, eq(sows.id, sowVersions.sowId))
+    .innerJoin(projects, eq(projects.id, sows.projectId))
+    .leftJoin(agreements, eq(agreements.sowVersionId, sowVersions.id))
+    .where(
+      and(
+        eq(sowVersions.signatureStatus, "signed"),
+        sql`${sowVersions.countersignedAt} is not null`,
+        sql`${agreements.id} is null`,
+      ),
+    )
+    .orderBy(projects.title, sowVersions.versionNumber);
 }
 
 /**

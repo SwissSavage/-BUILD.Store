@@ -46,6 +46,8 @@ import {
   getOpenInboxDocuments,
 } from "@/lib/readers/sows";
 import { dismissInboxDocument } from "@/lib/sow-actions";
+import { unfiledExecutedSows } from "@/lib/sow-documents";
+import { SowSweepForm } from "@/components/SowFilingForm";
 
 /**
  * Pick the user roster the author form allows to attach agreements
@@ -143,6 +145,7 @@ export default async function AdminAgreementsPage() {
     inbox,
     inboxResolved,
     attachable,
+    unfiledSows,
   ] = await Promise.all([
     safely(() => agreementReader.all(), []),
     safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
@@ -150,6 +153,7 @@ export default async function AdminAgreementsPage() {
     safely(() => getOpenInboxDocuments(), []),
     safely(() => getInboxResolvedCounts(), { attached: 0, dismissed: 0 }),
     safely(() => getAttachableContracts(), []),
+    safely(() => unfiledExecutedSows(), []),
   ]);
   const userById = new Map(roster.map((u) => [u.id, u]));
   const counterpartyById = new Map(counterparties.map((c) => [c.id, c]));
@@ -215,6 +219,40 @@ export default async function AdminAgreementsPage() {
           )}
         </div>
       </div>
+
+      {/* Executed SOWs with no row here: executed before filing existed,
+          a filing that failed, or one where who signed for the client
+          has to be decided (PR 360 review). Counted, so "none on file"
+          is never mistaken for "none executed". */}
+      {unfiledSows.length > 0 && (
+        <section className="mt-10">
+          <h2 className="font-display text-2xl font-semibold">
+            Executed SOWs not on file ({unfiledSows.length})
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Signed by the client and countersigned, with no row in this
+            registry. Filing them writes the same row a completed
+            signature would. Any where it is not clear who signed for
+            the client stay listed, to settle on the contract page.
+          </p>
+          <ul className="mt-3 space-y-1 text-sm">
+            {unfiledSows.map((s) => (
+              <li key={s.versionId}>
+                <Link
+                  href={`/admin/contracts/${encodeURIComponent(s.projectId)}`}
+                  className="text-brand-magentaText hover:underline"
+                >
+                  {s.projectTitle}
+                </Link>{" "}
+                <span className="text-ink-faint">v{s.versionNumber}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3">
+            <SowSweepForm count={unfiledSows.length} />
+          </div>
+        </section>
+      )}
 
       {/* Send Talent Partner LOI via Documenso */}
       {outstanding.length > 0 && (

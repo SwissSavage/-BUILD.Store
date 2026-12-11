@@ -124,50 +124,52 @@ Six readers each mapped one slice of the flow and reported 203 findings (30 bloc
 
 The 75 minor findings (em-dashes in outbound copy, dead code, stale comments, small inconsistencies) are not listed.
 
-## Completion plan
+## Decisions (answered 2026-12-11)
 
-Each step is a PR that can ship on its own, in this order.
+1. **FM countersigner:** the account owner, which for now means the FM countersigner address (`FM_COUNTERSIGNER_EMAIL`). Later, full members will sign off on deals they manage. Several admins on a contract does not mean several owners, so a single deal owner is a separate concept from `projects.adminUserIds`.
+2. **Builders sign nothing new.** They are already under the Talent Partner Agreement, and their application (the bid, or the accepted terms on a direct engagement) is their record of confirmation. The account owner signs the deal and the SOW for FM.
+3. **Two client signatures stay.** The quote signature is the selection, and it gives the client time to think. The SOW follows after the client meets the Builder they picked to settle the finer details. Going straight from selection to SOW can be revisited later.
+4. **No work before the paperwork is executed,** except for returning customers.
+5. and 6. **Every SOW is custom per project and is not automated.** No SOW template or generator gets built. The quotes are already in place.
+7. **The SOW is sent from Documenso, not from the app.** It is uploaded to Documenso for signature, then attached to the contract in the app. Assigning signed paperwork that arrives from Documenso to a contract works too.
+8. **Returning customers: both.** The app suggests the exception when the client has a completed engagement on record, and an admin can grant it manually, because there is not yet enough history in the system to rely on the data alone.
 
-**1. Stop the signature record from breaking.** No product decisions needed.
+## Completion plan (revised for the decisions)
+
+Dropped: the Builder engagement confirmation, the in-app SOW editor and generator, both Documenso SOW templates, and sending the SOW from the app.
+
+**1. Stop the signature record from breaking.** More important now that the quote signature is one of the two client signatures.
 - Give the quote's drawn signature its own column (or its version row) instead of `client_sow_documenso_id`, and route `quote:<id>:signature` in the webhook for completed, rejected and cancelled.
 - Webhook: only document-level completion counts as execution; per-recipient events record progress. Every stamp becomes a guarded update (`WHERE ... IS NULL` with `.returning()`), the envelope id must match the stored id, and rejected and cancelled are recorded. Test it by transpiling the real route module, per CLAUDE.md.
 - Signed quote PDF: the total is the selected lead's client price, the lead is marked by user id, and the statement is printed in the document.
-- Status-guard approve, decline and undo; refuse undo once a signature or SOW exists; refuse Remove on approved quotes.
+- Status-guard approve, decline and undo; refuse undo once the quote is signed; refuse Remove on approved quotes.
 - Mint client tokens with `secureToken`.
 
-**2. Award hand-off on the quote path.**
-- Write a `cooperative_quote_versions` row on send, and attach the signature to it on approval (snapshot, PDF, `current_version_id`).
-- On approval: put the lead on the crew, set basis and rate from their client pricing, close the RFP to new bids, and notify the chosen and the other Builders. The contract moves to a paperwork state, not `in_progress`.
+**2. Award hand-off, and stop dispatching at approval.**
+- Remove `dispatchSowDualEnvelope`, `retrySowDispatch` and the two template env vars. Approval no longer sends any SOW or confirmation.
+- Write a `cooperative_quote_versions` row on send and attach the signature to it on approval.
+- On approval: put the lead on the crew, set basis and rate from their client pricing, close the RFP to new bids, notify the chosen and the other Builders. The contract moves to "awaiting SOW", not `in_progress`.
+- The bid is the Builder's record of confirmation, so freeze it: the selected bid's terms are kept on the quote version and can no longer be edited.
 
-**3. The SOW, authored in the app.**
-- Writers for `sows` and `sow_versions`, and a nine-section editor on the contract hub, prefilled from the quote or the engagement terms.
-- Render with pdf-lib following `quote-signed-pdf.ts`, using a font that handles text outside WinAnsi.
-- Extend `createDocumentFromPdf` to several signers in order (client, then the FM countersigner), with fields placed on the acceptance block. Route `sow:<versionId>` in the webhook. A new version supersedes the old one and voids its envelope.
-- Migration: per-signer state on `sow_versions` (client signed, FM countersigned), plus client legal name, signer title and countersigner.
-- Retire the template dispatch: `dispatchSowDualEnvelope`, `retrySowDispatch` and the two template env vars.
+**3. Attach the Documenso SOW to the contract.** The app never builds or sends the SOW; it learns about it and holds the record.
+- **Unassigned paperwork inbox.** Today the webhook acknowledges and drops any document it cannot match. Instead, record it (Documenso id, title, recipients, status, timestamps) in an inbox on `/admin/agreements`.
+- **Attach.** On `/admin/contracts/[id]`, an admin attaches a SOW either by picking it from the inbox or by pasting its Documenso link or id. The app reads the document with `getDocument` to confirm it exists and to take its title, recipients and status. It is stored as a `sow_versions` row with `origin = 'imported'` and that `documenso_id`, which the table already supports. Attaching a newer SOW supersedes the previous one; the old row is kept.
+- **Track.** Webhook events for an attached document update its row. Executed means Documenso reports the whole document completed, not one recipient. The account owner's countersignature is checked by seeing the FM countersigner among the completed recipients.
+- **Keep the signed copy.** On completion, fetch the signed PDF from Documenso and store it on the row (`pdf_base64` already exists), so the record survives if Documenso changes.
 
-**4. Builder engagement confirmation.**
-- Generated per selected Builder: rate, ceiling, deliverables, the section 6b split and a reference to their Talent Partner Agreement. Same PDF-and-sign path. Refuse to send without a Talent Partner Agreement on file.
-
-**5. Direct engagements use the same paperwork.**
-- Builder acceptance moves the engagement to paperwork, not `in_progress` and `closed_won`. The SOW is prefilled from the engagement terms.
+**4. Direct engagements use the same SOW step.**
+- Builder acceptance moves the engagement to "awaiting SOW", not `in_progress` and `closed_won`.
+- Acceptance is the Builder's record, so tie it to the exact terms shown (a terms version posted with the decision) and make it a guarded update.
 - `updateEngagement`: keep the agreed payout, apply the rate rules, include payout in `termsChanged`, store amendments as new terms rather than overwrites, and do not cancel a running engagement when an amendment is declined.
 
-**6. Gate and file.**
-- `in_progress` only when the client SOW and every Builder confirmation are executed, with an audited admin override.
-- Warn on, or block, timesheets and invoices before execution (see decision 4).
-- File executed documents into `agreements` (add `project_id` and the two types), fetch and store the signed PDF, show a paperwork panel on `/admin/contracts/[id]`, prompt outstanding signers on the dashboard, and fix the `/agreements` links.
+**5. Gate and file.**
+- `in_progress`, timesheets, milestones and invoices are refused until an attached SOW is executed.
+- Returning-customer exception: an audited override on the contract with a required reason. The contract page suggests it when the client has a completed engagement on record, and an admin can grant it either way.
+- File the executed SOW into `agreements` (add `project_id` and a SOW type), show the paperwork state on `/admin/contracts/[id]` and `/admin/contracts`, prompt on the dashboard when a contract is waiting on its SOW, and fix the `/agreements` links.
 
 **Separate PR: settlement money path.** Filter `collectedRevenue` by direction, settle per-hour against total units for hourly engagements, and record collected revenue when the client invoice is marked paid on `/admin/invoices`.
 
-## Decisions needed from Jamar
-
-1. Who countersigns for FM: a fixed account owner, or the deal owner on the contract?
-2. Does every selected Builder sign a confirmation, or only the lead?
-3. Does the client still draw a signature on the quote, or does signing the SOW replace it? Keeping both means two signing steps for the client.
-4. Is work blocked until paperwork is executed, or allowed with a warning and an audited override?
-5. Which legal entity goes on the documents: "Future Modern LLC" or "Future Modern Builderberg LLC"?
-6. Are the terms in `docs/client-sow-template.md` (net-15, 14-day termination, California law, IP on payment) still right, minus the 85/15 disclosure?
+**Later, not in this work:** a single deal owner per contract, so full members can sign off on deals they manage.
 
 ## Not checked
 

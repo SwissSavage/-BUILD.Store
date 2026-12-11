@@ -55,6 +55,7 @@ import { blendRating } from "@/lib/bonus-reconciliation";
 import { buildRatingSignals } from "@/lib/readers/rating-signals";
 import { formatStars, isHalfStep } from "@/lib/ratings";
 import { describeRoles } from "@/lib/engagement-roles";
+import { reviewInviteEmail, reviewNudgeEmail } from "@/lib/review-emails";
 import { undeliveredRequests } from "@/lib/writers/feedback-dispatch";
 import { ReviewSlotPicker } from "@/components/ReviewSlotPicker";
 import { DispositionPanel } from "@/components/DispositionPanel";
@@ -74,6 +75,11 @@ export default async function ContractReviewsPage({
   if (!admin.isAdmin) redirect("/dashboard");
 
   const project = await getProjectById(id);
+  // Same env pair the sender reads, same trailing-slash trim, so the
+  // links in the preview are the links that get mailed.
+  const origin = (
+    process.env.AUTH_URL ?? process.env.NEXTAUTH_URL ?? ""
+  ).replace(/\/$/, "");
   if (!project || project.kind !== "contract") notFound();
 
   const [{ users: roster }, peerReviews, adminRevs, feedbackAll, roles] =
@@ -262,6 +268,86 @@ export default async function ContractReviewsPage({
           Who has not answered yet, and a nudge for each.
         </p>
         <EngagementReviewsPanel project={project} clientEmail={clientEmail} />
+      </section>
+
+      {/*
+        ── What actually goes out ─────────────────────────────────
+        Jamar: "I'd also like to see what goes out when we send the
+        review email link or nudge."
+
+        These are not mock-ups. The same reviewInviteEmail() that
+        openReviewRound sends renders this block, so what an admin
+        reads here is the message. If the copy changes, both move
+        together or neither does.
+      */}
+      <section className="mt-10">
+        <h2 className="font-display text-2xl font-semibold">
+          What goes out
+        </h2>
+        <p className="mt-1 text-sm text-ink-muted">
+          The exact messages, from the same function that sends them.
+          Members and clients get different words on purpose: a member
+          needs to know the rating is anonymous to the person rated, and
+          a client does not need to hear that their stars move anybody's
+          pay.
+        </p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          {(
+            [
+              { audience: "member" as const, label: "To everyone who worked on it" },
+              { audience: "client" as const, label: "To the client" },
+            ]
+          ).map(({ audience, label }) => {
+            const invite = reviewInviteEmail({
+              audience,
+              projectTitle: project.title,
+              url:
+                audience === "member"
+                  ? `${origin}/projects/${project.id}/reviews`
+                  : `${origin}/contracts/${project.id}/feedback`,
+              recipientName: audience === "member" ? "Sam" : null,
+            });
+            const nudge = reviewNudgeEmail({
+              audience,
+              projectTitle: project.title,
+              url:
+                audience === "member"
+                  ? `${origin}/projects/${project.id}/reviews`
+                  : `${origin}/contracts/${project.id}/feedback`,
+              recipientName: audience === "member" ? "Sam" : null,
+            });
+            return (
+              <Card key={audience}>
+                <CardEyebrow>{label}</CardEyebrow>
+                <CardTitle className="mt-1 text-base">
+                  When the round opens
+                </CardTitle>
+                <p className="mt-2 text-xs uppercase tracking-wider text-ink-muted">
+                  Subject
+                </p>
+                <p className="text-sm">{invite.subject}</p>
+                <pre className="mt-3 whitespace-pre-wrap rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-xs leading-relaxed text-ink-muted">
+                  {invite.text}
+                </pre>
+                <CardTitle className="mt-5 text-base">
+                  If they haven&apos;t answered
+                </CardTitle>
+                <p className="mt-2 text-xs uppercase tracking-wider text-ink-muted">
+                  Subject
+                </p>
+                <p className="text-sm">{nudge.subject}</p>
+                <pre className="mt-3 whitespace-pre-wrap rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-xs leading-relaxed text-ink-muted">
+                  {nudge.text}
+                </pre>
+              </Card>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-xs text-ink-muted">
+          &ldquo;Sam&rdquo; stands in for whoever each message is
+          addressed to. Clients are greeted without a name, because the
+          address on file is often a shared inbox.
+        </p>
       </section>
 
       {/* ── Which way it went ───────────────────────────────────── */}

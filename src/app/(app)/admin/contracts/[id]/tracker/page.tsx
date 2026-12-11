@@ -143,12 +143,36 @@ export default async function AdminTrackerPage({
           >
             Attribution
           </Link>
-          <Link
-            href={`/contracts/${id}/tracker?token=demo`}
-            className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-xs hover:border-brand-magenta hover:text-brand-magentaText"
-          >
-            Client preview
-          </Link>
+          {/*
+            Points at the live token, not the word "demo".
+
+            This button carried `?token=demo` from before 2026-10-24,
+            when /contracts/[id]/tracker gated on a hardcoded map whose
+            `demo: "*"` entry authorised every project id. drizzle/0039
+            replaced that map with real per-project tokens and the
+            entry went away. The link did not, so every press of
+            "Client preview" since has landed on "This link isn't
+            valid" — the admin saw a broken page and had no way to tell
+            whether the client's own link was broken too.
+
+            With no live link there is nothing to preview, so the
+            button says so rather than opening a rejection page.
+          */}
+          {liveTrackerLink ? (
+            <Link
+              href={`/contracts/${id}/tracker?token=${liveTrackerLink.token}`}
+              className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-xs hover:border-brand-magenta hover:text-brand-magentaText"
+            >
+              Client preview
+            </Link>
+          ) : (
+            <span
+              className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-xs text-ink-faint"
+              title="Issue a client link below to preview what they see."
+            >
+              Client preview — no link issued
+            </span>
+          )}
         </div>
       </div>
 

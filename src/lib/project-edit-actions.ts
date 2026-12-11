@@ -39,6 +39,7 @@ import {
   type ProposalAttachment,
 } from "@/lib/proposal-attachments";
 import { parseContractProposalTerms, parseWeeklyHours } from "@/lib/proposal-terms";
+import { statusChangeProblem } from "@/lib/project-status-rules";
 
 const INDUSTRIES: Industry[] = [
   "stem",
@@ -122,15 +123,12 @@ export async function editProject(formData: FormData) {
   // what the admin saw.
   const statusWas = String(formData.get("statusWas") ?? "").trim();
   const statusChanged = statusWas !== "" && statusRaw !== statusWas;
-  if (statusChanged && statusRaw === "awarded") {
-    throw new Error(
-      "A contract is awarded when the client approves its quote, not from this form.",
-    );
-  }
-  if (statusChanged && statusWas === "awarded" && statusRaw === "open") {
-    throw new Error(
-      "An awarded contract reopens when the client reopens their quote, which also reverses the award. It cannot be reopened from this form.",
-    );
+  // The rules themselves (#345, and the SOW gate from contract flow
+  // PR 5) live in project-status-rules, shared with the status picker
+  // on /admin/projects.
+  if (statusChanged) {
+    const problem = await statusChangeProblem(id, statusWas, statusRaw);
+    if (problem) throw new Error(problem);
   }
   // A form without statusWas (an older tab, another surface) never
   // changes status.

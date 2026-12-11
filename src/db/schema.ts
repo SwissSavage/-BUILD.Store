@@ -317,6 +317,19 @@ export const projects = pgTable("projects", {
   hubspotWonSyncedAt: timestamp("hubspot_won_synced_at", { mode: "string", withTimezone: true }),
   /** Why the last push to HubSpot failed, until one succeeds. */
   hubspotSyncError: text("hubspot_sync_error"),
+  /**
+   * The returning-client exception to decision 4 (contract flow PR 5).
+   * Work on a contract waits on its executed SOW unless an admin
+   * records this, with a reason. Kept here, not only in the audit log,
+   * because audit writes are best-effort and this is what lets work
+   * start. Migration 0065 gave one to every contract that was already
+   * running, naming itself as the reason.
+   */
+  sowWaivedAt: timestamp("sow_waived_at", { mode: "string", withTimezone: true }),
+  sowWaivedByUserId: text("sow_waived_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  sowWaiverReason: text("sow_waiver_reason"),
   collectedRevenue: numeric("collected_revenue", { precision: 12, scale: 2 }),
   collectedAt: timestamp("collected_at", { mode: "string", withTimezone: true }),
   adminUserIds: jsonb("admin_user_ids").$type<string[]>().notNull().default([]),
@@ -2388,9 +2401,18 @@ export const agreements = pgTable("agreements", {
       "loi",
       "seller_agreement",
       "contributor_agreement",
+      "sow",
       "other",
     ],
   }).notNull(),
+  /**
+   * The contract an executed SOW governs (contract flow PR 5). No ON
+   * DELETE, like sows.project_id: deleting a contract does not erase
+   * what was signed for it.
+   */
+  projectId: text("project_id").references(() => projects.id),
+  /** The executed SOW version this row files. One row per version. */
+  sowVersionId: text("sow_version_id").references(() => sowVersions.id),
   version: text("version").notNull(),
   /**
    * Null while an envelope is out for signature. Rows are created at

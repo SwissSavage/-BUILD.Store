@@ -34,6 +34,8 @@ import { getTimeEntriesForUserOnProject } from "@/lib/readers/timesheets";
 import { safely } from "@/lib/readers";
 import { formatHours, num, shortDate } from "@/lib/timesheet";
 import type { Project, User } from "@/lib/types";
+import { PaperworkNotice } from "@/components/PaperworkNotice";
+import { paperworkFor, workAllowed } from "@/lib/sow-gate";
 
 export async function ProjectTimeSection({
   project,
@@ -49,10 +51,13 @@ export async function ProjectTimeSection({
   if (!onTeam) return null;
   if (project.engagementBasis !== "hourly") return null;
 
-  const entries = await safely(
-    () => getTimeEntriesForUserOnProject(project.id, user.id),
-    [],
-  );
+  const [entries, paperwork] = await Promise.all([
+    safely(() => getTimeEntriesForUserOnProject(project.id, user.id), []),
+    safely(() => paperworkFor(project.id), null),
+  ]);
+  // No hours before the paperwork (contract flow PR 5). logTimeEntry
+  // refuses them; this says so before anyone types a day's work in.
+  const canLog = !paperwork || workAllowed(paperwork);
 
   const billable = entries.filter((e) => e.billable);
   const total = billable.reduce((acc, e) => acc + num(e.hours), 0);
@@ -70,13 +75,28 @@ export async function ProjectTimeSection({
                 : ""
             }`}
       </CardTitle>
-      <p className="mt-2 text-sm text-ink-muted">
-        Log the day, the time and what you did. These lines become the
-        timesheet the client receives alongside the invoice, so write
-        them the way you would want to read them.
-      </p>
+      {canLog && (
+        <p className="mt-2 text-sm text-ink-muted">
+          Log the day, the time and what you did. These lines become the
+          timesheet the client receives alongside the invoice, so write
+          them the way you would want to read them.
+        </p>
+      )}
 
-      <LogTimeForm projectId={project.id} />
+      {canLog ? (
+        <div className="mt-4">
+          <PaperworkNotice state={paperwork} audience={user.isAdmin ? "admin" : "builder"} />
+          <LogTimeForm projectId={project.id} />
+        </div>
+      ) : (
+        <div className="mt-4">
+          <PaperworkNotice
+            state={paperwork}
+            audience={user.isAdmin ? "admin" : "builder"}
+            contractHref={`/admin/contracts/${project.id}`}
+          />
+        </div>
+      )}
 
       {entries.length > 0 && (
         <ul className="mt-5 divide-y divide-[var(--surface-border)] text-sm">

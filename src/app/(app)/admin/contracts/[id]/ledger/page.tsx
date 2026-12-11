@@ -73,6 +73,8 @@ import {
   sumSubtotal,
 } from "@/lib/payments-fees";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { paperworkFor, workBlockedMessage, workBlockedReason } from "@/lib/sow-gate";
+import { PaperworkNotice } from "@/components/PaperworkNotice";
 
 const STATUS_COLOR: Record<InvoiceStatus, string> = {
   draft: "#5070F0",
@@ -128,6 +130,12 @@ async function issueInvoice(formData: FormData) {
   const inv = await invoiceReader.byId(id);
   if (!inv) throw new Error("Invoice not found");
   if (inv.status !== "draft") throw new Error("Only drafts can be issued");
+  // Issuing is when the client is billed, so it checks the paperwork
+  // again: a draft can predate the gate (contract flow PR 5).
+  if (inv.direction === "coop_to_client") {
+    const blocked = await workBlockedReason(inv.contractId);
+    if (blocked) throw new Error(blocked);
+  }
 
   // Writer swap 2026-08-29: issuing an invoice mutated an in-memory
   // object, so the client was never actually billed.
@@ -282,6 +290,16 @@ async function createDraft(formData: FormData) {
   if (!admin || !admin.isAdmin) throw new Error("Admin only");
 
   const contractId = String(formData.get("contractId") ?? "");
+  // The posted id was trusted without loading the contract, so a draft
+  // could be raised against a project that is not a contract, or does
+  // not exist. And a client invoice waits on the paperwork like any
+  // other work (contract flow PR 5).
+  const paperwork = await paperworkFor(contractId);
+  if (!paperwork || paperwork.kind === "not_required") {
+    throw new Error("Contract not found.");
+  }
+  const blocked = workBlockedMessage(paperwork);
+  if (blocked) throw new Error(blocked);
 
   // ──────────────────────────────────────────────────────────────
   // LINES, NOT A SENTENCE AND A NUMBER (2026-10-27)
@@ -539,6 +557,15 @@ export default async function ContractLedgerPage({
           payment: the gross-up line gets baked in so Future Modern still
           nets the original subtotal.
         </p>
+        <div className="mt-3">
+          {/* No invoices or timesheets before the paperwork (contract
+              flow PR 5). */}
+          <PaperworkNotice
+            state={await safely(() => paperworkFor(project.id), null)}
+            audience="admin"
+            contractHref={`/admin/contracts/${project.id}`}
+          />
+        </div>
       </header>
 
       {/* "Issued (AR)" next to "Received" read as two competing

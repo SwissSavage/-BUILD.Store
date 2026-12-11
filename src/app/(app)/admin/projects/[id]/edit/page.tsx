@@ -23,6 +23,8 @@ import { RichTextEditor } from "@/components/RichTextEditor";
 import { AdminOwnerField } from "@/components/AdminOwnerField";
 import { SubmitButton } from "@/components/SubmitButton";
 import { FeaturedImageField } from "@/components/FeaturedImageField";
+import { workBlockedReason } from "@/lib/sow-gate";
+import { safely } from "@/lib/readers";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +41,13 @@ export default async function EditProjectPage({
   const { id } = await params;
   const project = await getProjectById(id);
   if (!project) notFound();
+  // In progress waits on the executed SOW or a returning-client
+  // exception (contract flow PR 5). editProject refuses it either way;
+  // the option says why rather than letting the save fail.
+  const startBlocked =
+    project.status !== "in_progress" && project.status !== "completed"
+      ? await safely(() => workBlockedReason(project.id), null)
+      : null;
 
   const { users: roster } = await getAllUsers();
     // The 12% managed-ops pool is a share of revenue, not a platform
@@ -128,10 +137,19 @@ export default async function EditProjectPage({
                 {project.status === "awarded" && (
                   <option value="awarded">Awarded, awaiting SOW</option>
                 )}
-                <option value="in_progress">In progress</option>
-                <option value="completed">Completed</option>
+                <option value="in_progress" disabled={Boolean(startBlocked)}>
+                  {startBlocked ? "In progress (waits on the SOW)" : "In progress"}
+                </option>
+                <option value="completed" disabled={Boolean(startBlocked)}>
+                  {startBlocked ? "Completed (waits on the SOW)" : "Completed"}
+                </option>
                 <option value="cancelled">Cancelled</option>
               </select>
+              {startBlocked && (
+                <span className="mt-1 block text-xs font-normal text-ink-muted">
+                  {startBlocked}
+                </span>
+              )}
             </label>
           </div>
 

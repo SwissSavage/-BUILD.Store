@@ -38,6 +38,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { projects, revenueSplits } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth-stub";
+import { workBlockedReason } from "@/lib/sow-gate";
 import {
   attributionReader,
   getLivePeerReviews,
@@ -114,6 +115,10 @@ async function settleContract(formData: FormData) {
   if (!project || !project.collectedRevenue) {
     throw new Error("Contract not eligible — no collected revenue.");
   }
+  // Paying out completes the contract, so it waits on the paperwork
+  // like every other step of the work (contract flow PR 5).
+  const blocked = await workBlockedReason(contractId);
+  if (blocked) throw new Error(blocked);
   const existingSplitCheck = await db
     .select({ id: revenueSplits.id })
     .from(revenueSplits)

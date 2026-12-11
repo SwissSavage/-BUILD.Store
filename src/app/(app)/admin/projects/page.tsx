@@ -5,7 +5,8 @@ import { Button } from "@/components/Button";
  */
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { isProjectStatus, statusChangeProblem } from "@/lib/project-status-rules";
 import { requireAdmin } from "@/lib/auth-stub";
 import { db } from "@/db/client";
 import { projects as projectsTable } from "@/db/schema";
@@ -40,17 +41,30 @@ async function advance(formData: FormData) {
   // move any project to completed or cancelled.
   await requireAdmin();
   const id = String(formData.get("id"));
-  const next = String(formData.get("status")) as Project["status"];
+  const next = String(formData.get("status") ?? "");
+  // What the row held when this picker was rendered. Without it the
+  // picker wrote whatever its select showed, and it had no "awarded"
+  // option, so Update on an awarded contract reopened it (#345 through
+  // the other door). Same rules as the edit form, from one place.
+  const was = String(formData.get("statusWas") ?? "");
+  if (!isProjectStatus(next) || !isProjectStatus(was)) {
+    throw new Error("Unknown status.");
+  }
+  if (next === was) return;
+  const problem = await statusChangeProblem(id, was, next);
+  if (problem) throw new Error(problem);
   const now = new Date().toISOString();
 
   const res = await db
     .update(projectsTable)
     .set({ status: next, updatedAt: now })
-    .where(eq(projectsTable.id, id))
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.status, was)))
     .returning({ id: projectsTable.id });
 
   if (res.length === 0) {
-    throw new Error(`Project ${id} not found — status was not changed.`);
+    throw new Error(
+      `Project ${id} was not changed: it is gone, or its status moved since this page loaded. Reload and try again.`,
+    );
   }
 
   revalidatePath("/admin/projects");
@@ -178,16 +192,28 @@ export default async function AdminProjectsPage() {
                 <td className="p-4">
                   <form action={advance} className="flex items-center gap-2">
                     <input type="hidden" name="id" value={p.id} />
+                    <input type="hidden" name="statusWas" value={p.status} />
                     <select
                       name="status"
                       defaultValue={p.status}
                       className="rounded-md border border-[var(--surface-border)] bg-[var(--surface)] px-2 py-1 text-xs"
                     >
-                      {STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {s.replace("_", " ")}
-                        </option>
-                      ))}
+                      {/* Awarded is shown when it is the current value,
+                          never offered: it is reached by an award. */}
+                      {(p.status === "awarded" ? (["awarded", ...STATUSES] as const) : STATUSES).map(
+                        (s) => (
+                          <option
+                            key={s}
+                            value={s}
+                            disabled={
+                              (s === "awarded") ||
+                              (p.status === "awarded" && s === "open")
+                            }
+                          >
+                            {s === "awarded" ? "awarded, awaiting SOW" : s.replace("_", " ")}
+                          </option>
+                        ),
+                      )}
                     </select>
                     <Button
                       type="submit"

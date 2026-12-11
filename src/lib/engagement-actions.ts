@@ -742,7 +742,7 @@ export async function decideEngagementTerms(
 
   // First acceptance. Now the deal exists, because now there is
   // something agreed for it to represent. It opens at contractsent:
-  // the client's SOW is still to come, and closeDealOnExecutedSow moves
+  // the client's SOW is still to come, and recordExecutedSow moves
   // it to closedwon when that is executed.
   //
   // Associated to the company, carrying the amount. The first version
@@ -876,7 +876,7 @@ export async function createMissingEngagementDeal(
       amount,
       description: project.engagementScope ?? project.description,
       hubspotCompanyId: clientRow?.hubspotCompanyId ?? null,
-      // Won once the SOW is executed (closeDealOnExecutedSow), not before.
+      // Won once the SOW is executed (recordExecutedSow), not before.
       stage: project.hubspotStage === "closed_won" ? "closedwon" : "contractsent",
     });
     dealId = deal.dealId;

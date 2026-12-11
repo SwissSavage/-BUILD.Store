@@ -170,6 +170,11 @@ Dropped: the Builder engagement confirmation, the in-app SOW editor and generato
 - `in_progress`, timesheets, milestones and invoices are refused until an attached SOW is executed.
 - Returning-customer exception: an audited override on the contract with a required reason. The contract page suggests it when the client has a completed engagement on record, and an admin can grant it either way.
 - File the executed SOW into `agreements` (add `project_id` and a SOW type), show the paperwork state on `/admin/contracts/[id]` and `/admin/contracts`, prompt on the dashboard when a contract is waiting on its SOW, and fix the `/agreements` links.
+- Done in PR 5. One test for "executed" (`src/lib/sow-gate.ts`), used by every writer and every page that explains a refusal:
+  - Gated writers: both admin status controls (moving to `in_progress`), logging time, issuing a timesheet, creating or seeding milestones, starting or finishing one, clearing a blocker, a Builder's invoice, the generated client invoice, and the ledger's draft and issue. Internal projects are never gated.
+  - The exception lives on the contract (`sow_waived_at`, by, reason), written once. Migration 0065 gave one to every contract already `in_progress` or `completed` without an executed SOW, naming itself as the reason, so running work was not stopped.
+  - Executed SOWs are filed into `agreements` against the client's signer as a counterparty, one row per version, from every path that can execute one. Filed SOWs cannot be removed.
+  - The `/admin/projects` status picker now follows the same rules as the edit form, so it no longer reopens awarded contracts (#345 through the other door).
 
 **Separate PR: settlement money path.** Filter `collectedRevenue` by direction, settle per-hour against total units for hourly engagements, and record collected revenue when the client invoice is marked paid on `/admin/invoices`.
 

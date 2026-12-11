@@ -71,6 +71,13 @@ import { refetchSowSignedCopy } from "@/lib/sow-actions";
 import { SowRefreshButton } from "@/components/SowRefreshButton";
 import { HubspotWinRetryButton } from "@/components/HubspotWinRetryButton";
 import { accountOwnerEmail } from "@/lib/sow-documents";
+import { SowWaiverForm } from "@/components/SowWaiverForm";
+import {
+  completedContractsForSameClient,
+  filedAgreementFor,
+  paperworkFor,
+  type PaperworkState,
+} from "@/lib/sow-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -100,17 +107,27 @@ function SowStage({
   versions,
   inbox,
   hubspotOwed,
+  paperwork,
+  returningEvidence,
+  filed,
 }: {
   projectId: string;
   versions: SowVersionRow[];
   inbox: Array<{ documensoId: string; title: string | null }>;
   /** The deal is won here and HubSpot has not accepted it yet. */
   hubspotOwed: { error: string | null } | null;
+  /** The gate's own answer (src/lib/sow-gate.ts), so this page and the
+   *  writers it explains cannot disagree. */
+  paperwork: PaperworkState | null;
+  /** The client's other completed contracts, if any. */
+  returningEvidence: Array<{ id: string; title: string }>;
+  /** Whether the executed version is filed in agreements. */
+  filed: boolean;
 }) {
   const current = versions.find((v) => !v.supersededAt) ?? null;
   const earlier = versions.filter((v) => v !== current);
   const owner = accountOwnerEmail();
-  const executed = current?.signatureStatus === "signed" && Boolean(current.countersignedAt);
+  const executed = paperwork?.kind === "executed";
   const ownerMissing = current?.signatureStatus === "signed" && !current.countersignedAt;
 
   return (
@@ -195,6 +212,22 @@ function SowStage({
               needed: reads the document and brings this version up to
               it, forward only (PR 352 review). */}
           {!executed && <SowRefreshButton versionId={current.id} />}
+          {executed &&
+            (filed ? (
+              <p className="text-ink-muted">
+                Filed in the{" "}
+                <Link href="/admin/agreements" className="text-brand-magentaText hover:underline">
+                  agreements registry
+                </Link>
+                .
+              </p>
+            ) : (
+              <p className="rounded-lg border border-[var(--fm-red-text)]/40 px-3 py-2 text-ink">
+                Not filed in the agreements registry: no signer other than
+                the account owner has signed this version, so there is no
+                client to file it under.
+              </p>
+            ))}
           {executed && hubspotOwed && (
             <div className="space-y-1 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2">
               <p>
@@ -222,7 +255,51 @@ function SowStage({
           )}
         </div>
       )}
-      <div className={current ? "mt-4 border-t border-[var(--surface-border)] pt-3" : undefined}>
+      {paperwork?.kind === "amending" && (
+        <p className="mt-3 text-xs text-ink-muted">
+          An earlier version was executed and governs until this one is,
+          so work carries on meanwhile.
+        </p>
+      )}
+      {paperwork && !executed && paperwork.kind !== "amending" && (
+        <div className="mt-4 space-y-2 border-t border-[var(--surface-border)] pt-3 text-xs">
+          {paperwork.kind === "waived" ? (
+            <p className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2 text-ink">
+              <StatusPill tone="info">SOW waived</StatusPill>{" "}
+              Work may start before the SOW is signed. Recorded{" "}
+              {paperwork.by ? `by ${paperwork.by} ` : ""}on {shortDate(paperwork.at)}:{" "}
+              {paperwork.reason}
+            </p>
+          ) : (
+            <>
+              <p className="text-ink">
+                <StatusPill tone="waiting">Work waits on the SOW</StatusPill>{" "}
+                No time, milestones or invoices until it is executed.
+              </p>
+              <p className="text-ink-muted">
+                {returningEvidence.length > 0
+                  ? `This client completed ${returningEvidence.map((c) => c.title).join(", ")} with the cooperative. A returning client may start before the SOW is signed.`
+                  : "A returning client may start before the SOW is signed. No completed contract for this client is on record here, so say what makes them one."}
+              </p>
+              <SowWaiverForm
+                projectId={projectId}
+                suggestedReason={
+                  returningEvidence.length > 0
+                    ? `Returning client: completed ${returningEvidence.map((c) => c.title).join(", ")}.`
+                    : undefined
+                }
+              />
+            </>
+          )}
+        </div>
+      )}
+      <div
+        className={
+          current || (paperwork && !executed && paperwork.kind !== "amending")
+            ? "mt-4 border-t border-[var(--surface-border)] pt-3"
+            : undefined
+        }
+      >
         <AttachSowForm projectId={projectId} inbox={inbox} replacing={Boolean(current)} />
       </div>
     </Stage>
@@ -413,10 +490,15 @@ export default async function ContractHubPage({
   if (!hasAttribution) settleBlockers.push("attribution entries");
 
   // Executed means Documenso completed the SOW and the account owner
-  // signed it. The same test SowStage applies.
+  // signed it. One test, the gate's, for the header, the stage and
+  // every writer that refuses work (contract flow PR 5).
   const currentSow = sowVersions.find((v) => !v.supersededAt);
-  const sowExecuted =
-    currentSow?.signatureStatus === "signed" && Boolean(currentSow.countersignedAt);
+  const [paperwork, returningEvidence, filedRow] = await Promise.all([
+    safely(() => paperworkFor(id), null),
+    safely(() => completedContractsForSameClient(id), []),
+    currentSow ? safely(() => filedAgreementFor(currentSow.id), null) : Promise.resolve(null),
+  ]);
+  const sowExecuted = paperwork?.kind === "executed" || paperwork?.kind === "amending";
 
   const stage = isSettled
     ? "Settled"
@@ -427,7 +509,9 @@ export default async function ContractHubPage({
         : project.status === "awarded"
           ? sowExecuted
             ? "Awarded, SOW executed"
-            : "Awarded, awaiting SOW"
+            : paperwork?.kind === "waived"
+              ? "Awarded, SOW waived (returning client)"
+              : "Awarded, awaiting SOW"
           : project.status === "open"
             ? "Open for bids"
             : project.engagementState === "awaiting_talent"
@@ -494,6 +578,9 @@ export default async function ContractHubPage({
               ? { error: project.hubspotSyncError ?? null }
               : null
           }
+          paperwork={paperwork}
+          returningEvidence={returningEvidence}
+          filed={Boolean(filedRow)}
         />
 
         <Stage

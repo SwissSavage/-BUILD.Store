@@ -68,7 +68,7 @@ import {
 } from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
 import {
-  closeDealOnExecutedSow,
+  recordExecutedSow,
   fillInCountersignature,
   isAppDocument,
   recipientsOf,
@@ -129,13 +129,24 @@ async function fanoutSignatureCompletedNotifications(input: {
   // notify() is fire-and-continue by design: a webhook that 500s
   // because a notification failed makes Documenso retry a signature
   // that was already filed correctly.
-  const push = (userId: string, title: string, body: string) =>
+  // There is no /agreements page, and this link went there for every
+  // signature, in the bell and in the email. Each audience goes where
+  // its copy of the record actually lives (contract flow PR 5).
+  const isInvoice = agreementType === "invoice";
+  const isQuote = agreementType === "Client SOW" || agreementType === "Talent Engagement";
+  const signerHref = isInvoice ? "/profile/invoices" : "/profile/edit/paperwork";
+  const adminHref = isInvoice
+    ? "/admin/receipts"
+    : isQuote
+      ? "/admin/cooperative-quotes"
+      : "/admin/agreements";
+  const push = (userId: string, title: string, body: string, href: string) =>
     notify({
       userId,
       kind: "agreement_signature_completed",
       title,
       body,
-      href: `/agreements`,
+      href,
     });
 
   // Signer notification. Skip the ncnda:<email> label case — those
@@ -145,6 +156,7 @@ async function fanoutSignatureCompletedNotifications(input: {
       signerUserId,
       `${humanType} fully signed`,
       `Your ${humanType} is now countersigned and filed in your agreements.`,
+      signerHref,
     );
   }
 
@@ -159,7 +171,8 @@ async function fanoutSignatureCompletedNotifications(input: {
     push(
       admin.id,
       `${humanType} signed by ${signerUserId ?? "counterparty"}`,
-      `Envelope ${envelopeId} completed — filed under /agreements as ${agreementId}.`,
+      `Envelope ${envelopeId} completed and filed as ${agreementId}.`,
+      adminHref,
     );
   }
 }
@@ -308,7 +321,7 @@ async function handleSowVersionEvent(input: {
       if (copy?.missing) signedCopy = await storeSignedCopy(versionId, envelopeId);
     }
     const deal =
-      newStatus === "completed" ? await closeDealOnExecutedSow(versionId) : null;
+      newStatus === "completed" ? await recordExecutedSow(versionId) : null;
     return NextResponse.json({
       received: true,
       handled: true,
@@ -319,6 +332,7 @@ async function handleSowVersionEvent(input: {
       signedCopyStored: signedCopy?.stored ?? null,
       dealClosed: deal?.closed ?? false,
       dealSynced: deal?.synced ?? null,
+      sowFiled: deal?.filed ?? false,
     });
   }
 
@@ -347,7 +361,7 @@ async function handleSowVersionEvent(input: {
       });
     }
   }
-  const deal = moved === "signed" ? await closeDealOnExecutedSow(versionId) : null;
+  const deal = moved === "signed" ? await recordExecutedSow(versionId) : null;
   return NextResponse.json({
     received: true,
     handled: true,
@@ -358,6 +372,7 @@ async function handleSowVersionEvent(input: {
     signedCopyStored: signedCopy?.stored ?? null,
     dealClosed: deal?.closed ?? false,
     dealSynced: deal?.synced ?? null,
+    sowFiled: deal?.filed ?? false,
   });
 }
 

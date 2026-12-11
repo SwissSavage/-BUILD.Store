@@ -23,7 +23,16 @@
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { documensoInbox, projects, sows, sowVersions, type SowRecipient } from "@/db/schema";
+import {
+  agreements,
+  clients,
+  users,
+  documensoInbox,
+  projects,
+  sows,
+  sowVersions,
+  type SowRecipient,
+} from "@/db/schema";
 import { updateHubspotDealStage } from "@/lib/crm-stub";
 import {
   downloadSignedDocument,
@@ -38,6 +47,9 @@ import {
   type VersionSignatureStatus,
 } from "@/lib/documenso-webhook-state";
 import { countersignerEmail } from "@/lib/countersigner";
+import { upsertCounterparty } from "@/lib/writers/counterparties";
+import { logAuditEvent } from "@/lib/writers/audit-log";
+import { isExecutedVersion } from "@/lib/sow-gate";
 import type { SignatureStatus } from "@/lib/types";
 
 /**
@@ -368,9 +380,9 @@ export async function fillInCountersignature(
  * again until HubSpot accepts, and an admin can push from the contract
  * page (retryHubspotDealWon).
  */
-export async function closeDealOnExecutedSow(
+export async function recordExecutedSow(
   versionId: string,
-): Promise<{ closed: boolean; synced: boolean | null }> {
+): Promise<{ closed: boolean; synced: boolean | null; filed: boolean }> {
   const [v] = await db
     .select({
       projectId: sows.projectId,
@@ -382,9 +394,23 @@ export async function closeDealOnExecutedSow(
     .innerJoin(sows, eq(sows.id, sowVersions.sowId))
     .where(eq(sowVersions.id, versionId))
     .limit(1);
-  if (!v || v.status !== "signed" || !v.countersignedAt || v.supersededAt) {
-    return { closed: false, synced: null };
+  if (
+    !v ||
+    !isExecutedVersion({
+      signatureStatus: v.status,
+      countersignedAt: v.countersignedAt,
+      supersededAt: v.supersededAt,
+    })
+  ) {
+    return { closed: false, synced: null, filed: false };
   }
+  // Filing is a record, not a gate: a failure here must not leave the
+  // deal open or make Documenso retry a signature that landed. The
+  // contract page shows a SOW that is executed and not filed.
+  const filed = await fileExecutedSow(versionId).catch((err) => {
+    console.error("[sow] filing the executed SOW failed", versionId, err);
+    return false;
+  });
 
   const [won] = await db
     .update(projects)
@@ -396,7 +422,127 @@ export async function closeDealOnExecutedSow(
       ),
     )
     .returning({ id: projects.id });
-  return { closed: Boolean(won), synced: await pushDealWon(v.projectId) };
+  return { closed: Boolean(won), synced: await pushDealWon(v.projectId), filed };
+}
+
+/**
+ * File an executed SOW into the agreements registry (contract flow
+ * PR 5), with the contract it governs.
+ *
+ * The party is the client's signer, kept as a counterparty the way an
+ * NCNDA's outside firm is, so "what has this client signed with us" is
+ * answerable from /admin/agreements. One row per executed version
+ * (agreements_sow_version_unique), so every replay, attach and refresh
+ * may call this and only the first files anything.
+ *
+ * true: the version is on file (now or before). false: not filed,
+ * because it is not executed or no client signer is on it; the contract
+ * page says so.
+ */
+export async function fileExecutedSow(versionId: string): Promise<boolean> {
+  const [v] = await db
+    .select({
+      id: sowVersions.id,
+      projectId: sows.projectId,
+      versionNumber: sowVersions.versionNumber,
+      title: sowVersions.title,
+      documensoId: sowVersions.documensoId,
+      recipients: sowVersions.recipients,
+      signatureStatus: sowVersions.signatureStatus,
+      signedAt: sowVersions.signedAt,
+      countersignedAt: sowVersions.countersignedAt,
+      supersededAt: sowVersions.supersededAt,
+      projectTitle: projects.title,
+      clientName: clients.displayName,
+      clientEmail: clients.primaryContactEmail,
+      legacyClientName: projects.clientId,
+    })
+    .from(sowVersions)
+    .innerJoin(sows, eq(sows.id, sowVersions.sowId))
+    .innerJoin(projects, eq(projects.id, sows.projectId))
+    .leftJoin(clients, eq(clients.id, projects.clientRefId))
+    .where(eq(sowVersions.id, versionId))
+    .limit(1);
+  if (!v || !isExecutedVersion(v)) return false;
+
+  const [already] = await db
+    .select({ id: agreements.id })
+    .from(agreements)
+    .where(eq(agreements.sowVersionId, versionId))
+    .limit(1);
+  if (already) return true;
+
+  // The client's signer: signed, not the account owner, and not a
+  // cooperative member (a crew lead can sign too, and is not the
+  // client). The client's primary contact wins when they signed.
+  const owner = accountOwnerEmail();
+  const lower = (e: string) => e.trim().toLowerCase();
+  const signed = (v.recipients ?? []).filter(
+    (r) => r.email && lower(r.email) !== owner && r.signingStatus === "SIGNED",
+  );
+  if (signed.length === 0) return false;
+  const members = new Set(
+    (
+      await db
+        .select({ email: users.email })
+        .from(users)
+        .where(inArray(sql`lower(${users.email})`, signed.map((r) => lower(r.email))))
+    ).map((u) => lower(u.email)),
+  );
+  const outside = signed.filter((r) => !members.has(lower(r.email)));
+  const signer =
+    outside.find((r) => v.clientEmail && lower(r.email) === lower(v.clientEmail)) ?? outside[0];
+  if (!signer) return false;
+
+  const counterpartyId = await upsertCounterparty({
+    email: signer.email,
+    name: signer.name ?? signer.email,
+    company: v.clientName ?? v.legacyClientName ?? null,
+  });
+  const now = new Date().toISOString();
+  const id = `agr_sow_${versionId}`;
+  const [inserted] = await db
+    .insert(agreements)
+    .values({
+      id,
+      userId: null,
+      counterpartyId,
+      agreementType: "sow",
+      projectId: v.projectId,
+      sowVersionId: versionId,
+      // The registry prints "v" before it.
+      version: String(v.versionNumber),
+      signedAt: v.countersignedAt ?? v.signedAt,
+      provider: "documenso",
+      externalRef: v.documensoId,
+      storageUrl: `/api/admin/sow-versions/${encodeURIComponent(versionId)}/signed-copy`,
+      notes: `${v.title ?? "Statement of work"} for ${v.projectTitle}`,
+      // The envelope id stays on sow_versions. Setting it here too would
+      // make the webhook's agreement path a second owner of this
+      // document's state.
+      documensoEnvelopeId: null,
+      signatureStatus: "completed",
+      signatureCompletedAt: v.countersignedAt ?? v.signedAt,
+      createdBy: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .returning({ id: agreements.id });
+
+  if (inserted) {
+    await logAuditEvent({
+      actorUserId: null,
+      actorRoleSnapshot: "system",
+      action: "sow.filed_to_agreements",
+      resourceKind: "agreement",
+      resourceId: id,
+      before: null,
+      after: { projectId: v.projectId, sowVersionId: versionId, counterpartyId },
+      reason: "The SOW was executed: the client and the account owner have both signed it.",
+    });
+  }
+  return true;
 }
 
 /**

@@ -48,6 +48,7 @@ import {
   type TimesheetLine,
   type TimePrecision,
 } from "@/lib/timesheet";
+import { workBlockedReason } from "@/lib/sow-gate";
 
 export interface TimeEntryResult {
   ok: boolean;
@@ -154,6 +155,11 @@ export async function logTimeEntry(
       message: "You are not on this engagement.",
     };
   }
+
+  // No work before the paperwork (contract flow PR 5), for admins
+  // logging on someone's behalf as much as for the Builder.
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) return { ok: false, message: blocked };
 
   const id = `te_${randomUUID()}`;
   await db.insert(timeEntries).values({
@@ -263,6 +269,11 @@ export async function issueTimesheet(
     .where(eq(projects.id, projectId))
     .limit(1);
   if (!project) return { ok: false, message: "Engagement not found." };
+
+  // A timesheet bills the client, so it waits on the paperwork too
+  // (contract flow PR 5), whatever hours were logged before the gate.
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) return { ok: false, message: blocked };
 
   const rate = num(project.rate);
   if (rate <= 0) {

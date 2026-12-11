@@ -71,6 +71,8 @@ import {
 import { championsCourtMembers } from "@/lib/mvp-score";
 import type { MvpScore } from "@/lib/types";
 import { updateMilestoneStatus } from "@/lib/milestone-actions";
+import { PaperworkNotice } from "@/components/PaperworkNotice";
+import { paperworkFor } from "@/lib/sow-gate";
 
 const TALENT_MILESTONE_STATUSES: MilestoneStatus[] = [
   "not_started",
@@ -102,6 +104,9 @@ function formatDate(iso: string): string {
     year: "numeric",
   });
 }
+
+// Reads the database, so never statically rendered (CLAUDE.md, section 4).
+export const dynamic = "force-dynamic";
 
 export default async function ProjectDetailPage({
   params,
@@ -221,6 +226,21 @@ export default async function ProjectDetailPage({
           )}
 
           {/* ── Milestone tracker (Domino's-style) ───── */}
+          {/* Milestones cannot start or finish before the paperwork
+              (contract flow PR 5). Said here, above the board, so the
+              status picker is not the first place anyone finds out. */}
+          {/* The hours card already says it to a Builder on an hourly
+              engagement, so it is not said twice. */}
+          {user &&
+            (onTeam || isAdmin) &&
+            !isInternal &&
+            !(onTeam && project.engagementBasis === "hourly") && (
+            <PaperworkNotice
+              state={await safely(() => paperworkFor(project.id), null)}
+              audience={isAdmin ? "admin" : "builder"}
+              contractHref={`/admin/contracts/${project.id}`}
+            />
+          )}
           {user && (
             <ProjectMilestonesSection
               project={project}

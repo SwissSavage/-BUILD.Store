@@ -49,6 +49,7 @@ import {
   type NotificationKind,
   type ProjectMilestone,
 } from "@/lib/types";
+import { workBlockedReason } from "@/lib/sow-gate";
 
 const MILESTONE_STATUSES: ReadonlyArray<MilestoneStatus> = [
   "not_started",
@@ -114,6 +115,9 @@ export async function createMilestone(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found");
+  // No work before the paperwork (contract flow PR 5).
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) throw new Error(blocked);
 
   const title = String(formData.get("title") ?? "").trim();
   if (title.length === 0) throw new Error("Title is required");
@@ -173,6 +177,9 @@ export async function seedProjectWithTemplate(formData: FormData) {
   const projectId = String(formData.get("projectId") ?? "");
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found");
+  // No work before the paperwork (contract flow PR 5).
+  const blocked = await workBlockedReason(projectId);
+  if (blocked) throw new Error(blocked);
 
   const existing = await getMilestonesForProject(projectId);
   if (existing.length > 0) {
@@ -282,6 +289,10 @@ export async function resolveBlocker(formData: FormData) {
   const row = await milestoneReader.byId(id);
   if (!row) throw new Error("Milestone not found");
   if (row.status !== "blocked") return;
+  // This moves the milestone back to in progress, so it is work like
+  // any other forward move (contract flow PR 5).
+  const blocked = await workBlockedReason(row.projectId);
+  if (blocked) throw new Error(blocked);
   const resolvedAt = new Date().toISOString();
   await db
     .update(projectMilestones)
@@ -470,6 +481,14 @@ export async function updateMilestoneStatus(formData: FormData) {
 
   const prev = row.status;
   if (prev === next) return;
+
+  // Starting or finishing a milestone is work, so it waits on the
+  // paperwork (contract flow PR 5). Moving one back to not started or
+  // to blocked is not, and stays open.
+  if (next === "in_progress" || next === "completed") {
+    const blocked = await workBlockedReason(project.id);
+    if (blocked) throw new Error(blocked);
+  }
 
   // Writer swap 2026-08-28: these were plain property assignments on
   // an in-memory object, so a contributor marking a milestone complete

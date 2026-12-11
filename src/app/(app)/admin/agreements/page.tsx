@@ -742,18 +742,25 @@ export default async function AdminAgreementsPage() {
           <ul className="mt-6 space-y-4">
             {Array.from(grouped.entries()).map(([userId, userRows]) => {
               const user = userById.get(userId);
-              if (!user) return null;
+              // Outside parties (an NCNDA firm, a client whose executed
+              // SOW was filed) have no user row. This returned null for
+              // them, so everything they had signed was on file and
+              // invisible here (contract flow PR 5).
+              const counterparty = user ? null : counterpartyById.get(userId);
+              if (!user && !counterparty) return null;
               return (
                 <li key={userId}>
                   <Card>
                     <div className="flex items-center gap-3">
-                      <Avatar user={user} size="sm" />
+                      {user && <Avatar user={user} size="sm" />}
                       <div className="min-w-0">
                         <CardTitle className="text-lg">
-                          {publicName(user)}
+                          {user ? publicName(user) : partyName(userRows[0])}
                         </CardTitle>
                         <p className="text-[11px] text-ink-faint">
-                          {user.membershipTier} · {userRows.length} agreement
+                          {user ? user.membershipTier : `Outside party · ${counterparty?.email}`}
+                          {" · "}
+                          {userRows.length} agreement
                           {userRows.length === 1 ? "" : "s"}
                         </p>
                       </div>
@@ -786,18 +793,30 @@ export default async function AdminAgreementsPage() {
                                   )}
                                 </p>
                               </div>
-                              <form action={removeAgreement}>
-                                <input
-                                  type="hidden"
-                                  name="id"
-                                  value={row.id}
-                                />
-                                <SubmitButton pendingLabel="Sending…"
-                                  className="text-xs text-ink-faint hover:text-brand-magentaText"
+                              {row.agreementType === "sow" && row.projectId ? (
+                                // Filed from the contract when its SOW
+                                // was executed. It is the record of what
+                                // was signed, so it is not removed here.
+                                <Link
+                                  href={`/admin/contracts/${row.projectId}`}
+                                  className="text-xs text-brand-magentaText hover:underline"
                                 >
-                                  Remove
-                                </SubmitButton>
-                              </form>
+                                  Open the contract
+                                </Link>
+                              ) : (
+                                <form action={removeAgreement}>
+                                  <input
+                                    type="hidden"
+                                    name="id"
+                                    value={row.id}
+                                  />
+                                  <SubmitButton pendingLabel="Sending…"
+                                    className="text-xs text-ink-faint hover:text-brand-magentaText"
+                                  >
+                                    Remove
+                                  </SubmitButton>
+                                </form>
+                              )}
                             </div>
 
                             {row.externalRef && (

@@ -46,6 +46,8 @@ import {
 } from "@/lib/tracker-link-actions";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { MilestoneTracker } from "@/components/MilestoneTracker";
+import { PaperworkNotice } from "@/components/PaperworkNotice";
+import { paperworkFor } from "@/lib/sow-gate";
 
 const STATUS_OPTIONS: MilestoneStatus[] = [
   "not_started",
@@ -129,6 +131,15 @@ export default async function AdminTrackerPage({
             {progress.total > 0 && ` (${Math.round(progress.ratio * 100)}%)`}.
             Status: <strong>{project.status}</strong>.
           </p>
+          <div className="mt-3">
+            {/* Milestones cannot be created, started or finished before
+                the paperwork (contract flow PR 5). */}
+            <PaperworkNotice
+              state={await safely(() => paperworkFor(project.id), null)}
+              audience="admin"
+              contractHref={`/admin/contracts/${project.id}`}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link

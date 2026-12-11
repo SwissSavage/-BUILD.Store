@@ -14,6 +14,7 @@ import { getCompletedStepIds } from "@/lib/readers/walkthrough";
 import { getBalance, getTransactions } from "@/lib/wallet-stub";
 import { getAllProjects } from "@/lib/readers/projects";
 import { getAmendmentsWaitingOn } from "@/lib/readers/engagement-terms";
+import { paperworkForProjects, workAllowed, type PaperworkState } from "@/lib/sow-gate";
 import { orderReader, safely } from "@/lib/readers";
 import { getApplicationsForUser } from "@/lib/readers/project-applications";
 import { isApprovedSeller as checkApprovedSeller } from "@/lib/readers";
@@ -189,6 +190,24 @@ export default async function DashboardPage() {
   const amendmentIds = new Set(await safely(() => getAmendmentsWaitingOn(user.id), [] as string[]));
   const amendmentsForMe = allProjects.filter((p) => amendmentIds.has(p.id));
 
+  // Awarded and waiting on the client's paperwork (contract flow PR 5).
+  // The Builder is told work has not started, so nobody logs hours the
+  // gate will refuse; an admin is told how many are stuck there. One
+  // batched read, and a failed one shows nothing rather than breaking
+  // the sign-in landing page.
+  const awarded = allProjects.filter((p) => p.kind === "contract" && p.status === "awarded");
+  const awardedPaperwork = await safely(
+    () => paperworkForProjects(awarded.map((p) => p.id)),
+    new Map<string, PaperworkState>(),
+  );
+  const waitingOnSow = awarded.filter((p) => {
+    const state = awardedPaperwork.get(p.id);
+    return Boolean(state) && !workAllowed(state!);
+  });
+  const myContractsWaitingOnSow = waitingOnSow.filter((p) =>
+    (p.assignedMemberIds ?? []).includes(user.id),
+  );
+
   const actionableSellerOrders = sellerOrders.filter(
     (o) =>
       o.status === "placed" || o.status === "paid" || o.status === "fulfilling",
@@ -359,6 +378,47 @@ export default async function DashboardPage() {
               </Link>
             </div>
           ))}
+        </section>
+      )}
+
+      {myContractsWaitingOnSow.length > 0 && (
+        <section className="mt-8">
+          {myContractsWaitingOnSow.map((p) => (
+            <div
+              key={p.id}
+              className="mb-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-5"
+            >
+              <p className="text-[11px] uppercase tracking-wider text-brand-magentaText">
+                Waiting on the client&apos;s paperwork
+              </p>
+              <p className="mt-1 font-display text-xl font-semibold">{p.title}</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                You are on this contract. Work starts once the statement of
+                work is signed by the client and countersigned by Future
+                Modern, so there is nothing to log or deliver
+                yet, and nothing done now can be billed.
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {user.isAdmin && waitingOnSow.length > 0 && (
+        <section className="mt-8">
+          <Link
+            href="/admin/contracts"
+            className="block rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-5 hover:border-brand-magenta"
+          >
+            <p className="text-[11px] uppercase tracking-wider text-brand-magentaText">
+              Contracts waiting on their SOW
+            </p>
+            <p className="mt-1 text-sm text-ink">
+              {waitingOnSow.length === 1
+                ? `${waitingOnSow[0].title} is awarded and cannot start until its statement of work is executed.`
+                : `${waitingOnSow.length} contracts are awarded and cannot start until their statements of work are executed.`}{" "}
+              <span className="text-brand-magentaText">Open contract operations →</span>
+            </p>
+          </Link>
         </section>
       )}
 

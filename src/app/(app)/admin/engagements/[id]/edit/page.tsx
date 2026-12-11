@@ -8,9 +8,10 @@
  */
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { clients, projects } from "@/db/schema";
+import { clients, engagementTerms, projects } from "@/db/schema";
+import { termsOfProject, termsOfRow } from "@/lib/engagement-terms";
 import { requireAdmin } from "@/lib/auth-stub";
 import { CardEyebrow } from "@/components/Card";
 import { EditEngagementForm } from "@/components/EditEngagementForm";
@@ -53,6 +54,16 @@ export default async function EditEngagementPage({
         .limit(1)
     : [];
 
+  // An amendment waiting on the Builder is what the admin is revising,
+  // so the form shows it rather than the terms in force.
+  const [pending] = await db
+    .select()
+    .from(engagementTerms)
+    .where(and(eq(engagementTerms.projectId, id), eq(engagementTerms.status, "pending")))
+    .limit(1);
+  const amendmentPending = project.engagementState === "accepted" && Boolean(pending);
+  const shown = pending ? termsOfRow(pending) : termsOfProject(project);
+
   const files = ((project.engagementAttachments ?? []) as EngagementAttachment[]).map(
     (f) => ({ name: f.name, sizeBytes: f.sizeBytes }),
   );
@@ -78,15 +89,13 @@ export default async function EditEngagementPage({
         <EditEngagementForm
           projectId={project.id}
           title={project.title}
-          scope={project.engagementScope ?? project.description}
-          basis={(project.engagementBasis ?? "hourly") as "hourly" | "fixed"}
+          scope={shown.scope}
+          basis={shown.basis}
           clientRate={String(Number(project.engagementRate ?? 0))}
-          ceilingHours={
-            project.engagementCeilingHours
-              ? String(Number(project.engagementCeilingHours))
-              : null
-          }
+          payout={String(shown.baseAmount + (shown.bonusAmount ?? 0))}
+          ceilingHours={shown.ceilingHours === null ? null : String(shown.ceilingHours)}
           state={project.engagementState as "awaiting_talent" | "accepted"}
+          amendmentPending={amendmentPending}
           clientDisplayName={client?.displayName ?? project.clientId}
           existingFiles={files}
         />

@@ -68,6 +68,7 @@ import {
 } from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
 import {
+  closeDealOnExecutedSow,
   fillInCountersignature,
   isAppDocument,
   recipientsOf,
@@ -306,6 +307,8 @@ async function handleSowVersionEvent(input: {
         .limit(1);
       if (copy?.missing) signedCopy = await storeSignedCopy(versionId, envelopeId);
     }
+    const dealClosed =
+      newStatus === "completed" ? await closeDealOnExecutedSow(versionId) : false;
     return NextResponse.json({
       received: true,
       handled: true,
@@ -314,6 +317,7 @@ async function handleSowVersionEvent(input: {
       targetId: versionId,
       countersignatureFilledIn: filledIn,
       signedCopyStored: signedCopy?.stored ?? null,
+      dealClosed,
     });
   }
 
@@ -342,6 +346,7 @@ async function handleSowVersionEvent(input: {
       });
     }
   }
+  const dealClosed = moved === "signed" ? await closeDealOnExecutedSow(versionId) : false;
   return NextResponse.json({
     received: true,
     handled: true,
@@ -350,6 +355,7 @@ async function handleSowVersionEvent(input: {
     targetId: versionId,
     status: moved,
     signedCopyStored: signedCopy?.stored ?? null,
+    dealClosed,
   });
 }
 

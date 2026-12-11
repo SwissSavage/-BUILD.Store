@@ -12,10 +12,11 @@ import { Button } from "@/components/Button";
  * decline. The ceiling is deliberately left blank until the Builder
  * says how long the work takes, so the normal next step had no route.
  *
- * This screen is deliberately blunt about consequence. When the
- * engagement is already accepted, changing a term sends it back for
- * re-acceptance, and the form says so before you touch anything rather
- * than after you save.
+ * This screen is deliberately blunt about consequence, and says it
+ * before you touch anything rather than after you save. On an accepted
+ * engagement a change to what the Builder is paid, the hours cap or the
+ * scope goes to them as an amendment; the work carries on under the
+ * agreed terms until they accept it (contract flow PR 4).
  * ─────────────────────────────────────────────────────────────
  */
 
@@ -34,8 +35,12 @@ export interface EditEngagementProps {
   scope: string;
   basis: "hourly" | "fixed";
   clientRate: string;
+  /** What the Builder is paid in all, per hour when hourly. */
+  payout: string;
   ceilingHours: string | null;
   state: "awaiting_talent" | "accepted";
+  /** An amendment is already waiting on the Builder; the form shows it. */
+  amendmentPending: boolean;
   clientDisplayName: string;
   existingFiles: { name: string; sizeBytes: number }[];
 }
@@ -44,6 +49,8 @@ export function EditEngagementForm(props: EditEngagementProps) {
   const router = useRouter();
   const [basis, setBasis] = useState(props.basis);
   const [rate, setRate] = useState(props.clientRate);
+  const [payout, setPayout] = useState(props.payout);
+  const [override, setOverride] = useState(false);
   const [ceiling, setCeiling] = useState(props.ceilingHours ?? "");
   const [scope, setScope] = useState(props.scope);
 
@@ -58,11 +65,12 @@ export function EditEngagementForm(props: EditEngagementProps) {
 
   // Mirrors what the server treats as a term change, so the warning on
   // screen matches the consequence the save will actually have.
+  // The client rate is not among them: the Builder never sees it.
   const termsTouched =
     basis !== props.basis ||
-    rate.trim() !== props.clientRate ||
+    Number(payout) !== Number(props.payout) ||
     ceiling.trim() !== (props.ceilingHours ?? "") ||
-    scope !== props.scope;
+    scope.trim() !== props.scope.trim();
 
   const willGoBack = props.state === "accepted" && termsTouched;
 
@@ -85,12 +93,20 @@ export function EditEngagementForm(props: EditEngagementProps) {
         </div>
       )}
 
+      {props.amendmentPending && (
+        <div className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-4 py-3 text-xs text-ink">
+          An amendment is waiting on the Builder, and this form shows it.
+          Saving a change replaces it; putting the terms back to what was
+          agreed withdraws it.
+        </div>
+      )}
       {willGoBack && (
         <div className="rounded-xl border border-[#D828A0]/50 bg-[#D828A0]/5 px-4 py-3 text-xs text-ink">
-          This engagement is already accepted. Changing the terms sends it
-          back to the Builder to confirm, and work shows as paused until
-          they do. Reference material and the name can be changed without
-          that.
+          This engagement is already accepted. Changing what the Builder is
+          paid, the hours cap or the scope goes to them as an amendment.
+          The work carries on under the agreed terms until they accept it,
+          and if they decline, nothing changes. The name, the client rate
+          and reference material change without that.
         </div>
       )}
 
@@ -148,7 +164,23 @@ export function EditEngagementForm(props: EditEngagementProps) {
               disabled={pending}
             />
             <span className="mt-1 block text-[10px] text-ink-faint">
-              The Builder is paid 85 percent of this, recalculated on save.
+              Never shown to the Builder.
+            </span>
+          </label>
+          <label className="block">
+            <span className={label}>
+              Builder is paid{basis === "hourly" ? " (per hour)" : ""}
+            </span>
+            <input
+              name="builderPayout"
+              inputMode="decimal"
+              value={payout}
+              onChange={(e) => setPayout(e.target.value)}
+              className={field}
+              disabled={pending}
+            />
+            <span className="mt-1 block text-[10px] text-ink-faint">
+              Stays as it is unless you change it here.
             </span>
           </label>
           {basis === "hourly" && (
@@ -175,6 +207,27 @@ export function EditEngagementForm(props: EditEngagementProps) {
             </label>
           )}
         </div>
+
+        {/* The composer's rule: a client rate under the standard is
+            allowed, deliberately, with a reason on the record. */}
+        <label className="mt-4 flex items-center gap-2 text-xs text-ink-muted">
+          <input
+            type="checkbox"
+            name="rateOverride"
+            checked={override}
+            onChange={(e) => setOverride(e.target.checked)}
+            disabled={pending}
+          />
+          Charge under the standard rate
+        </label>
+        {override && (
+          <input
+            name="rateExceptionReason"
+            placeholder="Why, in one line: grandfathered rate, prior arrangement, strategic"
+            className={field}
+            disabled={pending}
+          />
+        )}
       </section>
 
       {/* ── references ─────────────────────────────────────── */}
@@ -212,15 +265,15 @@ export function EditEngagementForm(props: EditEngagementProps) {
           {pending
             ? "Saving…"
             : willGoBack
-              ? "Save and send back for confirmation"
+              ? "Save and send the amendment"
               : "Save changes"}
         </Button>
         <span className="text-[11px] text-ink-faint">
           {willGoBack
-            ? "The Builder confirms the new terms before work resumes."
+            ? "The new terms apply once the Builder accepts them."
             : props.state === "accepted"
-              ? "Material and naming only. Terms are unchanged."
-              : "The Builder has not responded yet, so this just updates what they will see."}
+              ? "Nothing here changes what the Builder agreed to."
+              : "The Builder has not responded yet, so this updates what they will see."}
         </span>
       </div>
     </form>

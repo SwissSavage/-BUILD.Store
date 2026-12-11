@@ -36,6 +36,7 @@ import {
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getDocument } from "@/lib/documenso";
 import {
+  closeDealOnExecutedSow,
   accountOwnerEmail,
   advanceSowVersion,
   countersignedAt,
@@ -318,6 +319,7 @@ export async function attachSowDocument(
     copyNote = copy.stored
       ? " The signed copy is stored."
       : ` The signed copy could not be fetched: ${copy.error}`;
+    await closeDealOnExecutedSow(versionId);
   }
 
   revalidateSow(projectId);
@@ -397,6 +399,7 @@ export async function refreshSowFromDocumenso(
   const filledIn = await fillInCountersignature(row.id, recipients, now);
   const signed = (moved ?? row.signatureStatus) === "signed";
   const copy = signed && !row.hasCopy ? await storeSignedCopy(row.id, row.documensoId) : null;
+  if (signed) await closeDealOnExecutedSow(row.id);
 
   if (moved || filledIn || copy?.stored) {
     await logAuditEvent({

@@ -13,6 +13,7 @@ import { getCurrentUser } from "@/lib/auth-stub";
 import { getCompletedStepIds } from "@/lib/readers/walkthrough";
 import { getBalance, getTransactions } from "@/lib/wallet-stub";
 import { getAllProjects } from "@/lib/readers/projects";
+import { getAmendmentsWaitingOn } from "@/lib/readers/engagement-terms";
 import { orderReader, safely } from "@/lib/readers";
 import { getApplicationsForUser } from "@/lib/readers/project-applications";
 import { isApprovedSeller as checkApprovedSeller } from "@/lib/readers";
@@ -183,6 +184,11 @@ export default async function DashboardPage() {
       (p.assignedMemberIds ?? []).includes(user.id),
   );
 
+  // Amended terms on an engagement they already accepted. The work
+  // carries on under the agreed terms, so this asks rather than alarms.
+  const amendmentIds = new Set(await safely(() => getAmendmentsWaitingOn(user.id), [] as string[]));
+  const amendmentsForMe = allProjects.filter((p) => amendmentIds.has(p.id));
+
   const actionableSellerOrders = sellerOrders.filter(
     (o) =>
       o.status === "placed" || o.status === "paid" || o.status === "fulfilling",
@@ -322,6 +328,34 @@ export default async function DashboardPage() {
                 className="fm-btn-primary self-start rounded-full px-5 py-2.5 text-sm font-medium md:self-auto"
               >
                 Review the terms →
+              </Link>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {amendmentsForMe.length > 0 && (
+        <section className="mt-8">
+          {amendmentsForMe.map((p) => (
+            <div
+              key={p.id}
+              className="mb-3 flex flex-col gap-3 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-5 md:flex-row md:items-center md:justify-between"
+            >
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-brand-magentaText">
+                  Amended terms waiting on you
+                </p>
+                <p className="mt-1 font-display text-xl font-semibold">{p.title}</p>
+                <p className="mt-1 text-sm text-ink-muted">
+                  A change to terms you already accepted. You keep working on
+                  those until you accept the new ones.
+                </p>
+              </div>
+              <Link
+                href={`/projects/${p.id}/review`}
+                className="self-start rounded-full border border-[var(--surface-border)] px-5 py-2.5 text-sm hover:border-brand-magenta md:self-auto"
+              >
+                Review the change →
               </Link>
             </div>
           ))}

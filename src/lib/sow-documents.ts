@@ -23,7 +23,8 @@
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { documensoInbox, sowVersions, type SowRecipient } from "@/db/schema";
+import { documensoInbox, projects, sows, sowVersions, type SowRecipient } from "@/db/schema";
+import { updateHubspotDealStage } from "@/lib/crm-stub";
 import {
   downloadSignedDocument,
   type DocumensoDocument,
@@ -344,4 +345,55 @@ export async function fillInCountersignature(
     )
     .returning({ id: sowVersions.id });
   return Boolean(row && at);
+}
+
+/**
+ * Close the HubSpot deal once the contract's SOW is executed (contract
+ * flow PR 4).
+ *
+ * A contract is won when its SOW is executed, not when the client picks
+ * a crew or the Builder accepts: that is decision 4, no work before the
+ * paperwork. Both of those now leave the deal at contractsent, so this
+ * is the one place it moves to closedwon. Executed is the same test the
+ * contract page applies: Documenso completed the current version and
+ * the account owner countersigned it.
+ *
+ * Guarded on the project's recorded stage, so it fires once however
+ * many times a completion, a replay, an attach or a refresh arrives.
+ * Returns whether this call closed it.
+ */
+export async function closeDealOnExecutedSow(versionId: string): Promise<boolean> {
+  const [v] = await db
+    .select({
+      projectId: sows.projectId,
+      status: sowVersions.signatureStatus,
+      countersignedAt: sowVersions.countersignedAt,
+      supersededAt: sowVersions.supersededAt,
+      documensoId: sowVersions.documensoId,
+    })
+    .from(sowVersions)
+    .innerJoin(sows, eq(sows.id, sowVersions.sowId))
+    .where(eq(sowVersions.id, versionId))
+    .limit(1);
+  if (!v || v.status !== "signed" || !v.countersignedAt || v.supersededAt) return false;
+
+  const [won] = await db
+    .update(projects)
+    .set({ hubspotStage: "closed_won", updatedAt: new Date().toISOString() })
+    .where(
+      and(
+        eq(projects.id, v.projectId),
+        sql`${projects.hubspotStage} is distinct from 'closed_won'`,
+      ),
+    )
+    .returning({ dealId: projects.hubspotDealId });
+  if (!won) return false;
+  if (won.dealId) {
+    void updateHubspotDealStage(
+      won.dealId,
+      "closedwon",
+      `SOW executed (Documenso ${v.documensoId ?? "document"}): the client and the account owner have both signed.`,
+    );
+  }
+  return true;
 }

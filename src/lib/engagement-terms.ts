@@ -1,0 +1,161 @@
+/**
+ * The terms a Builder accepts on a direct engagement, as a record
+ * (contract flow PR 4).
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-11)
+ *
+ * The Builder signs nothing new: accepting the terms on a direct
+ * engagement is their record of confirmation (decision 2 in
+ * docs/contract-flow-review.md). So what they accepted has to be kept
+ * exactly as they saw it, and a change has to be a new set of terms
+ * they accept or decline, not an edit underneath an acceptance that
+ * still reads "accepted".
+ *
+ * Only what the Builder is shown counts as a term here: the basis,
+ * what they are guaranteed, what they can earn on top, the hours cap
+ * and the scope. The client rate is never on their screen, so changing
+ * it alone does not ask them anything.
+ * ─────────────────────────────────────────────────────────────
+ */
+import { suggestedClientHourlyRate } from "@/lib/quote-pricing";
+
+export interface EngagementTermsSnapshot {
+  title: string;
+  scope: string;
+  basis: "hourly" | "fixed";
+  ceilingHours: number | null;
+  /** Guaranteed on acceptable delivery. Per hour when hourly. */
+  baseAmount: number;
+  /** Earnable on top. Null when there is none. */
+  bonusAmount: number | null;
+}
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** The terms on a project row: in force once accepted, on offer before. */
+export function termsOfProject(p: {
+  title: string;
+  description: string;
+  engagementScope: string | null;
+  engagementBasis: string | null;
+  engagementCeilingHours: string | null;
+  talentBaseAmount: string | null;
+  talentBonusAmount: string | null;
+}): EngagementTermsSnapshot {
+  return {
+    title: p.title,
+    scope: p.engagementScope ?? p.description,
+    basis: p.engagementBasis === "fixed" ? "fixed" : "hourly",
+    ceilingHours: num(p.engagementCeilingHours),
+    baseAmount: num(p.talentBaseAmount) ?? 0,
+    bonusAmount: num(p.talentBonusAmount),
+  };
+}
+
+/** The terms on an engagement_terms row. */
+export function termsOfRow(r: {
+  title: string;
+  scope: string;
+  basis: string;
+  ceilingHours: string | null;
+  baseAmount: string;
+  bonusAmount: string | null;
+}): EngagementTermsSnapshot {
+  return {
+    title: r.title,
+    scope: r.scope,
+    basis: r.basis === "fixed" ? "fixed" : "hourly",
+    ceilingHours: num(r.ceilingHours),
+    baseAmount: num(r.baseAmount) ?? 0,
+    bonusAmount: num(r.bonusAmount),
+  };
+}
+
+/** Column values for an engagement_terms row. */
+export function termsRowValues(t: EngagementTermsSnapshot) {
+  return {
+    title: t.title,
+    scope: t.scope,
+    basis: t.basis,
+    ceilingHours: t.ceilingHours === null ? null : String(t.ceilingHours),
+    baseAmount: String(t.baseAmount),
+    bonusAmount: t.bonusAmount && t.bonusAmount > 0 ? String(t.bonusAmount) : null,
+  };
+}
+
+/** Column values that put these terms in force on the project row. */
+export function termsProjectValues(t: EngagementTermsSnapshot) {
+  return {
+    title: t.title,
+    description: t.scope,
+    engagementScope: t.scope,
+    engagementBasis: t.basis,
+    engagementCeilingHours: t.ceilingHours === null ? null : String(t.ceilingHours),
+    talentBaseAmount: String(t.baseAmount),
+    talentBonusAmount: t.bonusAmount && t.bonusAmount > 0 ? String(t.bonusAmount) : null,
+  };
+}
+
+/**
+ * What changed for the Builder between two sets of terms, in their
+ * words. Empty means nothing they are asked to accept moved. The title
+ * is the engagement's name, not a term.
+ */
+export function builderTermChanges(
+  from: EngagementTermsSnapshot,
+  to: EngagementTermsSnapshot,
+): string[] {
+  const changes: string[] = [];
+  if (from.basis !== to.basis) changes.push("hourly or fixed");
+  if (from.baseAmount !== to.baseAmount) changes.push("your guaranteed pay");
+  if ((from.bonusAmount ?? 0) !== (to.bonusAmount ?? 0)) changes.push("what you can earn on top");
+  if (from.ceilingHours !== to.ceilingHours) changes.push("the hours cap");
+  if (from.scope.trim() !== to.scope.trim()) changes.push("the scope");
+  return changes;
+}
+
+/**
+ * The rate rules on an edit, the same standard the composer holds a new
+ * engagement to: the Builder's share is never more than the client
+ * pays, and an hourly client rate under the standard for what the
+ * Builder is guaranteed needs the override and a reason, on the record.
+ *
+ * Checked only when the client rate or the payout actually moved, so a
+ * grandfathered engagement already under the standard can still have
+ * its name or reference material changed without re-arguing its rate.
+ */
+export function editedRateProblem(input: {
+  basis: "hourly" | "fixed";
+  clientRate: number;
+  payout: number;
+  guaranteed: number;
+  rateOverride: boolean;
+  rateException: string;
+}): string | null {
+  const { basis, clientRate, payout, guaranteed } = input;
+  if (!Number.isFinite(payout) || payout <= 0) {
+    return basis === "hourly"
+      ? "Enter what the Builder is paid per hour."
+      : "Enter what the Builder is paid.";
+  }
+  if (payout > clientRate) {
+    return `The Builder's pay ($${payout}) is more than the client pays ($${clientRate}).`;
+  }
+  if (basis === "hourly" && guaranteed > 0) {
+    const floor = suggestedClientHourlyRate(guaranteed);
+    if (clientRate < floor) {
+      if (!input.rateOverride) {
+        return `$${clientRate}/hr is under the $${floor} standard for a Builder guaranteed $${guaranteed}. Tick "Charge under the standard" and say why if that is the deal.`;
+      }
+      if (input.rateException.trim().length < 3) {
+        return `$${clientRate}/hr is under the $${floor} standard. Say why in one line (grandfathered rate, prior arrangement, strategic) and it goes on the record.`;
+      }
+    }
+  }
+  return null;
+}

@@ -24,6 +24,12 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Bell, Menu, X } from "lucide-react";
 import { adminNavGroups } from "@/lib/admin-nav";
+import {
+  MOBILE_ACCOUNT_LINKS,
+  MOBILE_MEMBER_LINKS,
+  MOBILE_PUBLIC_AUTH_LINKS,
+  MOBILE_PUBLIC_LINKS,
+} from "@/lib/account-menu-links";
 import { signOut } from "@/lib/auth-actions";
 import { ContextualNotificationLink } from "@/components/ContextualNotificationLink";
 import type { ContextualNotificationArea } from "@/lib/contextual-notifications";
@@ -42,42 +48,10 @@ interface MobileMenuAppProps {
   adminQueueCount: number;
 }
 
-const memberLinks = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/jobs", label: "Jobs" },
-  { href: "/contracts", label: "Contracts" },
-  { href: "/projects", label: "Projects" },
-  { href: "/store", label: "Store" },
-  { href: "/orders", label: "Orders" },
-  { href: "/portfolio", label: "Portfolio" },
-  { href: "/community", label: "Community" },
-];
-
-const accountLinks = [
-  { href: "/profile", label: "Profile" },
-  { href: "/locker", label: "Locker" },
-  { href: "/wallet", label: "Wallet" },
-  { href: "/profile/edit/paperwork", label: "Signed agreements" },
-  { href: "/profile/edit/paperwork", label: "Open agreements" },
-];
-
-const publicLinks = [
-  { href: "/about", label: "About" },
-  { href: "/store", label: "Store" },
-  { href: "/jobs", label: "Jobs" },
-  { href: "/contracts", label: "Contracts" },
-  { href: "/portfolio", label: "Portfolio" },
-  { href: "/community", label: "Community" },
-  { href: "/cohort", label: "Cohort" },
-  { href: "/articles", label: "Articles" },
-  { href: "/partners", label: "Partners" },
-  { href: "/whitelist", label: "Whitelist" },
-];
-
-const publicAuthLinks = [
-  { href: "/signup/join", label: "Join as talent" },
-  { href: "/signin", label: "Sign in" },
-];
+const memberLinks = MOBILE_MEMBER_LINKS;
+const accountLinks = MOBILE_ACCOUNT_LINKS;
+const publicLinks = MOBILE_PUBLIC_LINKS;
+const publicAuthLinks = MOBILE_PUBLIC_AUTH_LINKS;
 
 /**
  * Admin home plus every destination in ADMIN_NAV, grouped the same way

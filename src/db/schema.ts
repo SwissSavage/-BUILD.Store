@@ -309,6 +309,14 @@ export const projects = pgTable("projects", {
     enum: ["discovery", "proposal_sent", "negotiation", "closed_won", "closed_lost"],
   }),
   hubspotDealId: text("hubspot_deal_id"),
+  /**
+   * When HubSpot accepted the move to closed won (PR 354 review).
+   * hubspotStage is what the app decided; this is whether HubSpot
+   * agrees. Null with a closed_won stage means the push is owed.
+   */
+  hubspotWonSyncedAt: timestamp("hubspot_won_synced_at", { mode: "string", withTimezone: true }),
+  /** Why the last push to HubSpot failed, until one succeeds. */
+  hubspotSyncError: text("hubspot_sync_error"),
   collectedRevenue: numeric("collected_revenue", { precision: 12, scale: 2 }),
   collectedAt: timestamp("collected_at", { mode: "string", withTimezone: true }),
   adminUserIds: jsonb("admin_user_ids").$type<string[]>().notNull().default([]),
@@ -734,6 +742,50 @@ export const documensoInbox = pgTable("documenso_inbox", {
   dismissedByUserId: text("dismissed_by_user_id").references(() => users.id, {
     onDelete: "set null",
   }),
+});
+
+/**
+ * Every set of terms a Builder is asked to accept on a direct
+ * engagement (contract flow PR 4). See drizzle/0063_engagement_terms.sql.
+ *
+ * The project row holds the terms in force (or, before the first
+ * acceptance, the terms on offer). A pending row on an accepted
+ * engagement is an amendment waiting on the Builder; the terms in force
+ * do not move until they accept it.
+ *
+ * Only what the Builder is shown counts as a term. The client rate is
+ * never on their screen, so it is not part of what they accept, but it
+ * is kept on the row so it changes together with the basis it prices
+ * (PR 354 review).
+ */
+export const engagementTerms = pgTable("engagement_terms", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id),
+  version: integer("version").notNull(),
+  title: text("title").notNull(),
+  scope: text("scope").notNull(),
+  basis: text("basis", { enum: ["hourly", "fixed"] }).notNull(),
+  /** What the client pays under these terms. Never shown to the Builder. */
+  clientRate: numeric("client_rate", { precision: 12, scale: 2 }),
+  ceilingHours: numeric("ceiling_hours", { precision: 8, scale: 2 }),
+  baseAmount: numeric("base_amount", { precision: 12, scale: 2 }).notNull(),
+  bonusAmount: numeric("bonus_amount", { precision: 12, scale: 2 }),
+  status: text("status", {
+    enum: ["pending", "accepted", "declined", "superseded"],
+  })
+    .notNull()
+    .default("pending"),
+  proposedAt: timestamp("proposed_at", { mode: "string", withTimezone: true }).notNull(),
+  proposedByUserId: text("proposed_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  decidedAt: timestamp("decided_at", { mode: "string", withTimezone: true }),
+  decidedByUserId: text("decided_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  declineReason: text("decline_reason"),
 });
 
 export const cooperativeQuotes = pgTable("cooperative_quotes", {

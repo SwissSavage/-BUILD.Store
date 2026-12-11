@@ -49,9 +49,9 @@
 
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, max, ne } from "drizzle-orm";
 import { db } from "@/db/client";
-import { clients, projects } from "@/db/schema";
+import { clients, engagementTerms, projects } from "@/db/schema";
 import { getCurrentUser, requireAdmin } from "@/lib/auth-stub";
 import { getUserById } from "@/lib/readers/users";
 import {
@@ -73,6 +73,16 @@ import {
   type EngagementLink,
 } from "@/lib/engagement-references";
 import { publicName, type Industry } from "@/lib/types";
+import { pushDealWon } from "@/lib/sow-documents";
+import {
+  builderTermChanges,
+  editedRateProblem,
+  termsOfProject,
+  termsOfRow,
+  termsProjectValues,
+  termsRowValues,
+  type EngagementTermsSnapshot,
+} from "@/lib/engagement-terms";
 
 export type ComposeEngagementResult =
   | { ok: true; projectId: string; talentName: string; emailed: boolean }
@@ -375,48 +385,71 @@ export async function composeEngagement(
       : builderPayout;
   const bonusAmount = Math.max(0, builderPayout - baseAmount);
 
-  await db.insert(projects).values({
-    id: projectId,
+  const offered: EngagementTermsSnapshot = {
     title,
-    description: scope,
-    industry: (industryRaw || "professional-services") as Industry,
-    skillsRequired: [],
-    budget: basis === "fixed" ? String(typedClientRate) : "0",
-    status: "open",
-    clientId: client.displayName,
-    clientRefId: client.id,
-    assignedMemberIds: [talent.id],
-    // ── The composer, and only the composer ────────────────────
-    //
-    // Deliberate, not a gap. Jamar: "A multi admin deal should only
-    // start with the composer until another admin is added."
-    //
-    // I flagged this as a possible bug because a multi-admin deal
-    // starts with one name on it. That is the right starting state:
-    // this list splits the 12% executive pool evenly at settlement,
-    // so seeding it with anyone who has not yet agreed to be on the
-    // deal would be assigning them money by default. Somebody is
-    // added when somebody adds them, on the contract page.
-    //
-    // It also means the composer hears back about the accept or
-    // decline, which would otherwise land in nobody's notifications.
-    adminUserIds: [admin.id],
-    kind: "contract",
-    isRfp: false,
-    hubspotDealId: null,
-    engagementBasis: basis,
-    engagementRate: basis === "hourly" ? String(clientRate) : String(typedClientRate),
-    engagementCeilingHours: hasCeiling ? String(ceiling) : null,
-    engagementScope: scope,
-    talentBaseAmount: String(baseAmount),
-    talentBonusAmount: bonusAmount > 0 ? String(bonusAmount) : null,
-    engagementState: "awaiting_talent",
-    engagementSentAt: now,
-    engagementLinks: links,
-    engagementAttachments: files,
-    createdAt: now,
-    updatedAt: now,
-  } as typeof projects.$inferInsert);
+    scope,
+    basis: basis as "hourly" | "fixed",
+    ceilingHours: hasCeiling ? ceiling : null,
+    baseAmount,
+    bonusAmount: bonusAmount > 0 ? bonusAmount : null,
+  };
+
+  // The project and version 1 of the terms, together: the Builder's
+  // decision lands on that row (contract flow PR 4).
+  await db.transaction(async (tx) => {
+    await tx.insert(projects).values({
+      id: projectId,
+      title,
+      description: scope,
+      industry: (industryRaw || "professional-services") as Industry,
+      skillsRequired: [],
+      budget: basis === "fixed" ? String(typedClientRate) : "0",
+      status: "open",
+      clientId: client.displayName,
+      clientRefId: client.id,
+      assignedMemberIds: [talent.id],
+      // ── The composer, and only the composer ────────────────────
+      //
+      // Deliberate, not a gap. Jamar: "A multi admin deal should only
+      // start with the composer until another admin is added."
+      //
+      // I flagged this as a possible bug because a multi-admin deal
+      // starts with one name on it. That is the right starting state:
+      // this list splits the 12% executive pool evenly at settlement,
+      // so seeding it with anyone who has not yet agreed to be on the
+      // deal would be assigning them money by default. Somebody is
+      // added when somebody adds them, on the contract page.
+      //
+      // It also means the composer hears back about the accept or
+      // decline, which would otherwise land in nobody's notifications.
+      adminUserIds: [admin.id],
+      kind: "contract",
+      isRfp: false,
+      hubspotDealId: null,
+      engagementBasis: basis,
+      engagementRate: basis === "hourly" ? String(clientRate) : String(typedClientRate),
+      engagementCeilingHours: hasCeiling ? String(ceiling) : null,
+      engagementScope: scope,
+      talentBaseAmount: String(baseAmount),
+      talentBonusAmount: bonusAmount > 0 ? String(bonusAmount) : null,
+      engagementState: "awaiting_talent",
+      engagementSentAt: now,
+      engagementLinks: links,
+      engagementAttachments: files,
+      createdAt: now,
+      updatedAt: now,
+    } as typeof projects.$inferInsert);
+    await tx.insert(engagementTerms).values({
+      id: `et_${projectId}_1`,
+      projectId,
+      version: 1,
+      ...termsRowValues(offered),
+      clientRate: basis === "hourly" ? String(clientRate) : String(typedClientRate),
+      status: "pending",
+      proposedAt: now,
+      proposedByUserId: admin.id,
+    });
+  });
 
   const terms = describeTerms({ basis, clientRate, payout: builderPayout, ceiling: hasCeiling ? ceiling : null });
 
@@ -493,6 +526,28 @@ export async function composeEngagement(
  * Gated on being the assigned Builder, not on holding a link. This is a
  * server action, which is a public POST endpoint whose id is a content
  * hash: the gate on the review page protects the page and nothing else.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHAT THE CLICK RECORDS (contract flow PR 4, 2026-12-11)
+ *
+ * The acceptance is the Builder's record of confirmation; they sign
+ * nothing else (decision 2). So it is posted with the version of the
+ * terms they read and lands on that engagement_terms row only, inside
+ * a transaction holding the project row. If the admin changed the
+ * terms while the page was open, the click is refused and they are
+ * shown the current ones, instead of "accepted" landing on terms they
+ * never saw.
+ *
+ * Accepting no longer starts the work. The engagement moves to
+ * "awarded", the same "Awarded, awaiting SOW" an RFP reaches when the
+ * client picks a crew: work waits on the client's SOW (decision 4), and
+ * the HubSpot deal opens at contractsent and closes when the SOW is
+ * executed.
+ *
+ * An amendment to a running engagement is decided the same way.
+ * Accepting puts the new terms in force; declining leaves the
+ * engagement running on the terms already agreed.
+ * ─────────────────────────────────────────────────────────────
  */
 export async function decideEngagementTerms(
   _prev: EngagementDecisionResult | null,
@@ -504,82 +559,199 @@ export async function decideEngagementTerms(
   const projectId = String(formData.get("projectId") ?? "").trim();
   const decision = String(formData.get("decision") ?? "").trim();
   const reason = String(formData.get("declineReason") ?? "").trim();
+  const postedVersion = Number(String(formData.get("termsVersion") ?? "").trim() || NaN);
 
   if (decision !== "accept" && decision !== "decline") {
     return { ok: false, error: "Accept or decline." };
-  }
-
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .limit(1);
-  if (!project) return { ok: false, error: "That engagement no longer exists." };
-
-  const assigned = (project.assignedMemberIds ?? []) as string[];
-  if (!assigned.includes(user.id)) {
-    return { ok: false, error: "These terms are not addressed to you." };
-  }
-  if (project.engagementState !== "awaiting_talent") {
-    return {
-      ok: false,
-      error:
-        project.engagementState === "accepted"
-          ? "You already accepted this one."
-          : "This engagement is no longer open for a decision. Talk to your admin.",
-    };
   }
   if (decision === "decline" && reason.length < 3) {
     return { ok: false, error: "Say what is wrong with it, even briefly. That is what gets fixed." };
   }
 
   const now = new Date().toISOString();
+  type Decided = {
+    ok: true;
+    amendment: boolean;
+    project: typeof projects.$inferSelect;
+    version: number;
+    terms: EngagementTermsSnapshot;
+  };
+  const outcome: Decided | { ok: false; error: string } = await db.transaction(async (tx) => {
+    const [project] = await tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .for("update");
+    if (!project) return { ok: false as const, error: "That engagement no longer exists." };
 
-  if (decision === "decline") {
-    await db
-      .update(projects)
+    const assigned = (project.assignedMemberIds ?? []) as string[];
+    if (!assigned.includes(user.id)) {
+      return { ok: false as const, error: "These terms are not addressed to you." };
+    }
+
+    const [pending] = await tx
+      .select()
+      .from(engagementTerms)
+      .where(
+        and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")),
+      )
+      .limit(1);
+    const amendment = project.engagementState === "accepted";
+    if (
+      !pending ||
+      (project.engagementState !== "awaiting_talent" && !amendment)
+    ) {
+      return {
+        ok: false as const,
+        error: amendment
+          ? "You already accepted this one, and there is nothing new to decide."
+          : "This engagement is no longer open for a decision. Talk to your admin.",
+      };
+    }
+    if (pending.version !== postedVersion) {
+      return {
+        ok: false as const,
+        error:
+          "These terms changed while you had this page open. Reload it and read the current ones before you decide.",
+      };
+    }
+
+    // Lands on the version they read, and only while it is still open.
+    const [decided] = await tx
+      .update(engagementTerms)
       .set({
-        engagementState: "declined",
-        engagementDecidedAt: now,
-        engagementDeclineReason: reason.slice(0, 2000),
-        status: "cancelled",
-        updatedAt: now,
+        status: decision === "accept" ? "accepted" : "declined",
+        decidedAt: now,
+        decidedByUserId: user.id,
+        declineReason: decision === "decline" ? reason.slice(0, 2000) : null,
       })
-      .where(eq(projects.id, projectId));
+      .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")))
+      .returning({ id: engagementTerms.id });
+    if (!decided) {
+      return { ok: false as const, error: "These terms were already decided. Reload the page." };
+    }
 
-    await logAuditEvent({
-      actorUserId: user.id,
-      actorRoleSnapshot: snapshotActorRole(user),
-      action: "project.member_assigned",
-      resourceKind: "project",
-      resourceId: projectId,
-      before: { engagementState: "awaiting_talent" },
-      after: { engagementState: "declined", reason: reason.slice(0, 2000) },
-    });
+    const terms = termsOfRow(pending);
+    if (decision === "accept" && amendment) {
+      await tx
+        .update(engagementTerms)
+        .set({ status: "superseded" })
+        .where(
+          and(
+            eq(engagementTerms.projectId, projectId),
+            eq(engagementTerms.status, "accepted"),
+            ne(engagementTerms.id, pending.id),
+          ),
+        );
+      const { title: _name, ...inForce } = termsProjectValues(terms);
+      void _name; // the name is not a term; an admin's rename stands
+      // The client rate arrives with the basis it prices (PR 354
+      // review), never before it.
+      await tx
+        .update(projects)
+        .set({
+          ...inForce,
+          ...(pending.clientRate !== null ? { engagementRate: pending.clientRate } : {}),
+          engagementDecidedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(projects.id, projectId));
+    } else if (decision === "accept") {
+      await tx
+        .update(projects)
+        .set({
+          engagementState: "accepted",
+          engagementDecidedAt: now,
+          status: "awarded",
+          hubspotStage: "proposal_sent",
+          updatedAt: now,
+        })
+        .where(
+          and(eq(projects.id, projectId), eq(projects.engagementState, "awaiting_talent")),
+        );
+    } else if (!amendment) {
+      await tx
+        .update(projects)
+        .set({
+          engagementState: "declined",
+          engagementDecidedAt: now,
+          engagementDeclineReason: reason.slice(0, 2000),
+          status: "cancelled",
+          updatedAt: now,
+        })
+        .where(
+          and(eq(projects.id, projectId), eq(projects.engagementState, "awaiting_talent")),
+        );
+    }
+    // A declined amendment changes nothing on the project: it keeps
+    // running on the terms already agreed.
+    return { ok: true as const, amendment, project, version: pending.version, terms };
+  });
 
-    await notifyComposingAdmins(project.adminUserIds as string[], {
+  if (!outcome.ok) return outcome;
+  const { project, amendment, version } = outcome;
+
+  await logAuditEvent({
+    actorUserId: user.id,
+    actorRoleSnapshot: snapshotActorRole(user),
+    action: "project.member_assigned",
+    resourceKind: "project",
+    resourceId: projectId,
+    before: {
+      engagementState: project.engagementState,
+      status: project.status,
+      termsVersion: version,
+    },
+    after: {
+      termsVersion: version,
+      decision,
+      amendment,
+      ...(amendment
+        ? {}
+        : decision === "accept"
+          ? { engagementState: "accepted", status: "awarded" }
+          : { engagementState: "declined", status: "cancelled" }),
+      ...(decision === "decline" ? { reason: reason.slice(0, 2000) } : {}),
+    },
+  });
+
+  const admins = project.adminUserIds as string[];
+  if (decision === "decline") {
+    await notifyComposingAdmins(admins, {
       kind: "engagement_terms_declined",
-      title: `Declined — ${project.title}`,
-      body: `${publicName(user)}: ${reason.slice(0, 160)}`,
-      href: `/admin/projects`,
+      title: amendment ? `Amendment declined: ${project.title}` : `Declined: ${project.title}`,
+      body: amendment
+        ? `${publicName(user)}: ${reason.slice(0, 160)}. The engagement continues on the terms already agreed.`
+        : `${publicName(user)}: ${reason.slice(0, 160)}`,
+      href: amendment ? `/projects/${projectId}` : `/admin/projects`,
     });
-
-    revalidatePath("/admin/projects");
-    revalidatePath(`/projects/${projectId}`);
+    revalidateEngagement(projectId);
     return { ok: true, state: "declined" };
   }
 
-  // Accepted. Now the deal exists, because now there is something
-  // agreed for it to represent.
+  if (amendment) {
+    await notifyComposingAdmins(admins, {
+      kind: "engagement_terms_accepted",
+      title: `Amendment accepted: ${project.title}`,
+      body: `${publicName(user)} accepted the amended terms. They are in force now.`,
+      href: `/projects/${projectId}`,
+    });
+    revalidateEngagement(projectId);
+    return { ok: true, state: "accepted" };
+  }
+
+  // First acceptance. Now the deal exists, because now there is
+  // something agreed for it to represent. It opens at contractsent:
+  // the client's SOW is still to come, and closeDealOnExecutedSow moves
+  // it to closedwon when that is executed.
   //
-  // Associated to the company, opened at closed won, carrying the
-  // amount. The first version called createHubspotLead, which builds a
-  // contact first and is refused by HubSpot when the client row has no
-  // contact email, which is every client that came through the legacy
-  // backfill. No deal appeared and nothing said so.
-  let hubspotDealId: string | null = project.hubspotDealId ?? null;
+  // Associated to the company, carrying the amount. The first version
+  // called createHubspotLead, which builds a contact first and is
+  // refused by HubSpot when the client row has no contact email, which
+  // is every client that came through the legacy backfill. No deal
+  // appeared and nothing said so.
   let dealError: string | null = null;
-  if (!hubspotDealId) {
+  if (!project.hubspotDealId) {
     try {
       const [clientRow] = project.clientRefId
         ? await db
@@ -595,9 +767,8 @@ export async function decideEngagementTerms(
       const rate = Number(project.engagementRate ?? 0);
       const ceiling = Number(project.engagementCeilingHours ?? 0);
       // Hourly with a cap has a knowable maximum value; hourly without
-      // one does not, and a guessed amount on a closed-won deal is
-      // worse than a blank one because it goes straight into revenue
-      // reporting.
+      // one does not, and a guessed amount on a deal is worse than a
+      // blank one because it goes straight into revenue reporting.
       const amount =
         project.engagementBasis === "fixed"
           ? rate
@@ -606,14 +777,18 @@ export async function decideEngagementTerms(
             : null;
 
       const deal = await createHubspotEngagementDeal({
-        dealName: `${companyName} — ${project.title}`,
+        dealName: `${companyName}: ${project.title}`,
         amount,
         description: project.engagementScope ?? project.description,
         hubspotCompanyId: clientRow?.hubspotCompanyId ?? null,
+        stage: "contractsent",
       });
-      hubspotDealId = deal.dealId;
+      await db
+        .update(projects)
+        .set({ hubspotDealId: deal.dealId, updatedAt: new Date().toISOString() })
+        .where(and(eq(projects.id, projectId), isNull(projects.hubspotDealId)));
     } catch (err) {
-      // A CRM outage must not stop agreed work from starting, so this
+      // A CRM outage must not stop agreed work from moving, so this
       // stays best-effort. It does not stay silent: the last version
       // logged to console and the only way anyone found out was Jamar
       // opening HubSpot and not seeing a deal.
@@ -623,40 +798,25 @@ export async function decideEngagementTerms(
     }
   }
 
-  await db
-    .update(projects)
-    .set({
-      engagementState: "accepted",
-      engagementDecidedAt: now,
-      status: "in_progress",
-      hubspotDealId,
-      hubspotStage: "closed_won",
-      updatedAt: now,
-    })
-    .where(eq(projects.id, projectId));
-
-  await logAuditEvent({
-    actorUserId: user.id,
-    actorRoleSnapshot: snapshotActorRole(user),
-    action: "project.member_assigned",
-    resourceKind: "project",
-    resourceId: projectId,
-    before: { engagementState: "awaiting_talent", status: "open" },
-    after: { engagementState: "accepted", status: "in_progress", hubspotDealId },
-  });
-
-  await notifyComposingAdmins(project.adminUserIds as string[], {
+  await notifyComposingAdmins(admins, {
     kind: "engagement_terms_accepted",
-    title: `Accepted — ${project.title}`,
+    title: `Accepted: ${project.title}`,
     body: dealError
-      ? `${publicName(user)} accepted the terms. The HubSpot deal was NOT created: ${dealError.slice(0, 180)}. Link it by hand.`
-      : `${publicName(user)} accepted the terms. The client agreement can go out.`,
-    href: `/projects/${projectId}`,
+      ? `${publicName(user)} accepted the terms. The HubSpot deal was NOT created: ${dealError.slice(0, 180)}. Link it by hand. Next is the client's SOW: send it from Documenso and attach it on the contract.`
+      : `${publicName(user)} accepted the terms. Next is the client's SOW: send it from Documenso and attach it on the contract.`,
+    href: `/admin/contracts/${projectId}`,
   });
 
-  revalidatePath("/admin/projects");
-  revalidatePath(`/projects/${projectId}`);
+  revalidateEngagement(projectId);
   return { ok: true, state: "accepted" };
+}
+
+function revalidateEngagement(projectId: string) {
+  revalidatePath("/admin/projects");
+  revalidatePath("/admin/contracts");
+  revalidatePath(`/admin/contracts/${projectId}`);
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/review`);
 }
 
 /**
@@ -712,10 +872,12 @@ export async function createMissingEngagementDeal(
   let dealId: string;
   try {
     const deal = await createHubspotEngagementDeal({
-      dealName: `${clientRow?.displayName ?? project.clientId} — ${project.title}`,
+      dealName: `${clientRow?.displayName ?? project.clientId}: ${project.title}`,
       amount,
       description: project.engagementScope ?? project.description,
       hubspotCompanyId: clientRow?.hubspotCompanyId ?? null,
+      // Won once the SOW is executed (closeDealOnExecutedSow), not before.
+      stage: project.hubspotStage === "closed_won" ? "closedwon" : "contractsent",
     });
     dealId = deal.dealId;
   } catch (err) {
@@ -725,9 +887,16 @@ export async function createMissingEngagementDeal(
     };
   }
 
+  // Opened at closed won only when the SOW is already executed, and
+  // then HubSpot has the win from the start (PR 354 review).
+  const createdWon = project.hubspotStage === "closed_won";
   await db
     .update(projects)
-    .set({ hubspotDealId: dealId, updatedAt: new Date().toISOString() })
+    .set({
+      hubspotDealId: dealId,
+      ...(createdWon ? { hubspotWonSyncedAt: new Date().toISOString(), hubspotSyncError: null } : {}),
+      updatedAt: new Date().toISOString(),
+    })
     .where(eq(projects.id, projectId));
 
   await logAuditEvent({
@@ -836,6 +1005,9 @@ export async function linkExistingEngagementDeal(
     .update(projects)
     .set({ hubspotDealId: dealId, updatedAt: new Date().toISOString() })
     .where(eq(projects.id, projectId));
+  // A deal linked after the SOW was executed is moved to closed won
+  // like any other (PR 354 review).
+  await pushDealWon(projectId);
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -920,14 +1092,33 @@ export type UpdateEngagementResult =
  *
  * Reference links and attachments are supporting material. The second
  * document on the live engagement arrived after it was sent, and adding
- * it changes nothing about what was agreed. Those edit freely.
+ * it changes nothing about what was agreed. Those edit freely, and so
+ * does the engagement's name.
  *
- * Rate, payout, basis and ceiling are the agreement. Changing one after
- * acceptance means the Builder is now on terms they never saw, and a
- * ceiling in particular only ever constrains them. So a term change on
- * an accepted engagement sends it back for re-acceptance rather than
- * applying silently. The record always reflects something the Builder
- * actually agreed to, which is the entire point of the review gate.
+ * Pay, basis, the hours cap and the scope are the agreement.
+ *
+ * AMENDMENTS, NOT OVERWRITES (contract flow PR 4, 2026-12-11)
+ *
+ * This used to write the new terms over the old ones and put an
+ * accepted engagement back to "awaiting the Builder" and "open", so a
+ * running engagement read as not started while the Builder considered
+ * a change, and declining the change cancelled the whole engagement.
+ * It also recomputed the Builder's pay as 85% of the client rate on
+ * every save, discarding a payout set at compose, and left pay out of
+ * what counted as a change, so the Builder was never asked about it.
+ *
+ * Now:
+ *   - Before the first acceptance nothing is agreed, so a change
+ *     replaces the offer: the old version is superseded and the Builder
+ *     is asked about the new one.
+ *   - After it, a change is an amendment: a new version waiting on the
+ *     Builder. The terms in force do not move until they accept it,
+ *     and declining it leaves the engagement running.
+ *   - The Builder's pay is what the form says, defaulting to what it
+ *     already is. Their guaranteed part does not move up on an edit.
+ *   - The client rate is held to the composer's rules, checked only
+ *     when the rate or the pay moved. It is never on the Builder's
+ *     screen, so changing it alone asks them nothing.
  * ─────────────────────────────────────────────────────────────
  */
 export async function updateEngagement(
@@ -958,6 +1149,9 @@ export async function updateEngagement(
   const basis = String(formData.get("engagementBasis") ?? "hourly").trim();
   const clientRateRaw = String(formData.get("engagementRate") ?? "").trim();
   const ceilingRaw = String(formData.get("engagementCeilingHours") ?? "").trim();
+  const payoutRaw = String(formData.get("builderPayout") ?? "").trim();
+  const rateOverride = formData.get("rateOverride") != null;
+  const rateException = String(formData.get("rateExceptionReason") ?? "").trim();
 
   if (title.length < 3) {
     return { ok: false, error: "Give the engagement a name the client would recognise." };
@@ -973,81 +1167,204 @@ export async function updateEngagement(
   if (!Number.isFinite(clientRate) || clientRate <= 0) {
     return { ok: false, error: "Enter what the client pays." };
   }
-  const ceiling = Number(ceilingRaw.replace(/[,\s]/g, ""));
-  const hasCeiling = Number.isFinite(ceiling) && ceiling > 0;
-
-  // The Builder's number follows the client rate on the same 85/15
-  // split the composer applies, so the two cannot drift apart.
-  const builderPayout = Math.round(clientRate * 0.85);
-
-  // The guaranteed part does NOT move on an edit. It is their own
-  // asking rate, agreed when the engagement was composed, and an admin
-  // raising the client rate or changing the ceiling is not a reason to
-  // renegotiate what somebody is promised. Only the earnable margin
-  // absorbs the change.
-  //
-  // Clamped so a downward edit cannot leave the base above the whole
-  // payout, which would make the margin negative.
-  const existingBase = Number(project.talentBaseAmount ?? 0);
-  const editedBase =
-    Number.isFinite(existingBase) && existingBase > 0
-      ? Math.min(existingBase, builderPayout)
-      : builderPayout;
-  const editedBonus = Math.max(0, builderPayout - editedBase);
+  const ceilingNum = Number(ceilingRaw.replace(/[,\s]/g, ""));
+  const ceiling = basis === "hourly" && Number.isFinite(ceilingNum) && ceilingNum > 0 ? ceilingNum : null;
 
   const { links, error: linkError } = readEngagementLinks(formData);
   if (linkError) return { ok: false, error: linkError };
   const { files, error: fileError } = await readEngagementFiles(formData);
   if (fileError) return { ok: false, error: fileError };
-
   // Files are replaced wholesale only when the form actually carried
   // some. An edit that touches the ceiling must not silently drop the
   // attachments that were already there.
   const keepExistingFiles = files.length === 0;
 
-  const before = {
-    basis: project.engagementBasis,
-    clientRate: project.engagementRate,
-    ceilingHours: project.engagementCeilingHours,
-    payout: project.talentBaseAmount,
-    scope: project.engagementScope,
+  // What the form was showing: the pending amendment when there is one,
+  // otherwise the terms on the project.
+  const [pendingNow] = await db
+    .select()
+    .from(engagementTerms)
+    .where(and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")))
+    .limit(1);
+  const shown = pendingNow ? termsOfRow(pendingNow) : termsOfProject(project);
+  const shownPayout = shown.baseAmount + (shown.bonusAmount ?? 0);
+  // The client rate that goes with those terms. It travels on the terms
+  // row because it prices the basis there (PR 354 review).
+  const shownRate = Number(pendingNow?.clientRate ?? project.engagementRate ?? 0);
+
+  const payout = payoutRaw === "" ? shownPayout : Number(payoutRaw.replace(/[$,\s]/g, ""));
+  // Their guaranteed part is their own ask, agreed at compose. An edit
+  // does not raise it; it only comes down if the whole pay does.
+  // Switching hourly and fixed changes what the numbers mean, so there
+  // the whole pay is guaranteed.
+  const base =
+    basis !== shown.basis || !(shown.baseAmount > 0)
+      ? payout
+      : Math.min(shown.baseAmount, payout);
+  const bonus = Math.max(0, Math.round((payout - base) * 100) / 100);
+
+  const rateOrPayMoved =
+    clientRate !== shownRate ||
+    payout !== shownPayout ||
+    basis !== shown.basis;
+  if (rateOrPayMoved) {
+    const problem = editedRateProblem({
+      basis,
+      clientRate,
+      payout,
+      guaranteed: base,
+      rateOverride,
+      rateException,
+    });
+    if (problem) return { ok: false, error: problem };
+  }
+
+  const next: EngagementTermsSnapshot = {
+    title,
+    scope,
+    basis,
+    ceilingHours: ceiling,
+    baseAmount: base,
+    bonusAmount: bonus > 0 ? bonus : null,
   };
 
-  const termsChanged =
-    basis !== project.engagementBasis ||
-    String(clientRate) !== String(Number(project.engagementRate ?? 0)) ||
-    String(hasCeiling ? ceiling : "") !==
-      String(project.engagementCeilingHours ? Number(project.engagementCeilingHours) : "") ||
-    scope !== (project.engagementScope ?? "");
-
-  const wasAccepted = project.engagementState === "accepted";
-  const needsReAcceptance = wasAccepted && termsChanged;
-
   const now = new Date().toISOString();
-  await db
-    .update(projects)
-    .set({
+  type Saved = {
+    outcome: "saved" | "reoffered" | "amendment" | "withdrawn";
+    changes: string[];
+    version: number | null;
+    wasAccepted: boolean;
+  };
+  const saved: Saved | { error: string } = await db.transaction(async (tx) => {
+    // The Builder may be deciding right now. Holding the project row
+    // puts this save and their click in order.
+    const [locked] = await tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .for("update");
+    if (!locked || locked.engagementState === "declined" || !locked.engagementState) {
+      return { error: "This engagement was decided while you were editing. Reload it." };
+    }
+    const [pending] = await tx
+      .select()
+      .from(engagementTerms)
+      .where(
+        and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")),
+      )
+      .limit(1);
+    if ((pending?.id ?? null) !== (pendingNow?.id ?? null)) {
+      return {
+        error:
+          "The Builder answered, or someone else changed these terms, while you were editing. Reload to see where it stands.",
+      };
+    }
+
+    const accepted = locked.engagementState === "accepted";
+    const inForce = termsOfProject(locked);
+    const vsShown = builderTermChanges(pending ? termsOfRow(pending) : inForce, next);
+    const vsInForce = builderTermChanges(inForce, next);
+
+    const [{ last }] = await tx
+      .select({ last: max(engagementTerms.version) })
+      .from(engagementTerms)
+      .where(eq(engagementTerms.projectId, projectId));
+    const propose = async () => {
+      if (pending) {
+        await tx
+          .update(engagementTerms)
+          .set({ status: "superseded" })
+          .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
+      }
+      const version = (last ?? 0) + 1;
+      await tx.insert(engagementTerms).values({
+        id: `et_${projectId}_${version}`,
+        projectId,
+        version,
+        ...termsRowValues(next),
+        clientRate: String(clientRate),
+        status: "pending",
+        proposedAt: now,
+        proposedByUserId: admin.id,
+      });
+      return version;
+    };
+    // The Builder never sees the client rate, so a rate-only change to
+    // terms already waiting on them updates that row rather than asking
+    // them again. The audit log keeps the before and after.
+    const repriceWaiting = async () => {
+      if (!pending) return;
+      await tx
+        .update(engagementTerms)
+        .set({ clientRate: String(clientRate) })
+        .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
+    };
+
+    // Never part of what the Builder accepts: always applied. The client
+    // rate is not here. It prices a basis, so it reaches the project
+    // only together with that basis (PR 354 review): an hourly
+    // engagement with a pending change to a fixed price used to carry
+    // the fixed price as its hourly rate, and invoices read the two
+    // together.
+    const material = {
       title,
-      description: scope,
-      engagementScope: scope,
-      engagementBasis: basis,
-      engagementRate: String(clientRate),
-      engagementCeilingHours: hasCeiling ? String(ceiling) : null,
-      talentBaseAmount: String(editedBase),
-      talentBonusAmount: editedBonus > 0 ? String(editedBonus) : null,
       engagementLinks: links,
       ...(keepExistingFiles ? {} : { engagementAttachments: files }),
-      ...(needsReAcceptance
-        ? {
-            engagementState: "awaiting_talent" as const,
-            engagementSentAt: now,
-            engagementDecidedAt: null,
-            status: "open" as const,
-          }
-        : {}),
       updatedAt: now,
-    } as Partial<typeof projects.$inferInsert>)
-    .where(eq(projects.id, projectId));
+    };
+
+    if (!accepted) {
+      // Nothing agreed yet: a change replaces the offer itself.
+      const version = vsShown.length > 0 ? await propose() : null;
+      if (!version) await repriceWaiting();
+      const { title: _name, ...offer } = termsProjectValues(next);
+      void _name;
+      await tx
+        .update(projects)
+        .set({
+          ...material,
+          ...offer,
+          engagementRate: String(clientRate),
+          ...(version ? { engagementSentAt: now } : {}),
+        } as Partial<typeof projects.$inferInsert>)
+        .where(eq(projects.id, projectId));
+      return {
+        outcome: version ? ("reoffered" as const) : ("saved" as const),
+        changes: vsShown,
+        version,
+        wasAccepted: false,
+      };
+    }
+
+    // Running. The terms in force stay on the project; a change waits
+    // on the Builder as an amendment.
+    await tx
+      .update(projects)
+      .set(material as Partial<typeof projects.$inferInsert>)
+      .where(eq(projects.id, projectId));
+    if (vsInForce.length === 0) {
+      // The terms in force stand, so the rate goes with their basis.
+      await tx
+        .update(projects)
+        .set({ engagementRate: String(clientRate) })
+        .where(eq(projects.id, projectId));
+      if (!pending) return { outcome: "saved" as const, changes: [], version: null, wasAccepted: true };
+      // Back to what was agreed: the amendment is withdrawn.
+      await tx
+        .update(engagementTerms)
+        .set({ status: "superseded" })
+        .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
+      return { outcome: "withdrawn" as const, changes: [], version: pending.version, wasAccepted: true };
+    }
+    if (vsShown.length === 0) {
+      await repriceWaiting();
+      return { outcome: "saved" as const, changes: [], version: pending?.version ?? null, wasAccepted: true };
+    }
+    const version = await propose();
+    return { outcome: "amendment" as const, changes: vsInForce, version, wasAccepted: true };
+  });
+
+  if ("error" in saved) return { ok: false, error: saved.error };
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -1055,47 +1372,69 @@ export async function updateEngagement(
     action: "project.member_assigned",
     resourceKind: "project",
     resourceId: projectId,
-    before,
+    before: {
+      basis: shown.basis,
+      clientRate: project.engagementRate,
+      ceilingHours: shown.ceilingHours,
+      guaranteed: shown.baseAmount,
+      earnable: shown.bonusAmount,
+      scope: shown.scope,
+    },
     after: {
       basis,
       clientRate,
-      ceilingHours: hasCeiling ? ceiling : null,
-      payout: builderPayout,
+      ceilingHours: ceiling,
+      guaranteed: base,
+      earnable: bonus > 0 ? bonus : null,
       scope,
-      termsChanged,
-      sentBackForReAcceptance: needsReAcceptance,
+      outcome: saved.outcome,
+      termsVersion: saved.version,
+      changed: saved.changes,
+      // Null on a normal edit. Present means somebody signed off on a
+      // rate under the standard and said why.
+      rateOverride: rateOrPayMoved && rateOverride ? true : null,
+      rateException: rateOrPayMoved && rateException ? rateException.slice(0, 500) : null,
     },
   });
 
-  // The Builder hears about it whenever the terms moved. Silent edits
-  // to an agreement somebody else is working under are how trust goes.
+  // The Builder hears about every change to what they are asked to
+  // accept. Silent edits to an agreement somebody else is working under
+  // are how trust goes.
   const talentId = (project.assignedMemberIds ?? [])[0] as string | undefined;
-  if (talentId && termsChanged) {
+  const changed = saved.changes.join(", ");
+  if (talentId && saved.outcome !== "saved") {
     await notify({
       userId: talentId,
-      kind: needsReAcceptance ? "engagement_terms_review" : "engagement_terms_accepted",
-      title: needsReAcceptance
-        ? `Terms changed — ${title}`
-        : `Updated — ${title}`,
-      body: needsReAcceptance
-        ? "The terms moved after you accepted, so it needs your confirmation again."
-        : "The engagement was updated before you responded. Have another look.",
+      kind: saved.outcome === "withdrawn" ? "engagement_terms_accepted" : "engagement_terms_review",
+      title:
+        saved.outcome === "amendment"
+          ? `Amended terms: ${title}`
+          : saved.outcome === "withdrawn"
+            ? `Amendment withdrawn: ${title}`
+            : `Updated: ${title}`,
+      body:
+        saved.outcome === "amendment"
+          ? `A change to ${changed}. You keep working on the terms you accepted until you accept this.`
+          : saved.outcome === "withdrawn"
+            ? "The proposed change was taken back. The terms you accepted stand."
+            : `The terms changed before you responded: ${changed}. Have another look.`,
       href: `/projects/${projectId}/review`,
     });
   }
 
-  revalidatePath("/admin/contracts");
-  revalidatePath("/admin/projects");
-  revalidatePath(`/projects/${projectId}`);
-  revalidatePath(`/projects/${projectId}/review`);
+  revalidateEngagement(projectId);
+  revalidatePath(`/admin/engagements/${projectId}/edit`);
 
   return {
     ok: true,
-    reAccepted: needsReAcceptance,
-    message: needsReAcceptance
-      ? "Saved. The terms changed after acceptance, so it has gone back to the Builder to confirm."
-      : termsChanged
-        ? "Saved. The Builder has been notified."
-        : "Saved.",
+    reAccepted: saved.outcome === "amendment",
+    message:
+      saved.outcome === "amendment"
+        ? "Saved. The amended terms went to the Builder. The engagement runs on the terms already agreed until they accept."
+        : saved.outcome === "withdrawn"
+          ? "Saved. The pending amendment is withdrawn; the agreed terms stand."
+          : saved.outcome === "reoffered"
+            ? "Saved. The Builder has been sent the new terms."
+            : "Saved.",
   };
 }

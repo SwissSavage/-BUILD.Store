@@ -161,9 +161,10 @@ Dropped: the Builder engagement confirmation, the in-app SOW editor and generato
 - **Keep the signed copy.** On completion, fetch the signed PDF from Documenso and store it on the row (`pdf_base64` already exists), so the record survives if Documenso changes.
 
 **4. Direct engagements use the same SOW step.**
-- Builder acceptance moves the engagement to "awaiting SOW", not `in_progress` and `closed_won`.
-- Acceptance is the Builder's record, so tie it to the exact terms shown (a terms version posted with the decision) and make it a guarded update.
-- `updateEngagement`: keep the agreed payout, apply the rate rules, include payout in `termsChanged`, store amendments as new terms rather than overwrites, and do not cancel a running engagement when an amendment is declined.
+- Builder acceptance moves the engagement to "awaiting SOW", not `in_progress` and `closed_won`. Done in PR 4: it moves to `awarded`, the same "Awarded, awaiting SOW" an RFP reaches, and the HubSpot deal opens at `contractsent`.
+- Acceptance is the Builder's record, so tie it to the exact terms shown (a terms version posted with the decision) and make it a guarded update. Done in PR 4: every set of terms is a row in `engagement_terms`, and the decision lands on the version the Builder read or is refused.
+- `updateEngagement`: keep the agreed payout, apply the rate rules, include payout in `termsChanged`, store amendments as new terms rather than overwrites, and do not cancel a running engagement when an amendment is declined. Done in PR 4. Only what the Builder is shown counts as a term (pay, basis, hours cap, scope); a client-rate-only change applies directly under the rate rules and asks them nothing.
+- Found while doing this: nothing moved a deal to `closedwon` once the dual-envelope path was removed in PR 2, for RFPs or direct engagements. Done in PR 4: the deal closes when the contract's SOW is executed (completed and countersigned), once.
 
 **5. Gate and file.**
 - `in_progress`, timesheets, milestones and invoices are refused until an attached SOW is executed.

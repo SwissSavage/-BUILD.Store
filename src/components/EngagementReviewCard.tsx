@@ -58,6 +58,16 @@ export interface EngagementReviewProps {
   links: { label: string; url: string }[];
   files: { name: string; sizeBytes: number }[];
   sentAt: string | null;
+  /**
+   * The engagement_terms version on screen. Posted with the decision,
+   * which is refused if the terms changed while the page was open.
+   */
+  termsVersion: number;
+  /**
+   * Set when these are amended terms on an engagement the Builder
+   * already accepted: what changed, in their words.
+   */
+  amendment?: { changes: string[] } | null;
 }
 
 export function EngagementReviewCard(props: EngagementReviewProps) {
@@ -79,10 +89,19 @@ export function EngagementReviewCard(props: EngagementReviewProps) {
   return (
     <form action={action} className="space-y-5">
       <input type="hidden" name="projectId" value={props.projectId} />
+      <input type="hidden" name="termsVersion" value={props.termsVersion} />
 
       {state && !state.ok && (
         <div className="rounded-xl border border-red-500/60 bg-red-500/5 px-4 py-3 text-xs text-ink">
           {state.error}
+        </div>
+      )}
+
+      {props.amendment && (
+        <div className="rounded-xl border border-[#D828A0]/50 bg-[#D828A0]/5 px-4 py-3 text-sm text-ink">
+          <strong>Amended terms.</strong> Changed: {props.amendment.changes.join(", ")}.
+          You keep working on the terms you already accepted until you
+          accept these. Declining keeps those as they are.
         </div>
       )}
 
@@ -200,7 +219,11 @@ export function EngagementReviewCard(props: EngagementReviewProps) {
             disabled={pending}
             className="fm-btn-primary rounded-full px-6 py-2.5 text-sm font-medium disabled:opacity-60"
           >
-            {pending ? "Accepting…" : "Accept these terms"}
+            {pending
+              ? "Accepting…"
+              : props.amendment
+                ? "Accept the amended terms"
+                : "Accept these terms"}
           </Button>
           <Button
             type="button"
@@ -211,8 +234,9 @@ export function EngagementReviewCard(props: EngagementReviewProps) {
             Something is wrong
           </Button>
           <span className="text-[11px] text-ink-faint">
-            Accepting starts the work. The client has not been told anything
-            yet.
+            {props.amendment
+              ? "Accepting puts these terms in force."
+              : "Accepting confirms you will do this work. It starts once the client signs the statement of work."}
           </span>
         </div>
       ) : (
@@ -235,7 +259,11 @@ export function EngagementReviewCard(props: EngagementReviewProps) {
               disabled={pending || reason.trim().length < 3}
               className="rounded-full border border-red-500/60 px-6 py-2.5 text-sm text-ink disabled:opacity-50"
             >
-              {pending ? "Sending…" : "Send this back"}
+              {pending
+                ? "Sending…"
+                : props.amendment
+                  ? "Keep my current terms"
+                  : "Send this back"}
             </Button>
             <Button
               type="button"

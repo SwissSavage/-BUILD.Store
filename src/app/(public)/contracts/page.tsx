@@ -191,7 +191,9 @@ export default async function ContractsPage() {
                 <p className="mt-3 text-sm text-ink-muted">
                   {p.engagementState === "awaiting_talent"
                     ? "Assigned, pending the member's confirmation."
-                    : "In progress."}
+                    : p.status === "awarded"
+                      ? "Placed, starting once the paperwork is signed."
+                      : "In progress."}
                 </p>
                 {/* The bar, and only the bar.
                     Jamar: "specifics should be hidden." MilestoneProgress

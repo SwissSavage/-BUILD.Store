@@ -20,9 +20,10 @@
  */
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { clients, projects } from "@/db/schema";
+import { clients, engagementTerms, projects } from "@/db/schema";
+import { builderTermChanges, termsOfProject, termsOfRow } from "@/lib/engagement-terms";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { EngagementReviewCard } from "@/components/EngagementReviewCard";
 
@@ -72,8 +73,24 @@ export default async function EngagementReviewPage({
   );
   const links = (project.engagementLinks ?? []) as { label: string; url: string }[];
 
+  // What is waiting on the Builder, if anything: the first offer, or an
+  // amendment to terms they already accepted (contract flow PR 4).
+  const [pending] = await db
+    .select()
+    .from(engagementTerms)
+    .where(and(eq(engagementTerms.projectId, id), eq(engagementTerms.status, "pending")))
+    .limit(1);
+  const offered = pending ? termsOfRow(pending) : termsOfProject(project);
+  const amendment =
+    pending && project.engagementState === "accepted"
+      ? { changes: builderTermChanges(termsOfProject(project), offered) }
+      : null;
+
   // Already decided. Show what happened rather than the buttons.
-  if (project.engagementState !== "awaiting_talent") {
+  if (
+    !pending ||
+    (project.engagementState !== "awaiting_talent" && project.engagementState !== "accepted")
+  ) {
     const accepted = project.engagementState === "accepted";
     return (
       <main className="mx-auto max-w-2xl px-4 py-10">
@@ -89,9 +106,11 @@ export default async function EngagementReviewPage({
           </p>
           <h1 className="mt-1 text-2xl font-semibold">{project.title}</h1>
           <p className="mt-4 text-sm text-ink-muted">
-            {accepted
-              ? "Terms accepted. This engagement is running."
-              : "These terms were sent back."}
+            {!accepted
+              ? "These terms were sent back."
+              : project.status === "awarded"
+                ? "Terms accepted. Work starts once the client signs the statement of work."
+                : "Terms accepted. This engagement is running."}
           </p>
           {!accepted && project.engagementDeclineReason && (
             <p className="mt-2 rounded-lg bg-[var(--surface-raised)] px-3 py-2 text-sm">
@@ -115,8 +134,9 @@ export default async function EngagementReviewPage({
     <main className="mx-auto max-w-2xl px-4 py-10">
       {!isTalent && isAdmin && (
         <div className="mb-5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-4 py-3 text-xs text-ink-muted">
-          This is the Builder&rsquo;s review screen, waiting on them. You cannot
-          accept it for them.
+          This is the Builder&rsquo;s review screen, waiting on them
+          {amendment ? " to accept an amendment" : ""}. You cannot accept it
+          for them.
         </div>
       )}
       {isTalent ? (
@@ -124,14 +144,16 @@ export default async function EngagementReviewPage({
           projectId={project.id}
           title={project.title}
           clientDisplayName={clientDisplayName}
-          scope={project.engagementScope ?? project.description}
-          basis={(project.engagementBasis ?? "hourly") as "hourly" | "fixed"}
-          payout={project.talentBaseAmount ?? "0"}
-          bonus={project.talentBonusAmount}
-          ceilingHours={project.engagementCeilingHours}
+          scope={offered.scope}
+          basis={offered.basis}
+          payout={String(offered.baseAmount)}
+          bonus={offered.bonusAmount === null ? null : String(offered.bonusAmount)}
+          ceilingHours={offered.ceilingHours === null ? null : String(offered.ceilingHours)}
           links={links}
           files={files}
-          sentAt={project.engagementSentAt}
+          sentAt={pending.proposedAt}
+          termsVersion={pending.version}
+          amendment={amendment}
         />
       ) : (
         <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6">
@@ -140,16 +162,16 @@ export default async function EngagementReviewPage({
           </p>
           <h1 className="mt-1 text-2xl font-semibold">{project.title}</h1>
           <p className="mt-3 whitespace-pre-line text-sm text-ink-muted">
-            {project.engagementScope ?? project.description}
+            {offered.scope}
           </p>
           <p className="mt-4 text-sm">
-            Builder is guaranteed ${project.talentBaseAmount ?? "0"}
-            {project.engagementBasis === "hourly" ? "/hr" : ""}
-            {Number(project.talentBonusAmount ?? 0) > 0
-              ? `, plus up to $${project.talentBonusAmount}${project.engagementBasis === "hourly" ? "/hr" : ""} earned on the work`
+            Builder is guaranteed ${offered.baseAmount}
+            {offered.basis === "hourly" ? "/hr" : ""}
+            {(offered.bonusAmount ?? 0) > 0
+              ? `, plus up to $${offered.bonusAmount}${offered.basis === "hourly" ? "/hr" : ""} earned on the work`
               : ""}
-            {project.engagementCeilingHours
-              ? `, not to exceed ${project.engagementCeilingHours} hours`
+            {offered.ceilingHours !== null
+              ? `, not to exceed ${offered.ceilingHours} hours`
               : ", no hours cap set"}
             .
           </p>

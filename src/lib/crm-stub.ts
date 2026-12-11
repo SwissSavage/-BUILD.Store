@@ -242,12 +242,18 @@ export async function createHubspotEngagementDeal(input: {
   amount: number | null;
   description: string;
   hubspotCompanyId: string | null;
+  /**
+   * Where the deal opens. contractsent while the client's SOW is still
+   * to be executed (contract flow PR 4); closedwon only for work that
+   * is already won. Defaults to closedwon for existing callers.
+   */
+  stage?: "contractsent" | "closedwon";
 }): Promise<{ dealId: string }> {
   const deal = await hubspotFetch(HUBSPOT_DEALS_ENDPOINT, {
     properties: {
       dealname: input.dealName,
       pipeline: "default",
-      dealstage: "closedwon",
+      dealstage: input.stage ?? "closedwon",
       dealtype: "existingbusiness",
       amount: input.amount && input.amount > 0 ? String(input.amount) : undefined,
       description: input.description,

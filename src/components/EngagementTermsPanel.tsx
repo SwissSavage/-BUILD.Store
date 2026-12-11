@@ -45,11 +45,14 @@ export function EngagementTermsPanel({
   project,
   clientDisplayName,
   viewer,
+  amendmentPending = false,
 }: {
   project: Project;
   clientDisplayName: string;
   /** Decides which side of the rate the reader is shown. */
   viewer: "admin" | "talent" | "other";
+  /** An amendment to the accepted terms is waiting on the Builder. */
+  amendmentPending?: boolean;
 }) {
   if (!project.engagementState) return null;
 
@@ -76,7 +79,11 @@ export function EngagementTermsPanel({
             color: STATE_ACCENT[state],
           }}
         >
-          {STATE_LABEL[state]}
+          {/* Accepted is not running until the client's SOW is executed:
+              the engagement sits in "awarded" until then (PR 4). */}
+          {state === "accepted" && project.status === "awarded"
+            ? "Accepted, awaiting the client's SOW"
+            : STATE_LABEL[state]}
         </span>
       </div>
 
@@ -125,6 +132,17 @@ export function EngagementTermsPanel({
         <p className="mt-4 rounded-lg border border-[#D828A0]/40 bg-[#D828A0]/5 px-3 py-2 text-xs text-ink">
           Running hourly with no cap of record. Whatever hours were agreed
           verbally are not written down anywhere.
+        </p>
+      )}
+
+      {amendmentPending && viewer !== "other" && (
+        <p className="mt-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2 text-xs text-ink">
+          {viewer === "talent"
+            ? "Amended terms are waiting on you. These are the terms in force until you accept them."
+            : "An amendment is waiting on the Builder. These are the terms in force until they accept it."}{" "}
+          <Link href={`/projects/${project.id}/review`} className="text-brand-magentaText hover:underline">
+            {viewer === "talent" ? "Review the change" : "See what the Builder sees"}
+          </Link>
         </p>
       )}
 

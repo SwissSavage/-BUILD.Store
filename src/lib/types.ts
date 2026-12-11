@@ -455,6 +455,14 @@ export interface Project {
    */
   hubspotDealId: string | null;
   /**
+   * When HubSpot accepted the move to closed won (PR 354 review). Null
+   * with a closed_won stage means the push is still owed. Optional only
+   * so the old fixtures compile; the projects table always has it.
+   */
+  hubspotWonSyncedAt?: string | null;
+  /** Why the last push to HubSpot failed, until one succeeds. */
+  hubspotSyncError?: string | null;
+  /**
    * Closed-contract revenue — the cash actually collected from the client.
    * Drives the 85/15 split engine when populated. Null while the contract
    * is open or before payment lands.

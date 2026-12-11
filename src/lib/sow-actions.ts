@@ -36,6 +36,8 @@ import {
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getDocument } from "@/lib/documenso";
 import {
+  closeDealOnExecutedSow,
+  pushDealWon,
   accountOwnerEmail,
   advanceSowVersion,
   countersignedAt,
@@ -318,6 +320,7 @@ export async function attachSowDocument(
     copyNote = copy.stored
       ? " The signed copy is stored."
       : ` The signed copy could not be fetched: ${copy.error}`;
+    await closeDealOnExecutedSow(versionId);
   }
 
   revalidateSow(projectId);
@@ -397,6 +400,7 @@ export async function refreshSowFromDocumenso(
   const filledIn = await fillInCountersignature(row.id, recipients, now);
   const signed = (moved ?? row.signatureStatus) === "signed";
   const copy = signed && !row.hasCopy ? await storeSignedCopy(row.id, row.documensoId) : null;
+  if (signed) await closeDealOnExecutedSow(row.id);
 
   if (moved || filledIn || copy?.stored) {
     await logAuditEvent({
@@ -473,6 +477,36 @@ export async function refetchSowSignedCopy(formData: FormData): Promise<void> {
  * Set aside an inbox document that is not a SOW (an NDA sent by hand,
  * say), so the inbox only holds what still needs a decision.
  */
+/**
+ * Push a won deal to HubSpot again (PR 354 review).
+ *
+ * The contract page offers this when the SOW is executed and HubSpot
+ * has not accepted the move to closed won. Says what happened, so a
+ * second refusal is visible rather than silent.
+ */
+export async function retryHubspotDealWon(formData: FormData): Promise<SowActionResult> {
+  const admin = await getCurrentUser();
+  if (!admin?.isAdmin) return { ok: false, message: "Admin only." };
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const synced = await pushDealWon(projectId);
+  revalidateSow(projectId);
+  if (synced === null) {
+    return { ok: false, message: "Nothing to push: this contract is not won, or has no HubSpot deal." };
+  }
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "project.member_assigned",
+    resourceKind: "project",
+    resourceId: projectId,
+    after: { hubspotWonPushed: synced },
+    reason: "Pushed the won deal to HubSpot again from the contract page.",
+  });
+  return synced
+    ? { ok: true, message: "HubSpot now shows the deal as closed won." }
+    : { ok: false, message: "HubSpot refused it again. The reason is on the contract." };
+}
+
 export async function dismissInboxDocument(formData: FormData): Promise<void> {
   const admin = await getCurrentUser();
   if (!admin?.isAdmin) return;

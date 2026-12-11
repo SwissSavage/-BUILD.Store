@@ -31,6 +31,7 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
 import { getAllUsers } from "@/lib/readers/users";
+import { hasPendingAmendment } from "@/lib/readers/engagement-terms";
 import {
   getMilestonesForProject,
   mvpScoreReader,
@@ -196,6 +197,7 @@ export default async function ProjectDetailPage({
             <section>
               <EngagementTermsPanel
                 project={project}
+                amendmentPending={await safely(() => hasPendingAmendment(project.id), false)}
                 clientDisplayName={project.clientId}
                 viewer={
                   isAdmin ? "admin" : onTeam ? "talent" : "other"

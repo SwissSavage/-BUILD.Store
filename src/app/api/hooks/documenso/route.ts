@@ -7,12 +7,16 @@
  * envelope.completed, envelope.rejected, envelope.cancelled,
  * recipient.completed.
  *
- * Signature verification: Documenso signs each request with an
- * HMAC-SHA256 of the raw body using the configured webhook secret,
- * delivered in the X-Documenso-Signature header. Fails closed if
- * DOCUMENSO_WEBHOOK_SECRET isn't configured, or if the signature
- * doesn't check out — better to reject unsigned traffic than to
- * trust whoever finds the URL.
+ * Authentication: self-hosted Documenso sends the webhook secret
+ * itself, verbatim, in the X-Documenso-Secret header (older builds
+ * used X-Documenso-Signature for the same value). It is a shared
+ * secret, not a signature: nothing covers the body and there is no
+ * timestamp. verifyWebhookSignature compares it in constant time.
+ * Fails closed if DOCUMENSO_WEBHOOK_SECRET isn't configured or the
+ * header doesn't match; better to reject unsigned traffic than to
+ * trust whoever finds the URL. Because the header IS the secret, a
+ * rejection logs only which headers arrived, never a value, a prefix
+ * or a hash of one.
  *
  * State machine:
  *   - Route by envelope id. First try `invoices.documenso_envelope_id`;
@@ -544,20 +548,55 @@ async function handleQuoteSignatureEvent(input: {
 //  Route
 // ────────────────────────────────────────────────────────────────
 
+/**
+ * Largest body the webhook will read. A Documenso event is a few KB of
+ * JSON; this leaves ample room while keeping a caller from making the
+ * server buffer an arbitrarily large upload.
+ */
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+
+/**
+ * Read the body once, stopping as soon as it passes `limit` bytes.
+ * Returns null when it is too large. Content-Length is checked first as
+ * a cheap early exit, but it is not trusted: a chunked body has none,
+ * and a sender can understate it, so the stream is counted as well.
+ */
+async function readBodyWithinLimit(
+  request: Request,
+  limit: number,
+): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function POST(request: Request) {
   // Self-hosted Documenso sends the raw shared secret in
-  // X-Documenso-Secret. Older/cloud versions used X-Documenso-Signature
-  // (HMAC over body). Check both for cross-version compat; the verifier
-  // treats the header value as the shared secret in either case.
-  const signature =
+  // X-Documenso-Secret. Older/cloud versions used X-Documenso-Signature.
+  // Check both for cross-version compat; the verifier treats the header
+  // value as the shared secret in either case.
+  const secretHeader =
     request.headers.get("X-Documenso-Secret") ??
     request.headers.get("X-Documenso-Signature");
-  const rawBody = await request.text();
 
   if (!DOCUMENSO_WEBHOOK_SECRET) {
     // eslint-disable-next-line no-console
     console.error(
-      "[documenso webhook] DOCUMENSO_WEBHOOK_SECRET not set — rejecting unsigned request. " +
+      "[documenso webhook] DOCUMENSO_WEBHOOK_SECRET not set, rejecting unsigned request. " +
         "Set the secret in .env.local locally + Dokploy env in prod, and configure the same value on the Documenso side under Webhook settings.",
     );
     return NextResponse.json(
@@ -566,38 +605,49 @@ export async function POST(request: Request) {
     );
   }
 
-  const valid = await verifyWebhookSignature(rawBody, signature);
+  // Authenticate before reading the body, so an unauthenticated caller
+  // cannot make the server buffer anything.
+  const valid = await verifyWebhookSignature(secretHeader);
   if (!valid) {
-    // Debug logging to help reconcile Documenso ↔ FM webhook secret
-    // when signatures mismatch. Logs the header names Documenso sent,
-    // the received signature (truncated), and what we computed with
-    // our secret. Compare the two in the deploy log; if they differ,
-    // the secrets don't match; if they match but we still reject,
-    // there's a format bug (prefix, encoding, etc.).
-    const { createHmac } = await import("crypto");
-    const computed = createHmac("sha256", DOCUMENSO_WEBHOOK_SECRET)
-      .update(rawBody)
-      .digest("hex");
-    const headerNames = [...request.headers.keys()]
-      .filter((n) => n.toLowerCase().includes("sig") || n.toLowerCase().includes("documenso"))
-      .join(",");
+    // The header value is the secret itself (or an attacker's guess at
+    // it), so no part of it is logged, and neither is anything computed
+    // from our secret. Header NAMES are enough to tell "Documenso sent
+    // no secret header" from "it sent one that does not match", which
+    // is what reconciling a misconfigured secret needs.
+    const reason = secretHeader ? "secret mismatch" : "no secret header";
+    const headerNames = [...request.headers.keys()].join(",");
     // eslint-disable-next-line no-console
     console.warn(
-      `[documenso webhook] rejected request with invalid/missing signature. ` +
-        `receivedHeader=${signature ? `${signature.slice(0, 12)}…len=${signature.length}` : "null"} ` +
-        `computed=${computed.slice(0, 12)}…len=${computed.length} ` +
-        `signatureHeaders=[${headerNames}] ` +
-        `secretPreview=${DOCUMENSO_WEBHOOK_SECRET.slice(0, 4)}…len=${DOCUMENSO_WEBHOOK_SECRET.length}`,
+      `[documenso webhook] rejected: ${reason}. headers=[${headerNames}]`,
     );
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
+  const rawBody = await readBodyWithinLimit(request, MAX_WEBHOOK_BODY_BYTES);
+  if (rawBody === null) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[documenso webhook] rejected: body over ${MAX_WEBHOOK_BODY_BYTES} bytes.`,
+    );
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
+
+  // No Content-Type check: nothing in this repo shows which one
+  // Documenso sends, and refusing a real event over a header would stop
+  // signing. Instead the body must parse as a JSON object, or it is
+  // refused here rather than failing further down.
   let payload: DocumensoWebhookPayload;
   try {
     payload = JSON.parse(rawBody) as DocumensoWebhookPayload;
-  } catch (err) {
+  } catch {
+    // The parser's message quotes the body, so it is not logged.
     // eslint-disable-next-line no-console
-    console.error("[documenso webhook] failed to parse JSON body", err);
+    console.error("[documenso webhook] rejected: body is not valid JSON.");
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    // eslint-disable-next-line no-console
+    console.error("[documenso webhook] rejected: body is not a JSON object.");
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 

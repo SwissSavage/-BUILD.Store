@@ -1,6 +1,6 @@
 /**
  * Jobs nav dropdown. Consolidates the three related surfaces —
- * public Listings (/jobs), Contracts (/contracts), and Projects
+ * public Listings (/jobs), Contracts (/contracts), and signed-in Projects
  * (/projects) — under one nav entry so the header row stays
  * scannable (Rob beta note #1, task #59).
  *

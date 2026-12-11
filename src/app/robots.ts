@@ -43,7 +43,7 @@ const DISALLOW_BLOCK = [
   "/notifications",
   "/walkthrough",
   "/locker",
-  "/jobs",
+  "/projects",
   "/orders",
 
   // Tokenized surfaces — meant for direct-magic-link access only.

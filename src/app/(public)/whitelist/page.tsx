@@ -319,9 +319,8 @@ export default async function WhitelistPage() {
               the work. Standing accrues from the ledger.
             </p>
             <p className="mt-2 text-xs text-ink-faint">
-              No account needed to offer help. Pick a project and
-              there&apos;s a public form on the project page. Admin
-              follows up by email.
+              Sign in to browse projects and contribute. If you don&apos;t
+              have an account yet, apply to join first.
             </p>
             <Link
               href="/projects"

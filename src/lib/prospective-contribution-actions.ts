@@ -2,7 +2,7 @@
  * Prospective contribution server actions (Phase 2.8 sandbox).
  *
  *   - submitProspectiveContribution
- *       Public, no auth. Validates fields, writes a row to
+ *       Requires sign-in. Validates fields, writes a row to
  *       prospective_contributions, fans a notification to every
  *       admin so the queue badge lights up, redirects the submitter to
  *       a thank-you page that doesn't reveal queue state.
@@ -14,10 +14,7 @@
  *       the contributor — outreach happens manually so admin controls
  *       tone (this is a workers' coop, the door isn't an autoresponder).
  *
- * Submitters never sign in here. If a logged-in member ever lands on
- * this action by mistake, the page-level gate on /projects/[id] should
- * route them to the proper /projects/[id] member apply form instead —
- * we don't double-handle them in the action.
+ * The project page uses the member application form for signed-in users.
  */
 "use server";
 
@@ -58,6 +55,7 @@ function looksLikeEmail(s: string): boolean {
 }
 
 export async function submitProspectiveContribution(formData: FormData) {
+  if (!(await getCurrentUser())) throw new Error("Sign in required");
   const projectId = String(formData.get("projectId") ?? "");
   const contactName = String(formData.get("contactName") ?? "").trim();
   const contactEmail = String(formData.get("contactEmail") ?? "").trim();

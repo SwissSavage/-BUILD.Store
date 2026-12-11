@@ -3,15 +3,12 @@
  * Members browse and opt into initiatives owned by Future Modern / $BUILD.Store
  * itself. Compensation is $BUILD tokens + reputation, not client invoices.
  *
- * Public posture (Phase 2.8): logged-out visitors arriving from
- * /whitelist Path 3 ("contribute to a project") can browse + click
- * through to /projects/[id], where they get a public "Offer to help"
- * form scoped to that project. The member apply form is still
- * authenticated and lives on the same detail page.
+ * Sign-in is required to browse initiatives and apply.
  *
  * For external one-off client work, see /contracts.
  */
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { PostListingButton } from "@/components/PostListingButton";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getAllProjects } from "@/lib/readers/projects";
@@ -27,6 +24,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ProjectsPage() {
   const user = await getCurrentUser();
+  if (!user) redirect("/signin?next=/projects");
 
   // Reader swap 2026-08-29: was MOCK_PROJECTS, so an initiative a
   // member proposed through /projects/new saved to Postgres and then

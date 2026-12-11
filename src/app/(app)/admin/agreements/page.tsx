@@ -38,6 +38,14 @@ import { createAgreement, removeAgreement, sendLoiForSignature, sendNcndaForSign
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { Avatar } from "@/components/Avatar";
 import { listCounterparties } from "@/lib/writers/counterparties";
+import { AttachSowForm } from "@/components/AttachSowForm";
+import { StatusPill } from "@/components/StatusPill";
+import {
+  getAttachableContracts,
+  getInboxResolvedCounts,
+  getOpenInboxDocuments,
+} from "@/lib/readers/sows";
+import { dismissInboxDocument } from "@/lib/sow-actions";
 
 /**
  * Pick the user roster the author form allows to attach agreements
@@ -128,10 +136,20 @@ export default async function AdminAgreementsPage() {
 
   // Reader swap 2026-08-29: signed agreements and the candidate list
   // both read seed data, so a real member's signed LOI never appeared.
-  const [allAgreements, { users: roster }, counterparties] = await Promise.all([
+  const [
+    allAgreements,
+    { users: roster },
+    counterparties,
+    inbox,
+    inboxResolved,
+    attachable,
+  ] = await Promise.all([
     safely(() => agreementReader.all(), []),
     safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
     safely(() => listCounterparties(), []),
+    safely(() => getOpenInboxDocuments(), []),
+    safely(() => getInboxResolvedCounts(), { attached: 0, dismissed: 0 }),
+    safely(() => getAttachableContracts(), []),
   ]);
   const userById = new Map(roster.map((u) => [u.id, u]));
   const counterpartyById = new Map(counterparties.map((c) => [c.id, c]));
@@ -225,6 +243,80 @@ export default async function AdminAgreementsPage() {
           </div>
         </section>
       )}
+
+      {/* Unassigned paperwork (PR 3). Documents the Documenso webhook
+          saw and could not match to anything the app sent: a SOW sent
+          by hand, or any other paperwork. They used to be acknowledged
+          and dropped. */}
+      <section className="mt-10">
+        <h2 className="font-display text-2xl font-semibold">
+          Unassigned paperwork ({inbox.length})
+        </h2>
+        <p className="mt-1 text-sm text-ink-muted">
+          Documents sent from Documenso that are not tied to anything here
+          yet. Attach a SOW to its contract, or set aside anything that is
+          not one.
+        </p>
+        {inbox.length === 0 ? (
+          <Card className="mt-4 text-sm text-ink-muted">
+            Nothing waiting.{" "}
+            {inboxResolved.attached + inboxResolved.dismissed > 0
+              ? `${inboxResolved.attached} attached to a contract and ${inboxResolved.dismissed} set aside so far.`
+              : "No unmatched document has come in from Documenso yet."}
+          </Card>
+        ) : (
+          <div className="mt-4 space-y-2">
+            {inbox.map((d) => (
+              <Card key={d.documensoId} className="grid gap-3 sm:grid-cols-[1fr_18rem]">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{d.title ?? "Untitled document"}</p>
+                  <p className="mt-0.5 text-xs text-ink-faint">
+                    Documenso {d.documensoId} · last heard {d.lastEventAt.slice(0, 10)}
+                  </p>
+                  <div className="mt-2">
+                    <StatusPill
+                      tone={
+                        d.status === "completed"
+                          ? "good"
+                          : d.status === "rejected" || d.status === "voided"
+                            ? "bad"
+                            : "waiting"
+                      }
+                    >
+                      {d.status === "completed"
+                        ? "Completed"
+                        : d.status === "rejected"
+                          ? "Declined"
+                          : d.status === "voided"
+                            ? "Cancelled"
+                            : d.status === "viewed"
+                              ? "Opened, not signed"
+                              : "Out for signature"}
+                    </StatusPill>
+                  </div>
+                  {d.recipients.length > 0 && (
+                    <p className="mt-2 text-xs text-ink-muted">
+                      To {d.recipients.map((r) => r.name ?? r.email).join(", ")}
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <AttachSowForm
+                    documensoId={d.documensoId}
+                    contracts={attachable.map((c) => ({ id: c.id, title: c.title }))}
+                  />
+                  <form action={dismissInboxDocument}>
+                    <input type="hidden" name="documensoId" value={d.documensoId} />
+                    <button type="submit" className="text-xs text-ink-muted hover:text-ink hover:underline">
+                      Not a SOW, set aside
+                    </button>
+                  </form>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="mt-10">
         <h2 className="font-display text-2xl font-semibold">

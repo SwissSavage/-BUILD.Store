@@ -72,3 +72,52 @@ export function advances(
   if (!current) return true;
   return STATUS_RANK[next] > STATUS_RANK[current];
 }
+
+/**
+ * The same forward-only rule for a version row (a quote version or a
+ * SOW version), whose column uses the version vocabulary. Signed,
+ * declined and voided are all final. Shared so the quote and the SOW
+ * cannot come to disagree about what "forward" means.
+ */
+export type VersionSignatureStatus =
+  | "draft"
+  | "sent"
+  | "viewed"
+  | "signed"
+  | "declined"
+  | "voided";
+
+export const VERSION_STATUS_RANK: Record<VersionSignatureStatus, number> = {
+  draft: 0,
+  sent: 1,
+  viewed: 2,
+  signed: 3,
+  declined: 3,
+  voided: 3,
+};
+
+/** Statuses a version may hold for `next` to move it forward. */
+export function versionStatusesBelow(
+  next: VersionSignatureStatus,
+): VersionSignatureStatus[] {
+  return (Object.keys(VERSION_STATUS_RANK) as VersionSignatureStatus[]).filter(
+    (s) => VERSION_STATUS_RANK[s] < VERSION_STATUS_RANK[next],
+  );
+}
+
+/** The webhook's status, in the version vocabulary. */
+export function versionStatusFor(next: SignatureStatus): VersionSignatureStatus {
+  switch (next) {
+    case "pending":
+    case "sent":
+      return "sent";
+    case "viewed":
+      return "viewed";
+    case "completed":
+      return "signed";
+    case "rejected":
+      return "declined";
+    case "voided":
+      return "voided";
+  }
+}

@@ -165,13 +165,24 @@ export interface DocumensoEnvelope {
    * "agreement:ncnda:<variant>". See webhook route for the parse.
    */
   externalId?: string | null;
-  recipients?: Array<{
-    id: string | number;
-    email: string;
-    name?: string;
-    status?: string;
-    signingUrl?: string;
-  }>;
+  recipients?: Array<DocumensoWebhookRecipient>;
+  /** The same list under its legacy name. Documenso's webhook payload
+   *  carries both (packages/lib/types/webhook-payload.ts). */
+  Recipient?: Array<DocumensoWebhookRecipient>;
+  completedAt?: string | null;
+}
+
+export interface DocumensoWebhookRecipient {
+  id: string | number;
+  email: string;
+  name?: string;
+  role?: string;
+  status?: string;
+  signingUrl?: string;
+  /** NOT_SIGNED | SIGNED | REJECTED */
+  signingStatus?: string;
+  signedAt?: string | null;
+  readStatus?: string;
 }
 
 /**
@@ -216,7 +227,12 @@ export interface DocumensoDocument {
     token?: string;
     status?: string;
     signingUrl?: string;
+    /** NOT_SIGNED | SIGNED | REJECTED (v1 getDocument implementation). */
+    signingStatus?: string;
+    signedAt?: string | null;
+    readStatus?: string;
   }>;
+  completedAt?: string | null;
 }
 
 /**
@@ -265,6 +281,25 @@ export async function getDocument(
 ): Promise<DocumensoDocument> {
   return documensoFetch<DocumensoDocument>(
     `/api/v1/documents/${documentId}`,
+    { method: "GET" },
+  );
+}
+
+/**
+ * Where to fetch a completed document's signed PDF.
+ *
+ * Wraps GET /api/v1/documents/:id/download (operationId
+ * downloadSignedDocument), which answers { downloadUrl }, a presigned
+ * link. Documenso's v1 implementation serves this only when its upload
+ * transport is S3; any other storage answers 500 "Document downloads
+ * are only available when S3 storage is configured." Callers record
+ * the failure rather than assume a copy exists.
+ */
+export async function downloadSignedDocument(
+  documentId: string | number,
+): Promise<{ downloadUrl: string }> {
+  return documensoFetch<{ downloadUrl: string }>(
+    `/api/v1/documents/${documentId}/download`,
     { method: "GET" },
   );
 }

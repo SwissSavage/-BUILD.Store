@@ -21,7 +21,7 @@
  */
 import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { db } from "@/db/client";
-import { agreements, projects, sows, sowVersions, users } from "@/db/schema";
+import { projects, sows, sowVersions, users } from "@/db/schema";
 
 export type PaperworkState =
   /** Not a contract. Never gated. */
@@ -258,12 +258,3 @@ export async function completedContractsForSameClient(
     );
 }
 
-/** The agreements row filed for this SOW version, if it has been filed. */
-export async function filedAgreementFor(versionId: string): Promise<{ id: string } | null> {
-  const [row] = await db
-    .select({ id: agreements.id })
-    .from(agreements)
-    .where(eq(agreements.sowVersionId, versionId))
-    .limit(1);
-  return row ?? null;
-}

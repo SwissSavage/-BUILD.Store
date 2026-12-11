@@ -35,6 +35,7 @@ import { customerFeedbackReader } from "@/lib/readers";
 import { creditRecoveryPool } from "@/lib/writers/reserve-pool";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { reconcileBonusMargin } from "@/lib/bonus-reconciliation";
+import { marginTotalsFor } from "@/lib/margin-totals";
 import { isHalfStep, parseHalfStep } from "@/lib/ratings";
 import { buildRatingSignals } from "@/lib/readers/rating-signals";
 import { writeStandardSettlementSplits } from "@/lib/settlement-splits";
@@ -194,10 +195,16 @@ export async function executeBonusDecision(formData: FormData) {
   // up showing a PM's review in the peer slot.
   const signals = await buildRatingSignals(project);
 
-  const bonusMarginCents = Math.round(
-    Number(project.talentBonusAmount ?? 0) * 100,
-  );
-  const baseCents = Math.round(Number(project.talentBaseAmount ?? 0) * 100);
+  // Whole-contract cents. talentBaseAmount and talentBonusAmount are
+  // per hour on an hourly engagement and were read here as totals, so
+  // a 40-hour job reconciled one hour of margin. A contract whose
+  // billed hours cannot be read refuses rather than reconciling zero.
+  const totals = await marginTotalsFor(project);
+  if (!totals.ok) {
+    throw new Error(`Bonus release refused: ${totals.reason}`);
+  }
+  const bonusMarginCents = totals.bonusCents;
+  const baseCents = totals.baseCents;
   const contractCents = Math.round(
     Number(project.collectedRevenue ?? project.budget ?? 0) * 100,
   );
@@ -355,6 +362,10 @@ export async function executeBonusDecision(formData: FormData) {
     after: {
       bonusDecision: project.bonusDecision,
       talentBonusAmount: project.talentBonusAmount,
+      // What the margin came to for the contract, and the hours it was
+      // multiplied by on an hourly engagement (null otherwise).
+      bonusMarginTotal: (bonusMarginCents / 100).toFixed(2),
+      billedHours: totals.hours,
       bonusEarnedAmount: earnedAmount,
       bonusUncommittedAmount: uncommittedAmount,
       bonusBlendHalfSteps:

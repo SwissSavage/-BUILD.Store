@@ -25,6 +25,7 @@ import {
   projects as projectsTable,
 } from "@/db/schema";
 import { getProjectById } from "@/lib/readers/projects";
+import { marginTotalsFor, marginTotalsForInvoice } from "@/lib/margin-totals";
 import { getUserById } from "@/lib/readers/users";
 import {
   customerFeedbackReader,
@@ -73,6 +74,12 @@ import type {
 export async function creditReserveOnInvoiceCollection(input: {
   projectId: string;
   /**
+   * The client invoice whose payment this is. An hourly engagement is
+   * credited the margin on that invoice's hours, once per invoice; a
+   * fixed or legacy one is credited its whole margin once per project.
+   */
+  invoiceId?: string | null;
+  /**
    * @deprecated Ignored. Identity comes from the session.
    *
    * ─────────────────────────────────────────────────────────
@@ -96,14 +103,39 @@ export async function creditReserveOnInvoiceCollection(input: {
   const project = await getProjectById(input.projectId);
   if (!project) return null;
   if (!project.talentBonusAmount) return null;
-  const amount = Number(project.talentBonusAmount);
+  // On an hourly engagement talentBonusAmount is per hour, and this
+  // credited the per-hour figure as the whole margin. It now credits
+  // the margin on the hours this invoice billed, once per invoice
+  // (0066), so the credits add up to what both bonus releases work
+  // from: the hours on every paid invoice. An invoice whose hours
+  // cannot be read is not credited as zero; it is not credited, and
+  // the release refuses on the same line.
+  const hourly = project.engagementBasis === "hourly";
+  if (hourly && !input.invoiceId) return null;
+  const totals = hourly
+    ? await marginTotalsForInvoice(project, input.invoiceId as string)
+    : await marginTotalsFor(project);
+  if (!totals.ok) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[reserve] invoice_collection credit not made for ${input.projectId}: ${totals.reason}`,
+    );
+    return null;
+  }
+  const amount = totals.bonusCents / 100;
   if (amount <= 0) return null;
 
-  // Idempotency guard. Also enforced by a partial unique index in
-  // 0015 — two invoice-payment webhooks arriving together can both
-  // pass this check, and double-funding the reserve inflates every
-  // contributor's bonus release downstream.
-  if (await hasReserveCredit(input.projectId, "invoice_collection")) {
+  // Idempotency guard. Also enforced by a partial unique index (0015,
+  // per invoice since 0066): two invoice payments arriving together
+  // can both pass this check, and double-funding the reserve inflates
+  // every contributor's bonus release downstream.
+  if (
+    await hasReserveCredit(
+      input.projectId,
+      "invoice_collection",
+      hourly ? (input.invoiceId as string) : undefined,
+    )
+  ) {
     return null;
   }
 
@@ -115,7 +147,10 @@ export async function creditReserveOnInvoiceCollection(input: {
     debitReason: null,
     recipientId: null,
     actorUserId: actorUserId,
-    rationale: `Top − bottom delta credited on external invoice payment (${amount.toFixed(2)}).`,
+    rationale: hourly
+      ? `Bonus margin on ${totals.hours} hours billed, credited on payment of invoice ${input.invoiceId} (${amount.toFixed(2)}).`
+      : `Top − bottom delta credited on external invoice payment (${amount.toFixed(2)}).`,
+    sourceInvoiceId: hourly ? (input.invoiceId as string) : null,
   });
 
   const actor = actorUserId
@@ -265,7 +300,13 @@ export async function executeGraduatedBonusRelease(
     projectId,
   });
 
-  const totalBonus = Number(project.talentBonusAmount);
+  // Whole-contract margin, not the per-hour figure an hourly
+  // engagement stores.
+  const totals = await marginTotalsFor(project);
+  if (!totals.ok) {
+    throw new Error(`Bonus release refused: ${totals.reason}`);
+  }
+  const totalBonus = totals.bonusCents / 100;
 
   // Per-contributor bonus share = weighted by their internal invoice
   // amount, NOT even split. This aligns the bonus math with the same

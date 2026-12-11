@@ -62,6 +62,13 @@ export async function allReserveEntries(): Promise<ReservePoolLedgerEntry[]> {
 export async function hasReserveCredit(
   projectId: string,
   creditReason: string,
+  /**
+   * Hourly collections are credited once per paid invoice (0066), so
+   * the guard asks about that invoice. Omitted: any credit for the
+   * reason on the project, the once-per-project rule fixed contracts
+   * keep.
+   */
+  sourceInvoiceId?: string,
 ): Promise<boolean> {
   const rows = await db
     .select({ id: reservePoolLedger.id })
@@ -71,6 +78,9 @@ export async function hasReserveCredit(
         eq(reservePoolLedger.projectId, projectId),
         eq(reservePoolLedger.direction, "credit"),
         eq(reservePoolLedger.creditReason, creditReason as "invoice_collection"),
+        sourceInvoiceId === undefined
+          ? undefined
+          : eq(reservePoolLedger.sourceInvoiceId, sourceInvoiceId),
       ),
     )
     .limit(1);

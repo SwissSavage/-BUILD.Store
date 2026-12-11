@@ -65,6 +65,7 @@ import { EngagementRolePicker } from "@/components/EngagementRolePicker";
 import { getEngagementRoles } from "@/lib/readers";
 import { MilestoneProgress } from "@/components/MilestoneProgress";
 import { StatusPill, type StatusTone } from "@/components/StatusPill";
+import { isClientPayment } from "@/lib/collection-math";
 import { AttachSowForm } from "@/components/AttachSowForm";
 import { getOpenInboxDocuments, getSowVersionsForProject, type SowVersionRow } from "@/lib/readers/sows";
 import { refetchSowSignedCopy } from "@/lib/sow-actions";
@@ -489,7 +490,12 @@ export default async function ContractHubPage({
     : 0;
   const hasRevenue = collected > 0;
   const isSettled = splits.length > 0;
-  const received = invoices.filter((i) => i.status === "received");
+  // Client payments only, the same rows collectedRevenue is summed
+  // from. Builder invoices are marked received when approved and used
+  // to be counted here as if the client had paid them.
+  const received = invoices.filter(
+    (i) => i.status === "received" && isClientPayment(i.direction),
+  );
   const entry = portfolio[0] ?? null;
   const completedMilestones = milestones.filter(
     (m) => m.status === "completed",
@@ -716,8 +722,8 @@ export default async function ContractHubPage({
           done={hasRevenue}
           detail={
             hasRevenue
-              ? `${usd(collected)} collected across ${received.length} received ${received.length === 1 ? "invoice" : "invoices"}.`
-              : `${invoices.length} ${invoices.length === 1 ? "invoice" : "invoices"} on file, none marked received. Marking one received is what writes collectedRevenue.`
+              ? `${usd(collected)} collected across ${received.length} paid client ${received.length === 1 ? "invoice" : "invoices"}.`
+              : `${invoices.length} ${invoices.length === 1 ? "invoice" : "invoices"} on file, no client payment fully received yet. Recording one on the ledger or on /admin/invoices is what writes collectedRevenue.`
           }
           href={`/admin/contracts/${project.id}/ledger`}
           hrefLabel="Ledger"

@@ -13,7 +13,7 @@ import { getCurrentUser } from "@/lib/auth-stub";
 import { getCompletedStepIds } from "@/lib/readers/walkthrough";
 import { getBalance, getTransactions } from "@/lib/wallet-stub";
 import { getAllProjects } from "@/lib/readers/projects";
-import { getAmendmentsWaitingOn } from "@/lib/readers/engagement-terms";
+import { getTermsWaitingOn } from "@/lib/readers/engagement-terms";
 import { paperworkForProjects, workAllowed, type PaperworkState } from "@/lib/sow-gate";
 import { orderReader, safely } from "@/lib/readers";
 import { getApplicationsForUser } from "@/lib/readers/project-applications";
@@ -179,15 +179,22 @@ export default async function DashboardPage() {
   // name on it and their rate in it, and until they answer, nothing
   // moves and FM is exposed on terms nobody confirmed. That earns the
   // top of the page, above everything else here.
+  //
+  // Read from the terms rather than the roster: they are addressed to
+  // one Builder, and somebody else on the same engagement must not be
+  // told it is waiting on them (drizzle/0068).
+  const termsWaiting = await safely(
+    () => getTermsWaitingOn(user.id),
+    [] as { projectId: string; amendment: boolean }[],
+  );
+  const offerIds = new Set(termsWaiting.filter((t) => !t.amendment).map((t) => t.projectId));
   const awaitingMyTerms = allProjects.filter(
-    (p) =>
-      p.engagementState === "awaiting_talent" &&
-      (p.assignedMemberIds ?? []).includes(user.id),
+    (p) => p.engagementState === "awaiting_talent" && offerIds.has(p.id),
   );
 
   // Amended terms on an engagement they already accepted. The work
   // carries on under the agreed terms, so this asks rather than alarms.
-  const amendmentIds = new Set(await safely(() => getAmendmentsWaitingOn(user.id), [] as string[]));
+  const amendmentIds = new Set(termsWaiting.filter((t) => t.amendment).map((t) => t.projectId));
   const amendmentsForMe = allProjects.filter((p) => amendmentIds.has(p.id));
 
   // Awarded and waiting on the client's paperwork (contract flow PR 5).

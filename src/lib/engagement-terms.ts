@@ -159,3 +159,57 @@ export function editedRateProblem(input: {
   }
   return null;
 }
+
+/**
+ * The Builder a set of terms is addressed to, or null when nobody can
+ * say.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-11)
+ *
+ * The decision used to be gated on being on the engagement's roster,
+ * and the terms row did not say whose they were. A direct engagement
+ * starts with one Builder, but the roster moves: an admin can add a
+ * member, and a replacement is added beside the person benched. From
+ * then on any of them could accept or decline terms composed for
+ * somebody else, committing that person's hours at that person's rate.
+ *
+ * Rows written since drizzle/0068 name the Builder. A row from before
+ * it that the migration could not attribute falls back to the same
+ * rule the migration used: a roster of exactly one is that person.
+ * Applied when it is read rather than only once, so the admin has a
+ * way to resolve one: leave only the right Builder on the engagement.
+ * Anything else has no addressee, and nobody may decide it.
+ * ─────────────────────────────────────────────────────────────
+ */
+export function termsAddressee(
+  terms: { talentUserId: string | null },
+  assignedMemberIds: readonly string[],
+): string | null {
+  if (terms.talentUserId) return terms.talentUserId;
+  return assignedMemberIds.length === 1 ? assignedMemberIds[0] : null;
+}
+
+/**
+ * Why this person may not accept or decline these terms, or null when
+ * they may.
+ *
+ * The control and its guard are one function, called twice:
+ * decideEngagementTerms refuses with this message, and the review page
+ * shows the Accept and Decline buttons only when it is null. Still on
+ * the roster as well as named, so taking a Builder off an engagement
+ * takes the decision with them.
+ */
+export function termsDecisionRefusal(
+  userId: string,
+  terms: { talentUserId: string | null },
+  assignedMemberIds: readonly string[],
+): string | null {
+  if (!assignedMemberIds.includes(userId)) return "These terms are not addressed to you.";
+  const addressee = termsAddressee(terms, assignedMemberIds);
+  if (addressee === null) {
+    return "These terms do not name the Builder they are for, and more than one Builder is on this engagement, so nobody can accept them yet. An admin can fix it by leaving only that Builder on the engagement.";
+  }
+  if (addressee !== userId) return "These terms are not addressed to you.";
+  return null;
+}

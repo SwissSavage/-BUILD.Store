@@ -49,7 +49,7 @@
 
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { and, eq, isNull, max, ne } from "drizzle-orm";
+import { and, desc, eq, isNull, max, ne } from "drizzle-orm";
 import { db } from "@/db/client";
 import { clients, engagementTerms, projects } from "@/db/schema";
 import { getCurrentUser, requireAdmin } from "@/lib/auth-stub";
@@ -79,6 +79,8 @@ import {
   editedRateProblem,
   termsOfProject,
   termsOfRow,
+  termsAddressee,
+  termsDecisionRefusal,
   termsProjectValues,
   termsRowValues,
   type EngagementTermsSnapshot,
@@ -443,6 +445,9 @@ export async function composeEngagement(
       id: `et_${projectId}_1`,
       projectId,
       version: 1,
+      // Addressed to this Builder by name, not to whoever is on the
+      // roster when the decision comes (drizzle/0068).
+      talentUserId: talent.id,
       ...termsRowValues(offered),
       clientRate: basis === "hourly" ? String(clientRate) : String(typedClientRate),
       status: "pending",
@@ -596,6 +601,11 @@ export async function decideEngagementTerms(
         and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")),
       )
       .limit(1);
+    // Being on the roster is not enough: the terms are addressed to one
+    // Builder (drizzle/0068). The same check decides whether the review
+    // page shows the buttons at all.
+    const refusal = pending ? termsDecisionRefusal(user.id, pending, assigned) : null;
+    if (refusal) return { ok: false as const, error: refusal };
     const amendment = project.engagementState === "accepted";
     if (
       !pending ||
@@ -621,6 +631,9 @@ export async function decideEngagementTerms(
       .update(engagementTerms)
       .set({
         status: decision === "accept" ? "accepted" : "declined",
+        // A row from before 0068 reaches here only by the one-person
+        // roster rule, so it is recorded as addressed to them from now.
+        talentUserId: pending.talentUserId ?? user.id,
         decidedAt: now,
         decidedByUserId: user.id,
         declineReason: decision === "decline" ? reason.slice(0, 2000) : null,
@@ -1234,6 +1247,8 @@ export async function updateEngagement(
     changes: string[];
     version: number | null;
     wasAccepted: boolean;
+    /** Who the terms are addressed to, and so who hears about the change. */
+    talentUserId: string | null;
   };
   const saved: Saved | { error: string } = await db.transaction(async (tx) => {
     // The Builder may be deciding right now. Holding the project row
@@ -1269,6 +1284,18 @@ export async function updateEngagement(
       .select({ last: max(engagementTerms.version) })
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId));
+    // Every version of the terms is addressed to the same Builder as
+    // the one before it, never to whoever else is on the roster now.
+    const [latest] = await tx
+      .select({ talentUserId: engagementTerms.talentUserId })
+      .from(engagementTerms)
+      .where(eq(engagementTerms.projectId, projectId))
+      .orderBy(desc(engagementTerms.version))
+      .limit(1);
+    const talentUserId = termsAddressee(
+      latest ?? { talentUserId: null },
+      (locked.assignedMemberIds ?? []) as string[],
+    );
     const propose = async () => {
       if (pending) {
         await tx
@@ -1281,6 +1308,7 @@ export async function updateEngagement(
         id: `et_${projectId}_${version}`,
         projectId,
         version,
+        talentUserId,
         ...termsRowValues(next),
         clientRate: String(clientRate),
         status: "pending",
@@ -1333,6 +1361,7 @@ export async function updateEngagement(
         changes: vsShown,
         version,
         wasAccepted: false,
+        talentUserId,
       };
     }
 
@@ -1348,20 +1377,34 @@ export async function updateEngagement(
         .update(projects)
         .set({ engagementRate: String(clientRate) })
         .where(eq(projects.id, projectId));
-      if (!pending) return { outcome: "saved" as const, changes: [], version: null, wasAccepted: true };
+      if (!pending) {
+        return { outcome: "saved" as const, changes: [], version: null, wasAccepted: true, talentUserId };
+      }
       // Back to what was agreed: the amendment is withdrawn.
       await tx
         .update(engagementTerms)
         .set({ status: "superseded" })
         .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
-      return { outcome: "withdrawn" as const, changes: [], version: pending.version, wasAccepted: true };
+      return {
+        outcome: "withdrawn" as const,
+        changes: [],
+        version: pending.version,
+        wasAccepted: true,
+        talentUserId,
+      };
     }
     if (vsShown.length === 0) {
       await repriceWaiting();
-      return { outcome: "saved" as const, changes: [], version: pending?.version ?? null, wasAccepted: true };
+      return {
+        outcome: "saved" as const,
+        changes: [],
+        version: pending?.version ?? null,
+        wasAccepted: true,
+        talentUserId,
+      };
     }
     const version = await propose();
-    return { outcome: "amendment" as const, changes: vsInForce, version, wasAccepted: true };
+    return { outcome: "amendment" as const, changes: vsInForce, version, wasAccepted: true, talentUserId };
   });
 
   if ("error" in saved) return { ok: false, error: saved.error };
@@ -1400,7 +1443,9 @@ export async function updateEngagement(
   // The Builder hears about every change to what they are asked to
   // accept. Silent edits to an agreement somebody else is working under
   // are how trust goes.
-  const talentId = (project.assignedMemberIds ?? [])[0] as string | undefined;
+  // The Builder the terms are addressed to, not the first name on the
+  // roster, which after an addition or a replacement can be someone else.
+  const talentId = saved.talentUserId;
   const changed = saved.changes.join(", ");
   if (talentId && saved.outcome !== "saved") {
     await notify({

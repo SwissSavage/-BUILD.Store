@@ -56,6 +56,7 @@ import {
   notifyQuoteAward,
   notifyQuoteAwardUnwound,
   recordSentQuoteVersion,
+  reopenQuoteVersionSignature,
   setQuoteVersionSignature,
   supersedeCurrentQuoteVersion,
   unwindQuoteAwardInTx,
@@ -834,40 +835,62 @@ export async function approveCooperativeQuote(formData: FormData) {
         subject: `Signature requested — ${quote.clientDisplayName}`,
         message:
           "Your approved proposal, ready to sign. The terms are the ones you selected.",
+        // Its own columns, not client_sow_documenso_id: the SOW dispatch
+        // used to write that one and erase this id every time.
+        //
+        // Claimed before the document is sent (issue #349). Sending first
+        // left a window, and a crash, where the client held a live
+        // document the quote had no id for, so their signature was
+        // reported as being on a withdrawn document.
+        //
+        // And claimed only by the approval that made it (PR 341 review).
+        // The upload takes seconds; a reopen, or a reopen and a second
+        // approval, in that time must not get this id. clientSignedAt is
+        // this approval's own stamp and a reopen clears it.
+        beforeSend: async (documentId) => {
+          const [held] = await db
+            .update(cooperativeQuotes)
+            .set({
+              clientSignatureDocumensoId: String(documentId),
+              clientSignatureDocumentStatus: null,
+              clientSignatureDocumentCompletedAt: null,
+            })
+            .where(
+              and(
+                eq(cooperativeQuotes.id, quote.id),
+                eq(cooperativeQuotes.status, "approved"),
+                eq(cooperativeQuotes.clientSignedAt, signedAt),
+                isNull(cooperativeQuotes.clientSignatureDocumensoId),
+              ),
+            )
+            .returning({ id: cooperativeQuotes.id });
+          if (!held) return false;
+          await setQuoteVersionSignature(db, quote.id, {
+            documensoId: String(documentId),
+          });
+          return true;
+        },
       });
-      // Its own columns, not client_sow_documenso_id: the SOW dispatch
-      // below writes that one and used to erase this id every time.
-      //
-      // Only onto the approval that made this document. The upload
-      // takes seconds; if the client reopened in that time, or reopened
-      // and approved again, writing by quote id alone put a stale id
-      // back on a reopened quote or over the newer approval's document.
-      // clientSignedAt is this approval's own stamp and a reopen clears
-      // it, so it identifies the approval. (PR 341 review.)
-      const [held] = await db
-        .update(cooperativeQuotes)
-        .set({
-          clientSignatureDocumensoId: String(signing.documentId),
-          clientSignatureDocumentStatus: "sent",
-          clientSignatureDocumentCompletedAt: null,
-        })
-        .where(
-          and(
-            eq(cooperativeQuotes.id, quote.id),
-            eq(cooperativeQuotes.status, "approved"),
-            eq(cooperativeQuotes.clientSignedAt, signedAt),
-            isNull(cooperativeQuotes.clientSignatureDocumensoId),
-          ),
-        )
-        .returning({ id: cooperativeQuotes.id });
-      if (held) {
-        await setQuoteVersionSignature(db, quote.id, {
-          documensoId: String(signing.documentId),
-        });
+      if (signing.sent) {
+        // Live now. Recorded as sent unless the webhook has already
+        // moved it on (it can only do that once the document is live).
+        await db
+          .update(cooperativeQuotes)
+          .set({ clientSignatureDocumentStatus: "sent" })
+          .where(
+            and(
+              eq(cooperativeQuotes.id, quote.id),
+              eq(
+                cooperativeQuotes.clientSignatureDocumensoId,
+                String(signing.documentId),
+              ),
+              isNull(cooperativeQuotes.clientSignatureDocumentStatus),
+            ),
+          );
         quoteSigningUrl = signing.signingUrl;
       } else {
-        // The approval this document was made for no longer stands, so
-        // nobody should be able to sign it.
+        // The approval this document was made for no longer stands. It
+        // was never sent; withdraw the draft so it cannot be later.
         await withdrawQuoteSignatureDocument({
           quoteId: quote.id,
           clientDisplayName: quote.clientDisplayName,
@@ -1175,7 +1198,7 @@ export async function undoCooperativeQuoteDecision(formData: FormData) {
       );
     }
     if (previousStatus === "approved") return unwindQuoteAwardInTx(tx, quote);
-    await setQuoteVersionSignature(tx, quote.id, { signatureStatus: "sent" });
+    await reopenQuoteVersionSignature(tx, quote.id);
     return null;
   });
   quote.status = "viewed";

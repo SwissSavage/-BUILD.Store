@@ -473,18 +473,41 @@ async function contractBid(formData: FormData): Promise<ProposalResult> {
   const id = newApplicationId("bid");
   const now = new Date().toISOString();
 
-  await db.insert(projectApplications).values({
-    id,
-    projectId: contractId,
-    userId: user.id,
-    proposedRole: proposedRole.length > 0 ? proposedRole : "Contractor",
-    pitch,
-    ...terms,
-    portfolioLink: portfolioLink.length > 0 ? portfolioLink : null,
-    attachments: attachedDocs,
-    status: "pending",
-    createdAt: now,
+  // Re-checked under a lock on the contract (issue #347). The check
+  // above ran earlier; a client approving the quote in between awards
+  // the contract and answers every pending bid, and a bid inserted
+  // after that sat pending on a closed RFP with a "Proposal received"
+  // note. The award holds this row FOR UPDATE, so the two serialize: a
+  // bid committed first is answered by the award, one arriving after
+  // it finds the contract no longer open.
+  const inserted = await db.transaction(async (tx) => {
+    const [still] = await tx
+      .select({ status: projects.status })
+      .from(projects)
+      .where(eq(projects.id, contractId))
+      .for("share")
+      .limit(1);
+    if (!still || still.status !== "open") return false;
+    await tx.insert(projectApplications).values({
+      id,
+      projectId: contractId,
+      userId: user.id,
+      proposedRole: proposedRole.length > 0 ? proposedRole : "Contractor",
+      pitch,
+      ...terms,
+      portfolioLink: portfolioLink.length > 0 ? portfolioLink : null,
+      attachments: attachedDocs,
+      status: "pending",
+      createdAt: now,
+    });
+    return true;
   });
+  if (!inserted) {
+    return {
+      ok: false,
+      message: "This contract is no longer open for proposals.",
+    };
+  }
 
   // COMMITTED. Everything below is our bookkeeping, not theirs.
   await afterCommit("PROPOSAL_SUBMIT", async () => {

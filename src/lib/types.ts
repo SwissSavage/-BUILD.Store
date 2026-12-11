@@ -724,6 +724,8 @@ export interface ReservePoolLedgerEntry {
    * anti-abuse policy). Optional for other reasons but recommended.
    */
   rationale: string | null;
+  /** Hourly invoice_collection credits: the paid invoice (0066). */
+  sourceInvoiceId?: string | null;
   createdAt: string;
 }
 

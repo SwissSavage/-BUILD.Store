@@ -34,6 +34,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { recordClientCollection } from "@/lib/collected-revenue";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { secureToken } from "@/lib/secure-token";
@@ -42,9 +43,11 @@ import { getCurrentUser, requireAdmin } from "@/lib/auth-stub";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import {
   COOP_RECIPIENT_ID,
+  PAYMENT_RAILS,
   publicName,
   type Invoice,
   type InvoiceLineItem,
+  type PaymentRail,
 } from "@/lib/types";
 import {
   DOCUMENSO_TEMPLATES,
@@ -429,6 +432,108 @@ function railFor(
 }
 
 /**
+ * "Mark received" on the contract ledger: log a payment against one
+ * invoice, top it up to received when the total is met, and take the
+ * shared client-collection step.
+ *
+ * Moved out of the ledger page (2026-12-11) so it can be imported and
+ * tested; it was an inline action, which is how it came to sum every
+ * received invoice on the contract with nothing able to check it.
+ */
+export async function markLedgerInvoiceReceived(
+  formData: FormData,
+): Promise<void> {
+  await requireAdmin();
+
+  const id = String(formData.get("invoiceId") ?? "");
+  const amount = Number(formData.get("amount") ?? 0);
+  const reference = String(formData.get("reference") ?? "").trim();
+  // Validated against the enum rather than trusted: this is a POST
+  // endpoint, and an unrecognised rail would fail at the database
+  // instead of here, after the paid amount had already been computed.
+  const railRaw = String(formData.get("paymentRail") ?? "").trim();
+  const rail = (PAYMENT_RAILS as readonly string[]).includes(railRaw)
+    ? (railRaw as PaymentRail)
+    : null;
+  const [inv] = await db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.id, id))
+    .limit(1);
+  if (!inv) throw new Error("Invoice not found");
+  if (amount <= 0) throw new Error("Amount must be > 0");
+  // Same refusals as /admin/invoices. A payment logged against a void
+  // invoice, or a second one against a paid invoice, would count money
+  // the contract never received once collectedRevenue is recomputed.
+  if (inv.status === "void") {
+    throw new Error("Invoice is void; cannot log payment against it.");
+  }
+  if (inv.status === "received") {
+    throw new Error("Invoice already fully received.");
+  }
+  // And the same ceiling. Revenue is summed at paidAmount, so an amount
+  // typed past the balance would be settled as money the client paid.
+  const remaining = Math.max(0, Number(inv.total) - Number(inv.paidAmount));
+  if (amount > remaining + 0.01) {
+    throw new Error(
+      `Payment amount ${amount.toFixed(2)} exceeds remaining balance ${remaining.toFixed(2)}.`,
+    );
+  }
+
+  // Writer swap 2026-08-29: recording that a client paid was an
+  // in-memory mutation. AR never moved, and the reserve-pool credit
+  // below fired against state that did not persist.
+  const now = new Date().toISOString();
+  const newPaid = Number(inv.paidAmount) + amount;
+  const nextStatus =
+    newPaid + 0.005 >= Number(inv.total) ? "received" : "partially_received";
+
+  await db
+    .update(invoices)
+    .set({
+      paidAmount: newPaid.toFixed(2),
+      paidAt: now,
+      // 2026-10-29. This used to read:
+      //
+      //   reference || inv.mercuryReference || `merc_${randomUUID()}`
+      //
+      // so leaving the field blank minted a Mercury-shaped transaction
+      // id that pointed at nothing, and nothing on screen said which
+      // references were real. The one field whose job is to point at
+      // the actual payment could hold a fiction.
+      //
+      // Blank now stays blank, and the rail is named, because the real
+      // invoices come out of Found rather than Mercury and the app had
+      // never heard of it. An unreferenced payment should look
+      // unreferenced.
+      externalReference: reference || inv.externalReference || null,
+      paymentRail: rail ?? inv.paymentRail ?? null,
+      // Kept in sync only while it holds a real Mercury reference, so
+      // the legacy column stops being the thing anybody reads.
+      mercuryReference:
+        rail === "mercury" && reference ? reference : inv.mercuryReference,
+      status: nextStatus,
+      updatedAt: now,
+    })
+    .where(eq(invoices.id, id));
+
+  // The step every client-payment writer shares (collected-revenue):
+  // recompute collectedRevenue from the contract's fully received
+  // client payments and fund the reserve. A Builder invoice marked
+  // received here moves neither. This block used to sum every received
+  // invoice on the contract, Builder invoices included.
+  await recordClientCollection({
+    id: inv.id,
+    direction: inv.direction,
+    status: nextStatus,
+    contractId: inv.contractId ?? null,
+  });
+
+  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
+}
+
+/**
  * Admin logs payment received on an external (coop_to_client) invoice.
  * This is the moment the payout gate opens for settlement to fire —
  * once a coop_to_client invoice is `received`, hasValidPayoutDocument()
@@ -543,6 +648,19 @@ export async function markExternalInvoicePaid(
       externalRef,
     },
     reason: `Admin logged payment ${paymentAmount.toFixed(2)} on external invoice ${row.number}${nowFullyPaid ? " (fully received; payout gate now open)" : " (partial receipt)"}`,
+  });
+
+  // This used to stop at the invoice row, so a contract paid here never
+  // got a collectedRevenue and the settle page refused it, whatever the
+  // comment above said about the payout gate opening. Same step as the
+  // ledger's "Mark received" now. A partial receipt records nothing:
+  // settlement is one-shot per contract (contract flow review, Jamar's
+  // decisions on the settlement money path).
+  await recordClientCollection({
+    id: row.id,
+    direction: row.direction,
+    status: newStatus,
+    contractId: row.contractId,
   });
 
   revalidatePath("/admin/invoices");
@@ -724,6 +842,17 @@ export async function createRetroactiveReceipt(
       recipientId,
     },
     reason: `Retroactive receipt: ${rationale}`,
+  });
+
+  // A retroactive receipt is a client payment and authorizes settlement
+  // (payout-gate), so it is collected revenue too. It used to be born
+  // "received" without writing collectedRevenue, which left the settle
+  // page refusing the one contract it exists to close.
+  await recordClientCollection({
+    id: row.id,
+    direction: row.direction,
+    status: row.status,
+    contractId: row.contractId,
   });
 
   revalidatePath("/admin/invoices");

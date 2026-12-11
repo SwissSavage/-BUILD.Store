@@ -51,14 +51,12 @@ import { getAllUsers } from "@/lib/readers/users";
 import { secureToken } from "@/lib/secure-token";
 import {
   invoiceLineTotals,
-  PAYMENT_RAILS,
   type InvoiceLineItem,
-  type PaymentRail,
 } from "@/lib/types";
 import { contractRatesForProject } from "@/lib/invoice-contract-rates";
 import { InvoiceLineBuilder } from "@/components/InvoiceLineBuilder";
 import { RESERVE_RECIPIENTS } from "@/lib/mock-data/splits";
-import { creditReserveOnInvoiceCollection } from "@/lib/reserve-actions";
+import { markLedgerInvoiceReceived } from "@/lib/invoice-actions";
 import {
   INVOICE_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -153,101 +151,6 @@ async function issueInvoice(formData: FormData) {
     .where(eq(invoicesTable.id, id));
 
   revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
-}
-
-async function markReceived(formData: FormData) {
-  "use server";
-  const admin = await getCurrentUser();
-  if (!admin || !admin.isAdmin) throw new Error("Admin only");
-
-  const id = String(formData.get("invoiceId") ?? "");
-  const amount = Number(formData.get("amount") ?? 0);
-  const reference = String(formData.get("reference") ?? "").trim();
-  // Validated against the enum rather than trusted: this is a POST
-  // endpoint, and an unrecognised rail would fail at the database
-  // instead of here, after the paid amount had already been computed.
-  const railRaw = String(formData.get("paymentRail") ?? "").trim();
-  const rail = (PAYMENT_RAILS as readonly string[]).includes(railRaw)
-    ? (railRaw as PaymentRail)
-    : null;
-  const inv = await invoiceReader.byId(id);
-  if (!inv) throw new Error("Invoice not found");
-  if (amount <= 0) throw new Error("Amount must be > 0");
-
-  // Writer swap 2026-08-29: recording that a client paid was an
-  // in-memory mutation. AR never moved, and the reserve-pool credit
-  // below fired against state that did not persist.
-  const now = new Date().toISOString();
-  const newPaid = Number(inv.paidAmount) + amount;
-  const nextStatus =
-    newPaid + 0.005 >= Number(inv.total) ? "received" : "partially_received";
-
-  await db
-    .update(invoicesTable)
-    .set({
-      paidAmount: newPaid.toFixed(2),
-      paidAt: now,
-      // 2026-10-29. This used to read:
-      //
-      //   reference || inv.mercuryReference || `merc_${randomUUID()}`
-      //
-      // so leaving the field blank minted a Mercury-shaped transaction
-      // id that pointed at nothing, and nothing on screen said which
-      // references were real. The one field whose job is to point at
-      // the actual payment could hold a fiction.
-      //
-      // Blank now stays blank, and the rail is named, because the real
-      // invoices come out of Found rather than Mercury and the app had
-      // never heard of it. An unreferenced payment should look
-      // unreferenced.
-      externalReference: reference || inv.externalReference || null,
-      paymentRail: rail ?? inv.paymentRail ?? null,
-      // Kept in sync only while it holds a real Mercury reference, so
-      // the legacy column stops being the thing anybody reads.
-      mercuryReference:
-        rail === "mercury" && reference ? reference : inv.mercuryReference,
-      status: nextStatus,
-      updatedAt: now,
-    })
-    .where(eq(invoicesTable.id, id));
-
-  inv.status = nextStatus;
-
-  // Sync the contract's collectedRevenue so the settle page picks it up
-  // when the AR is fully received.
-  const project = inv.contractId ? await getProjectById(inv.contractId) : null;
-  if (project && nextStatus === "received") {
-    // Sum every received invoice on this contract and put it on the
-    // project so the settle page has a real collected figure.
-    const contractInvoices = await invoiceReader.where(
-      eq(invoicesTable.contractId, project.id),
-    );
-    const totalReceived = contractInvoices
-      .filter((i) => i.status === "received")
-      .reduce((acc, i) => acc + Number(i.subtotal), 0);
-
-    await db
-      .update(projectsTable)
-      .set({
-        collectedRevenue: totalReceived.toFixed(2),
-        collectedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(projectsTable.id, project.id));
-
-    // Fund the Contract Reserve Pool with the top − bottom delta
-    // now that the invoice is fully paid. Idempotent — refuses to
-    // credit twice per project.
-    if (inv.contractId) {
-      await creditReserveOnInvoiceCollection({
-        projectId: inv.contractId,
-        actorUserId: admin.id,
-      });
-    }
-  }
-
-  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
-  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
 }
 
 async function toggleCardOptIn(formData: FormData) {
@@ -1156,7 +1059,7 @@ export default async function ContractLedgerPage({
 
           {!isDraft && !isClosed && (
             <form
-              action={markReceived}
+              action={markLedgerInvoiceReceived}
               className="flex flex-wrap items-center gap-2"
             >
               <input type="hidden" name="invoiceId" value={invoice.id} />

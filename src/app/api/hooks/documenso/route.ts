@@ -38,7 +38,7 @@
  * doesn't retry-storm the endpoint.
  */
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   agreements as agreementsTable,
@@ -57,6 +57,10 @@ import {
   type DocumensoWebhookEventType,
 } from "@/lib/documenso";
 import { dispatchInviteEmail } from "@/lib/invite-email";
+import {
+  advances,
+  isDocumentCompleted,
+} from "@/lib/documenso-webhook-state";
 import { logAuditEvent } from "@/lib/writers/audit-log";
 import { notify } from "@/lib/writers/notifications";
 import { upsertCounterparty } from "@/lib/writers/counterparties";
@@ -218,6 +222,140 @@ function auditVerbForEvent(ev: NormalizedEvent): AuditLogAction {
     case "rejected": return "document.signature_rejected";
     case "voided": return "document.signature_voided";
   }
+}
+
+// ────────────────────────────────────────────────────────────────
+//  Quote signature document
+// ────────────────────────────────────────────────────────────────
+
+async function handleQuoteSignatureEvent(input: {
+  quoteId: string;
+  envelopeId: string;
+  normalized: NormalizedEvent;
+  event: DocumensoWebhookEventType;
+}): Promise<NextResponse> {
+  const { quoteId, envelopeId, normalized, event } = input;
+  const now = new Date().toISOString();
+  const [row] = await db
+    .select({
+      id: cooperativeQuotesTable.id,
+      clientDisplayName: cooperativeQuotesTable.clientDisplayName,
+      documentId: cooperativeQuotesTable.clientSignatureDocumensoId,
+      documentStatus: cooperativeQuotesTable.clientSignatureDocumentStatus,
+    })
+    .from(cooperativeQuotesTable)
+    .where(eq(cooperativeQuotesTable.id, quoteId))
+    .limit(1);
+  if (!row) {
+    return NextResponse.json({
+      received: true,
+      handled: false,
+      reason: `no quote ${quoteId}`,
+    });
+  }
+  // The document must be the one this quote holds now. A quote that
+  // was reopened and approved again has sent a second document, and
+  // the first one must not sign the second approval.
+  if (row.documentId !== envelopeId) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[documenso webhook] quote signature ${event} on ${envelopeId} does not match quote ${quoteId} (holds ${row.documentId ?? "none"}). Not recorded.`,
+    );
+    return NextResponse.json({
+      received: true,
+      handled: false,
+      reason: "envelope id does not match the quote's signature document",
+    });
+  }
+
+  const next = statusForEvent(normalized);
+  const current = row.documentStatus;
+  const [moved] = advances(current, next)
+    ? await db
+        .update(cooperativeQuotesTable)
+        .set({
+          // statusForEvent never yields "pending", which the column
+          // does not allow.
+          clientSignatureDocumentStatus: next as Exclude<
+            SignatureStatus,
+            "pending"
+          >,
+          ...(next === "completed"
+            ? { clientSignatureDocumentCompletedAt: now }
+            : {}),
+        })
+        .where(
+          and(
+            eq(cooperativeQuotesTable.id, quoteId),
+            eq(cooperativeQuotesTable.clientSignatureDocumensoId, envelopeId),
+            current
+              ? eq(cooperativeQuotesTable.clientSignatureDocumentStatus, current)
+              : isNull(cooperativeQuotesTable.clientSignatureDocumentStatus),
+          ),
+        )
+        .returning({ id: cooperativeQuotesTable.id })
+    : [];
+  if (!moved) {
+    return NextResponse.json({
+      received: true,
+      handled: true,
+      duplicate: true,
+      targetKind: "cooperative_quote",
+      targetId: quoteId,
+      status: current,
+    });
+  }
+
+  await logAuditEvent({
+    actorUserId: null,
+    actorRoleSnapshot: "system",
+    action: auditVerbForEvent(normalized),
+    resourceKind: "cooperative_quote",
+    resourceId: quoteId,
+    before: { clientSignatureDocumentStatus: current },
+    after: {
+      clientSignatureDocumentStatus: next,
+      envelopeId,
+      ...(next === "completed" ? { clientSignatureDocumentCompletedAt: now } : {}),
+    },
+    reason: `Quote signature document ${envelopeId} ${next} for quote ${quoteId}.`,
+  });
+
+  // Admins hear about the two outcomes that need someone to act: a
+  // signed quote is ready for its SOW, a refused one needs a call.
+  if (next === "completed" || next === "rejected" || next === "voided") {
+    const title =
+      next === "completed"
+        ? `${row.clientDisplayName} signed their quote`
+        : `${row.clientDisplayName} did not sign their quote`;
+    const body =
+      next === "completed"
+        ? "The client's acceptance is signed. Prepare the SOW in Documenso."
+        : `The signature document was ${next}. The approval stands unsigned until it is resent.`;
+    const admins = await db
+      .select({ id: usersTable.id })
+      .from(usersTable)
+      .where(eq(usersTable.isAdmin, true));
+    for (const admin of admins) {
+      notify({
+        userId: admin.id,
+        kind: "agreement_signature_completed",
+        title,
+        body,
+        href: "/admin/cooperative-quotes",
+      });
+    }
+  }
+
+  return NextResponse.json({
+    received: true,
+    handled: true,
+    event,
+    targetKind: "cooperative_quote",
+    targetId: quoteId,
+    side: "signature",
+    status: next,
+  });
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -494,6 +632,34 @@ export async function POST(request: Request) {
     });
   }
 
+  // Past the invite path, "completed" has to mean the document is
+  // complete. A single recipient signing a multi-signer document is
+  // acknowledged and left alone; document.completed follows when the
+  // last signer finishes, and that is the event that files it.
+  if (normalized === "completed" && !isDocumentCompleted(event, target)) {
+    // eslint-disable-next-line no-console
+    console.log(
+      `[documenso webhook] ${event} on ${envelopeId}: a recipient signed, the document is not complete yet.`,
+    );
+    return NextResponse.json({
+      received: true,
+      handled: false,
+      event,
+      reason: "recipient signed; document not complete",
+    });
+  }
+
+  // 0a. The client's drawn signature on an approved quote. One signer,
+  //     so its completion is the client's binding acceptance of the
+  //     price, timeline and work. externalId quote:<quoteId>:signature,
+  //     set in approveCooperativeQuote. Every state is recorded, not
+  //     only completion, so a rejected or cancelled signature shows up
+  //     on the quote instead of looking like it is still out.
+  if (externalIdRaw.startsWith("quote:") && externalIdRaw.endsWith(":signature")) {
+    const quoteId = externalIdRaw.slice("quote:".length, -":signature".length);
+    return handleQuoteSignatureEvent({ quoteId, envelopeId, normalized, event });
+  }
+
   // 0b. Quote SOW dual-envelope path (task #45). External IDs come from
   //     dispatchSowDualEnvelope in quote-actions.ts:
   //       quote:<quoteId>:client_sow       → client-side SOW envelope
@@ -513,13 +679,51 @@ export async function POST(request: Request) {
         .from(cooperativeQuotesTable)
         .where(eq(cooperativeQuotesTable.id, quoteId))
         .limit(1);
+      const storedEnvelopeId =
+        side === "client_sow"
+          ? row?.clientSowDocumensoId
+          : row?.talentEngagementDocumensoId;
+      if (row && storedEnvelopeId !== envelopeId) {
+        // The externalId names this quote but the document is not the
+        // one the quote holds. Trusting the externalId alone let any
+        // document carrying it stamp the quote as signed.
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[documenso webhook] ${side} completion on ${envelopeId} does not match quote ${quoteId} (holds ${storedEnvelopeId ?? "none"}). Not stamped.`,
+        );
+        return NextResponse.json({
+          received: true,
+          handled: false,
+          reason: "envelope id does not match the quote",
+        });
+      }
       if (row) {
         const stampField =
           side === "client_sow" ? "sowClientSignedAt" : "sowTalentSignedAt";
-        await db
+        const stampColumn =
+          side === "client_sow"
+            ? cooperativeQuotesTable.sowClientSignedAt
+            : cooperativeQuotesTable.sowTalentSignedAt;
+        const [stamped] = await db
           .update(cooperativeQuotesTable)
           .set({ [stampField]: now })
-          .where(eq(cooperativeQuotesTable.id, quoteId));
+          .where(
+            and(
+              eq(cooperativeQuotesTable.id, quoteId),
+              isNull(stampColumn),
+            ),
+          )
+          .returning({ id: cooperativeQuotesTable.id });
+        if (!stamped) {
+          // A replay. Already stamped, already notified.
+          return NextResponse.json({
+            received: true,
+            handled: true,
+            duplicate: true,
+            targetKind: "cooperative_quote",
+            targetId: quoteId,
+          });
+        }
 
         await logAuditEvent({
           actorUserId: null,
@@ -585,15 +789,35 @@ export async function POST(request: Request) {
     .where(eq(invoicesTable.documensoEnvelopeId, envelopeId))
     .limit(1);
   if (invoice) {
-    await db
-      .update(invoicesTable)
-      .set({
-        signatureStatus: newStatus,
-        signatureCompletedAt:
-          normalized === "completed" ? now : invoice.signatureCompletedAt,
-        updatedAt: now,
-      })
-      .where(eq(invoicesTable.id, invoice.id));
+    const [moved] = advances(invoice.signatureStatus, newStatus)
+      ? await db
+          .update(invoicesTable)
+          .set({
+            signatureStatus: newStatus,
+            signatureCompletedAt:
+              normalized === "completed" ? now : invoice.signatureCompletedAt,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(invoicesTable.id, invoice.id),
+              invoice.signatureStatus
+                ? eq(invoicesTable.signatureStatus, invoice.signatureStatus)
+                : isNull(invoicesTable.signatureStatus),
+            ),
+          )
+          .returning({ id: invoicesTable.id })
+      : [];
+    if (!moved) {
+      return NextResponse.json({
+        received: true,
+        handled: true,
+        duplicate: true,
+        targetKind: "invoice",
+        targetId: invoice.id,
+        status: invoice.signatureStatus,
+      });
+    }
 
     await logAuditEvent({
       actorUserId: null,
@@ -639,15 +863,40 @@ export async function POST(request: Request) {
     .where(eq(agreementsTable.documensoEnvelopeId, envelopeId))
     .limit(1);
   if (existingAgreement) {
-    await db
-      .update(agreementsTable)
-      .set({
-        signatureStatus: newStatus,
-        signatureCompletedAt:
-          normalized === "completed" ? now : existingAgreement.signatureCompletedAt,
-        updatedAt: now,
-      })
-      .where(eq(agreementsTable.id, existingAgreement.id));
+    const [moved] = advances(existingAgreement.signatureStatus, newStatus)
+      ? await db
+          .update(agreementsTable)
+          .set({
+            signatureStatus: newStatus,
+            signatureCompletedAt:
+              normalized === "completed"
+                ? now
+                : existingAgreement.signatureCompletedAt,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(agreementsTable.id, existingAgreement.id),
+              existingAgreement.signatureStatus
+                ? eq(
+                    agreementsTable.signatureStatus,
+                    existingAgreement.signatureStatus,
+                  )
+                : isNull(agreementsTable.signatureStatus),
+            ),
+          )
+          .returning({ id: agreementsTable.id })
+      : [];
+    if (!moved) {
+      return NextResponse.json({
+        received: true,
+        handled: true,
+        duplicate: true,
+        targetKind: "agreement",
+        targetId: existingAgreement.id,
+        status: existingAgreement.signatureStatus,
+      });
+    }
 
     await logAuditEvent({
       actorUserId: null,

@@ -41,6 +41,13 @@ export interface QuoteLineItem {
   rate: string;
   /** Their own commitment, e.g. "6 weeks" or "20 hrs/week". */
   timeline: string;
+  /**
+   * The Builder the client selected as lead. Decided by user id at the
+   * caller, never by comparing names: the row shows the public name
+   * ("Jane D.") and the lead was looked up by full name, so a name
+   * comparison never matched and no row was ever marked.
+   */
+  isLead?: boolean;
 }
 
 export interface SignedQuotePdfInput {
@@ -60,6 +67,9 @@ export interface SignedQuotePdfInput {
     signerEmail: string;
     signedAt: string;
     signerIp: string | null;
+    /** The words the signer agreed to, printed with the signature so
+     *  the document carries what was accepted, not only who. */
+    statement?: string;
   };
 }
 
@@ -167,7 +177,7 @@ export async function buildSignedQuotePdf(
 
   for (const item of input.lineItems) {
     newPageIfNeeded(60);
-    const nameLine = input.leadName === item.name
+    const nameLine = (item.isLead ?? input.leadName === item.name)
       ? `${item.name}  (lead)`
       : item.name;
     text(nameLine, { size: 11, font: bold, maxWidth: width - 130 });
@@ -192,7 +202,8 @@ export async function buildSignedQuotePdf(
   );
 
   // ── signature ────────────────────────────────────────────────
-  newPageIfNeeded(110);
+  // Room for the signer lines plus the wrapped statement.
+  newPageIfNeeded(160);
   text("ACCEPTED", { size: 9, font: bold, color: muted, gap: 6 });
   hairline(14);
 
@@ -205,6 +216,14 @@ export async function buildSignedQuotePdf(
       }`,
       { size: 8.5, color: muted },
     );
+    if (input.signature.statement) {
+      y -= 6;
+      text(input.signature.statement, {
+        size: 8.5,
+        color: ink,
+        maxWidth: width,
+      });
+    }
   } else {
     // The unsigned copy. The box is where the Documenso signature
     // field gets placed; everything below it is Documenso's to fill.

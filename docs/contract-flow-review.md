@@ -141,7 +141,7 @@ Dropped: the Builder engagement confirmation, the in-app SOW editor and generato
 **1. Stop the signature record from breaking.** More important now that the quote signature is one of the two client signatures.
 - Give the quote's drawn signature its own column (or its version row) instead of `client_sow_documenso_id`, and route `quote:<id>:signature` in the webhook for completed, rejected and cancelled.
 - Webhook: only document-level completion counts as execution; per-recipient events record progress. Every stamp becomes a guarded update (`WHERE ... IS NULL` with `.returning()`), the envelope id must match the stored id, and rejected and cancelled are recorded. Test it by transpiling the real route module, per CLAUDE.md.
-- Signed quote PDF: the total is the selected lead's client price, the lead is marked by user id, and the statement is printed in the document.
+- Signed quote PDF: the lead is marked by user id and the statement is printed in the document. Done in PR 1. The total is held back: the client accepts the work proposed by the Builders, and the client page calls it an engagement total, so whether the total is the whole crew or the lead alone is an open question for Jamar.
 - Status-guard approve, decline and undo; refuse undo once the quote is signed; refuse Remove on approved quotes.
 - Mint client tokens with `secureToken`.
 

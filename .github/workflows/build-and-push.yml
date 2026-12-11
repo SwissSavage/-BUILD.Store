@@ -93,10 +93,60 @@ jobs:
       - name: Typecheck and guards
         run: npm run typecheck
 
+      # Pure regression tests: no database, no network.
+      - name: Unit tests
+        run: npm test
+
+  # ──────────────────────────────────────────────────────────────
+  # The contract flow's regression suite, against a real Postgres
+  # migrated from scratch by the same script the container runs. It
+  # runs the real server actions and the real Documenso webhook, with
+  # only the request context, email and Documenso uploads stubbed.
+  # Also proves every migration applies to an empty database.
+  # ──────────────────────────────────────────────────────────────
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/fm_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Match the image build's npm
+        run: npm install -g npm@11.12.1
+
+      - name: Install
+        run: npm ci
+
+      - name: Migrate an empty database
+        run: DATABASE_URL="$TEST_DATABASE_URL" node scripts/migrate.mjs
+
+      - name: Integration tests
+        run: npm run test:integration
+
   build-and-push:
     # Nothing is published unless the guards pass. A green image next
     # to a broken branch is worse than no image.
-    needs: typecheck
+    needs: [typecheck, integration]
     runs-on: ubuntu-latest
     permissions:
       contents: read

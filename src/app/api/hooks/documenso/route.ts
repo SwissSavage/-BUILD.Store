@@ -7,12 +7,16 @@
  * envelope.completed, envelope.rejected, envelope.cancelled,
  * recipient.completed.
  *
- * Signature verification: Documenso signs each request with an
- * HMAC-SHA256 of the raw body using the configured webhook secret,
- * delivered in the X-Documenso-Signature header. Fails closed if
- * DOCUMENSO_WEBHOOK_SECRET isn't configured, or if the signature
- * doesn't check out — better to reject unsigned traffic than to
- * trust whoever finds the URL.
+ * Authentication: self-hosted Documenso sends the webhook secret
+ * itself, verbatim, in the X-Documenso-Secret header (older builds
+ * used X-Documenso-Signature for the same value). It is a shared
+ * secret, not a signature: nothing covers the body and there is no
+ * timestamp. verifyWebhookSignature compares it in constant time.
+ * Fails closed if DOCUMENSO_WEBHOOK_SECRET isn't configured or the
+ * header doesn't match; better to reject unsigned traffic than to
+ * trust whoever finds the URL. Because the header IS the secret, a
+ * rejection logs only which headers arrived, never a value, a prefix
+ * or a hash of one.
  *
  * State machine:
  *   - Route by envelope id. First try `invoices.documenso_envelope_id`;
@@ -63,6 +67,7 @@ import { reportSignatureOnWithdrawnDocument } from "@/lib/quote-signature-docume
 import { setQuoteVersionSignature } from "@/lib/quote-award";
 import {
   advances,
+  completionTime,
   isDocumentCompleted,
   statusesBelow,
 } from "@/lib/documenso-webhook-state";
@@ -544,20 +549,82 @@ async function handleQuoteSignatureEvent(input: {
 //  Route
 // ────────────────────────────────────────────────────────────────
 
+/**
+ * Largest body the webhook will read. A Documenso event is a few KB of
+ * JSON; this leaves ample room while keeping a caller from making the
+ * server buffer an arbitrarily large upload.
+ */
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+
+/**
+ * The event type as it may appear in a log line: letters, digits,
+ * dots, dashes and underscores, else a placeholder. The body is
+ * authenticated, but nothing from it beyond this is ever logged.
+ */
+function describeEventForLog(event: unknown): string {
+  return typeof event === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(event)
+    ? event
+    : "(unrecognised event)";
+}
+
+/**
+ * Which of the places an envelope id can live were present, and
+ * whether each carried an id. Names and booleans only, never a value.
+ */
+function describeIdFields(payload: DocumensoWebhookPayload): string {
+  const containers = ["envelope", "document", "data", "payload"] as const;
+  return containers
+    .map((key) => {
+      const value = (payload as Record<string, unknown>)[key];
+      if (value === null || typeof value !== "object") return `${key}:absent`;
+      const id = (value as { id?: unknown }).id;
+      return `${key}.id:${id == null || id === "" ? "absent" : "present"}`;
+    })
+    .join(",");
+}
+
+/**
+ * Read the body once, stopping as soon as it passes `limit` bytes.
+ * Returns null when it is too large. Content-Length is checked first as
+ * a cheap early exit, but it is not trusted: a chunked body has none,
+ * and a sender can understate it, so the stream is counted as well.
+ */
+async function readBodyWithinLimit(
+  request: Request,
+  limit: number,
+): Promise<string | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function POST(request: Request) {
   // Self-hosted Documenso sends the raw shared secret in
-  // X-Documenso-Secret. Older/cloud versions used X-Documenso-Signature
-  // (HMAC over body). Check both for cross-version compat; the verifier
-  // treats the header value as the shared secret in either case.
-  const signature =
+  // X-Documenso-Secret. Older/cloud versions used X-Documenso-Signature.
+  // Check both for cross-version compat; the verifier treats the header
+  // value as the shared secret in either case.
+  const secretHeader =
     request.headers.get("X-Documenso-Secret") ??
     request.headers.get("X-Documenso-Signature");
-  const rawBody = await request.text();
 
   if (!DOCUMENSO_WEBHOOK_SECRET) {
     // eslint-disable-next-line no-console
     console.error(
-      "[documenso webhook] DOCUMENSO_WEBHOOK_SECRET not set — rejecting unsigned request. " +
+      "[documenso webhook] DOCUMENSO_WEBHOOK_SECRET not set, rejecting unsigned request. " +
         "Set the secret in .env.local locally + Dokploy env in prod, and configure the same value on the Documenso side under Webhook settings.",
     );
     return NextResponse.json(
@@ -566,38 +633,49 @@ export async function POST(request: Request) {
     );
   }
 
-  const valid = await verifyWebhookSignature(rawBody, signature);
+  // Authenticate before reading the body, so an unauthenticated caller
+  // cannot make the server buffer anything.
+  const valid = await verifyWebhookSignature(secretHeader);
   if (!valid) {
-    // Debug logging to help reconcile Documenso ↔ FM webhook secret
-    // when signatures mismatch. Logs the header names Documenso sent,
-    // the received signature (truncated), and what we computed with
-    // our secret. Compare the two in the deploy log; if they differ,
-    // the secrets don't match; if they match but we still reject,
-    // there's a format bug (prefix, encoding, etc.).
-    const { createHmac } = await import("crypto");
-    const computed = createHmac("sha256", DOCUMENSO_WEBHOOK_SECRET)
-      .update(rawBody)
-      .digest("hex");
-    const headerNames = [...request.headers.keys()]
-      .filter((n) => n.toLowerCase().includes("sig") || n.toLowerCase().includes("documenso"))
-      .join(",");
+    // The header value is the secret itself (or an attacker's guess at
+    // it), so no part of it is logged, and neither is anything computed
+    // from our secret. Header NAMES are enough to tell "Documenso sent
+    // no secret header" from "it sent one that does not match", which
+    // is what reconciling a misconfigured secret needs.
+    const reason = secretHeader ? "secret mismatch" : "no secret header";
+    const headerNames = [...request.headers.keys()].join(",");
     // eslint-disable-next-line no-console
     console.warn(
-      `[documenso webhook] rejected request with invalid/missing signature. ` +
-        `receivedHeader=${signature ? `${signature.slice(0, 12)}…len=${signature.length}` : "null"} ` +
-        `computed=${computed.slice(0, 12)}…len=${computed.length} ` +
-        `signatureHeaders=[${headerNames}] ` +
-        `secretPreview=${DOCUMENSO_WEBHOOK_SECRET.slice(0, 4)}…len=${DOCUMENSO_WEBHOOK_SECRET.length}`,
+      `[documenso webhook] rejected: ${reason}. headers=[${headerNames}]`,
     );
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
+  const rawBody = await readBodyWithinLimit(request, MAX_WEBHOOK_BODY_BYTES);
+  if (rawBody === null) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[documenso webhook] rejected: body over ${MAX_WEBHOOK_BODY_BYTES} bytes.`,
+    );
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
+
+  // No Content-Type check: nothing in this repo shows which one
+  // Documenso sends, and refusing a real event over a header would stop
+  // signing. Instead the body must parse as a JSON object, or it is
+  // refused here rather than failing further down.
   let payload: DocumensoWebhookPayload;
   try {
     payload = JSON.parse(rawBody) as DocumensoWebhookPayload;
-  } catch (err) {
+  } catch {
+    // The parser's message quotes the body, so it is not logged.
     // eslint-disable-next-line no-console
-    console.error("[documenso webhook] failed to parse JSON body", err);
+    console.error("[documenso webhook] rejected: body is not valid JSON.");
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    // eslint-disable-next-line no-console
+    console.error("[documenso webhook] rejected: body is not a JSON object.");
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
@@ -607,37 +685,33 @@ export async function POST(request: Request) {
   // Postgres for consistency with the rest of the FM domain model.
   const envelopeId = target?.id != null ? String(target.id) : null;
 
-  // TEMP debug: when envelope id lookup misses, log the actual shape
-  // Documenso self-hosted is sending so we can add the right accessor.
-  // Removes after webhook is green end-to-end.
   if (!envelopeId) {
+    // Nothing to route to without an envelope id. Acknowledge so
+    // Documenso does not retry, but say which id fields were there so
+    // the accessor can be fixed from the deploy log. Only field NAMES
+    // and present/absent are logged, never a value: the body carries
+    // each recipient's signingUrl (a bearer link that signs as that
+    // person), names and emails.
     // eslint-disable-next-line no-console
-    console.log(
-      `[documenso webhook] DEBUG payload keys=[${Object.keys(payload).join(",")}] ` +
-        `dataKeys=[${payload.data ? Object.keys(payload.data as object).join(",") : "n/a"}] ` +
-        `bodyPreview=${rawBody.slice(0, 800)}`,
+    console.warn(
+      `[documenso webhook] ${describeEventForLog(event)} arrived without an envelope id, cannot route to a DB row. ` +
+        `idFields=[${describeIdFields(payload)}]`,
     );
+    if (!normalizeEvent(event)) {
+      return NextResponse.json({ received: true, handled: false, event });
+    }
+    return NextResponse.json({ received: true, handled: false, reason: "no envelope id" });
   }
 
-  // Always log for the audit trail — even events we don't route.
+  // Always log for the audit trail, even events we don't route.
   // eslint-disable-next-line no-console
   console.log(
-    `[documenso webhook] ${event} targetId=${envelopeId ?? "n/a"} recipient=${recipient?.email ?? "n/a"}`,
+    `[documenso webhook] ${event} targetId=${envelopeId} recipient=${recipient?.email ?? "n/a"}`,
   );
 
   const normalized = normalizeEvent(event);
   if (!normalized) {
     return NextResponse.json({ received: true, handled: false, event });
-  }
-
-  if (!envelopeId) {
-    // Nothing to route to without an envelope id — acknowledge so
-    // Documenso doesn't retry, but flag it.
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[documenso webhook] ${event} arrived without an envelope id — cannot route to a DB row.`,
-    );
-    return NextResponse.json({ received: true, handled: false, reason: "no envelope id" });
   }
 
   const now = new Date().toISOString();
@@ -1065,74 +1139,131 @@ export async function POST(request: Request) {
     });
   }
 
-  // 2. Look up an agreement row keyed to this envelope.
-  const [existingAgreement] = await db
+  // 2. Look up the agreement rows keyed to this envelope.
+  //
+  // Every row, not the first. A mutual NCNDA is one envelope with one
+  // agreements row per counterparty (sendNcndaForSignature), and this
+  // used to read .limit(1), so only one of them ever moved. It also
+  // never set signedAt, which is what /admin/agreements reads to decide
+  // what is still out, so a completed NCNDA stayed in the outstanding
+  // queue for good.
+  const envelopeAgreements = await db
     .select()
     .from(agreementsTable)
-    .where(eq(agreementsTable.documensoEnvelopeId, envelopeId))
-    .limit(1);
-  if (existingAgreement) {
-    const [moved] = advances(existingAgreement.signatureStatus, newStatus)
-      ? await db
-          .update(agreementsTable)
-          .set({
-            signatureStatus: newStatus,
-            signatureCompletedAt:
-              normalized === "completed"
-                ? now
-                : existingAgreement.signatureCompletedAt,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(agreementsTable.id, existingAgreement.id),
-              or(
-                isNull(agreementsTable.signatureStatus),
-                inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
+    .where(eq(agreementsTable.documensoEnvelopeId, envelopeId));
+  if (envelopeAgreements.length > 0) {
+    const completed = normalized === "completed";
+    // The time Documenso says the document completed, so a delivery it
+    // retried hours later does not date the signature to the retry.
+    const signedAt = completed ? completionTime(target?.completedAt, now) : null;
+
+    // Both guarded writes run in one transaction. Two deliveries of the
+    // same completion can overlap (a retry of a delivery whose answer
+    // Documenso did not see, or a replay). Outside a transaction
+    // each could see the other's half-done work as something left to
+    // change, and both would audit and notify. Inside one, the second
+    // delivery blocks on the row locks the first holds, and when it
+    // commits the guards re-check the committed rows and match nothing.
+    const { moved, filed } = await db.transaction(async (tx) => {
+      // Forward-only across the whole envelope, guarded on "anything
+      // earlier" exactly as for an invoice.
+      const moved = envelopeAgreements.some((a) => advances(a.signatureStatus, newStatus))
+        ? await tx
+            .update(agreementsTable)
+            .set({
+              signatureStatus: newStatus,
+              ...(completed ? { signatureCompletedAt: now } : {}),
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(agreementsTable.documensoEnvelopeId, envelopeId),
+                or(
+                  isNull(agreementsTable.signatureStatus),
+                  inArray(agreementsTable.signatureStatus, statusesBelow(newStatus)),
+                ),
               ),
-            ),
-          )
-          .returning({ id: agreementsTable.id })
-      : [];
-    if (!moved) {
+            )
+            .returning({ id: agreementsTable.id })
+        : [];
+
+      // File every completed row on the envelope that has no signedAt.
+      // Only where it is still empty, so a replay replaces nothing.
+      //
+      // A separate write, not part of the one above, because that one
+      // rightly skips a row already marked completed, and such a row can
+      // still lack a signedAt: before PR 341 a single recipient signing
+      // counted as completion, and FM signs an NCNDA first, so FM's own
+      // signature could mark a row completed while the counterparty had
+      // signed nothing. This event is the whole document (the recipient-
+      // level case returned earlier), which is what makes filing it safe.
+      const filed = completed
+        ? await tx
+            .update(agreementsTable)
+            .set({ signedAt, updatedAt: now })
+            .where(
+              and(
+                eq(agreementsTable.documensoEnvelopeId, envelopeId),
+                eq(agreementsTable.signatureStatus, "completed"),
+                isNull(agreementsTable.signedAt),
+              ),
+            )
+            .returning({ id: agreementsTable.id })
+        : [];
+
+      return { moved, filed };
+    });
+
+    const movedIds = new Set(moved.map((r) => r.id));
+    const changed = envelopeAgreements.filter(
+      (a) => movedIds.has(a.id) || filed.some((r) => r.id === a.id),
+    );
+    if (changed.length === 0) {
       return NextResponse.json({
         received: true,
         handled: true,
         duplicate: true,
         targetKind: "agreement",
-        targetId: existingAgreement.id,
-        status: existingAgreement.signatureStatus,
+        targetId: envelopeAgreements[0].id,
+        targetIds: envelopeAgreements.map((a) => a.id),
+        status: envelopeAgreements[0].signatureStatus,
       });
     }
 
-    await logAuditEvent({
-      actorUserId: null,
-      actorRoleSnapshot: "system",
-      action: auditVerbForEvent(normalized),
-      resourceKind: "agreement",
-      resourceId: existingAgreement.id,
-      before: {
-        signatureStatus: existingAgreement.signatureStatus,
-        signatureCompletedAt: existingAgreement.signatureCompletedAt,
-      },
-      after: {
-        signatureStatus: newStatus,
-        signatureCompletedAt:
-          normalized === "completed" ? now : existingAgreement.signatureCompletedAt,
-      },
-      reason: `Documenso ${event} — envelope ${envelopeId} on agreement ${existingAgreement.id}.`,
-    });
-
-    // Fanout: notify signer + admins on completion. Skipped for
-    // non-terminal events (viewed / sent / rejected) — those change
-    // the audit trail but don't warrant an inbox ping.
-    if (normalized === "completed") {
-      await fanoutSignatureCompletedNotifications({
-        agreementId: existingAgreement.id,
-        agreementType: existingAgreement.agreementType,
-        signerUserId: existingAgreement.userId,
-        envelopeId,
+    for (const row of changed) {
+      const statusMoved = movedIds.has(row.id);
+      await logAuditEvent({
+        actorUserId: null,
+        actorRoleSnapshot: "system",
+        action: auditVerbForEvent(normalized),
+        resourceKind: "agreement",
+        resourceId: row.id,
+        before: {
+          signatureStatus: row.signatureStatus,
+          signatureCompletedAt: row.signatureCompletedAt,
+          signedAt: row.signedAt,
+        },
+        after: {
+          signatureStatus: statusMoved ? newStatus : row.signatureStatus,
+          signatureCompletedAt:
+            statusMoved && completed ? now : row.signatureCompletedAt,
+          signedAt: row.signedAt ?? signedAt,
+        },
+        reason: `Documenso ${event} — envelope ${envelopeId} on agreement ${row.id}.`,
       });
+
+      // Fanout: notify signer + admins on completion, once per row this
+      // event filed. Skipped for non-terminal events (viewed / sent /
+      // rejected); those change the audit trail but don't warrant an
+      // inbox ping.
+      if (completed) {
+        await fanoutSignatureCompletedNotifications({
+          agreementId: row.id,
+          agreementType: row.agreementType,
+          signerUserId: row.userId,
+          envelopeId,
+        });
+      }
     }
 
     return NextResponse.json({
@@ -1140,7 +1271,8 @@ export async function POST(request: Request) {
       handled: true,
       event,
       targetKind: "agreement",
-      targetId: existingAgreement.id,
+      targetId: changed[0].id,
+      targetIds: changed.map((a) => a.id),
       status: newStatus,
     });
   }

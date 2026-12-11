@@ -16,7 +16,7 @@
  * Env vars this module reads:
  *   - DOCUMENSO_BASE_URL       — self-hosted URL, e.g., https://sign.afuturemodern.com
  *   - DOCUMENSO_API_KEY        — API key from Documenso admin, `api_...` format
- *   - DOCUMENSO_WEBHOOK_SECRET — HMAC secret for signature verification on inbound webhooks
+ *   - DOCUMENSO_WEBHOOK_SECRET — shared secret Documenso sends in a header on inbound webhooks
  *
  * Consumers import specific functions rather than the raw fetch
  * helper — the wrapper narrows the API surface to what FM actually
@@ -561,33 +561,30 @@ export async function getEnvelope(
 // ────────────────────────────────────────────────────────────────
 
 /**
- * Verify a Documenso webhook signature using the configured
- * DOCUMENSO_WEBHOOK_SECRET. Returns true if the signature is valid.
+ * Check the shared secret on an inbound Documenso webhook against the
+ * configured DOCUMENSO_WEBHOOK_SECRET. Returns true only on a match.
  *
- * Documenso signs webhook payloads with HMAC-SHA256 over the raw
- * request body, delivered in the `X-Documenso-Signature` header.
- * Fails closed if the secret isn't configured.
+ * This is not a signature. Self-hosted Documenso sends the webhook
+ * secret itself, verbatim, in a header (X-Documenso-Secret; see the
+ * route), and nothing covers the body: there is no HMAC and no
+ * timestamp, so there is no replay window to enforce either. Anyone
+ * holding the secret can post any body, which is why the secret must
+ * never be logged, not even a prefix or a hash of it.
  *
- * Uses timing-safe comparison to prevent timing attacks.
+ * Fails closed if the secret is not configured or the header is
+ * missing. Both sides are hashed to a fixed 32 bytes before the
+ * constant-time compare, so a wrong guess costs the same time whatever
+ * its length and the response does not reveal the secret's length.
  */
 export async function verifyWebhookSignature(
-  rawBody: string,
-  signatureHeader: string | null,
+  secretHeader: string | null,
 ): Promise<boolean> {
-  // rawBody kept in signature for backwards compatibility with the
-  // original HMAC-based verification. Self-hosted Documenso as of
-  // 2026-08 uses a simpler auth model: the raw shared secret is sent
-  // in the X-Documenso-Secret header (see webhook route.ts), and we
-  // compare it directly to DOCUMENSO_WEBHOOK_SECRET. No HMAC.
-  void rawBody;
   const secret = process.env.DOCUMENSO_WEBHOOK_SECRET;
-  if (!secret || !signatureHeader) return false;
+  if (!secret || !secretHeader) return false;
 
-  const { timingSafeEqual } = await import("crypto");
-  const expectedBuf = Buffer.from(secret);
-  const actualBuf = Buffer.from(signatureHeader);
-  if (expectedBuf.length !== actualBuf.length) return false;
-  return timingSafeEqual(expectedBuf, actualBuf);
+  const { createHash, timingSafeEqual } = await import("crypto");
+  const digest = (v: string) => createHash("sha256").update(v, "utf8").digest();
+  return timingSafeEqual(digest(secret), digest(secretHeader));
 }
 
 // ────────────────────────────────────────────────────────────────

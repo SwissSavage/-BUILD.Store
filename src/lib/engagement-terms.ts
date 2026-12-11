@@ -159,3 +159,155 @@ export function editedRateProblem(input: {
   }
   return null;
 }
+
+/**
+ * The Builder a set of terms is addressed to, or null when nobody can
+ * say.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-11)
+ *
+ * The decision used to be gated on being on the engagement's roster,
+ * and the terms row did not say whose they were. A direct engagement
+ * starts with one Builder, but the roster moves: an admin can add a
+ * member, and a replacement is added beside the person benched. From
+ * then on any of them could accept or decline terms composed for
+ * somebody else, committing that person's hours at that person's rate.
+ *
+ * Rows written since drizzle/0068 name the Builder. A row from before
+ * it that the migration could not attribute falls back to the same
+ * rule the migration used: a roster of exactly one is that person.
+ * Applied when it is read rather than only once, so the admin has a
+ * way to resolve one: leave only the right Builder on the engagement.
+ * Anything else has no addressee, and nobody may decide it.
+ * ─────────────────────────────────────────────────────────────
+ */
+export function termsAddressee(
+  terms: { talentUserId: string | null },
+  assignedMemberIds: readonly string[],
+): string | null {
+  if (terms.talentUserId) return terms.talentUserId;
+  return assignedMemberIds.length === 1 ? assignedMemberIds[0] : null;
+}
+
+/**
+ * Why this person may not accept or decline these terms, or null when
+ * they may.
+ *
+ * The control and its guard are one function, called twice:
+ * decideEngagementTerms refuses with this message, and the review page
+ * shows the Accept and Decline buttons only when it is null. Still on
+ * the roster as well as named, so taking a Builder off an engagement
+ * takes the decision with them.
+ */
+export function termsDecisionRefusal(
+  userId: string,
+  terms: { talentUserId: string | null },
+  assignedMemberIds: readonly string[],
+): string | null {
+  if (!assignedMemberIds.includes(userId)) return "These terms are not addressed to you.";
+  const addressee = termsAddressee(terms, assignedMemberIds);
+  if (addressee === null) {
+    return "These terms do not name the Builder they are for, and more than one Builder is on this engagement, so nobody can accept them yet. An admin can fix it by leaving only that Builder on the engagement.";
+  }
+  if (addressee !== userId) return "These terms are not addressed to you.";
+  return null;
+}
+
+/** Who is reading the engagement panel, as far as its numbers go. */
+export type EngagementPanelViewer = "admin" | "talent" | "teammate" | "other";
+
+export interface EngagementPanelView {
+  viewer: EngagementPanelViewer;
+  /** What the client pays. Admins only. */
+  showClientRate: boolean;
+  /** The caption under the Builder's pay, or null when this reader is not shown the pay. */
+  payCaption: string | null;
+  /** Said to somebody else on the engagement in place of the pay. */
+  teammateNote: string | null;
+  /** The line about a pending amendment, and the label of its link to the review screen when this reader gets one. */
+  amendment: { text: string; linkLabel: string | null } | null;
+}
+
+/**
+ * What the engagement panel shows this reader.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-11)
+ *
+ * The panel used to pick its reader by roster membership, so after a
+ * second Builder was added to an engagement both were told amended
+ * terms were "waiting on you", both were sent to the review screen,
+ * and both saw the addressed Builder's pay captioned "Paid to you".
+ * Only one of them could act, by termsDecisionRefusal, and the other
+ * was being shown somebody else's pay.
+ *
+ * So the panel decides by the same check the decision does: the
+ * reader is the Builder only when termsDecisionRefusal lets them
+ * decide these terms. Anyone else on the roster is told the terms are
+ * with another Builder and is not shown the amount. Under-exposed on
+ * purpose: another Builder's pay is not theirs to see.
+ *
+ * `terms` is the latest version on the engagement, pending or not:
+ * every version is addressed to the same Builder (updateEngagement),
+ * and the pay on the project is theirs.
+ * ─────────────────────────────────────────────────────────────
+ */
+export function engagementPanelView(input: {
+  userId: string | null;
+  isAdmin: boolean;
+  assignedMemberIds: readonly string[];
+  terms: { talentUserId: string | null } | null;
+  amendmentPending: boolean;
+}): EngagementPanelView {
+  const { userId, isAdmin, assignedMemberIds, amendmentPending } = input;
+  if (isAdmin) {
+    return {
+      viewer: "admin",
+      showClientRate: true,
+      payCaption: "Builder is paid",
+      teammateNote: null,
+      amendment: amendmentPending
+        ? {
+            text: "An amendment is waiting on the Builder. These are the terms in force until they accept it.",
+            linkLabel: "See what the Builder sees",
+          }
+        : null,
+    };
+  }
+  if (!userId || !assignedMemberIds.includes(userId)) {
+    return { viewer: "other", showClientRate: false, payCaption: null, teammateNote: null, amendment: null };
+  }
+  const terms = input.terms ?? { talentUserId: null };
+  if (termsDecisionRefusal(userId, terms, assignedMemberIds) === null) {
+    return {
+      viewer: "talent",
+      showClientRate: false,
+      payCaption: "Paid to you",
+      teammateNote: null,
+      amendment: amendmentPending
+        ? {
+            text: "Amended terms are waiting on you. These are the terms in force until you accept them.",
+            linkLabel: "Review the change",
+          }
+        : null,
+    };
+  }
+  const named = termsAddressee(terms, assignedMemberIds) !== null;
+  return {
+    viewer: "teammate",
+    showClientRate: false,
+    payCaption: null,
+    teammateNote: named
+      ? "These terms are with another Builder on this engagement. Their pay is not shown here."
+      : "These terms do not say yet which Builder on this engagement they are for, so the pay is not shown here. An admin can settle it.",
+    amendment: amendmentPending
+      ? {
+          text: named
+            ? "Amended terms are with another Builder on this engagement. These are the terms in force until they answer."
+            : "Amended terms are waiting, but they do not say yet which Builder they are for. These are the terms in force until an admin settles it.",
+          linkLabel: null,
+        }
+      : null,
+  };
+}

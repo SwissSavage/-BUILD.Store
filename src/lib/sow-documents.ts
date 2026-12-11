@@ -31,6 +31,7 @@ import {
 } from "@/lib/documenso";
 import {
   statusesBelow,
+  VERSION_STATUS_RANK,
   versionStatusesBelow,
   versionStatusFor,
   type VersionSignatureStatus,
@@ -147,7 +148,7 @@ export async function recordInboxDocument(input: {
   next: SignatureStatus;
   event: string;
   now: string;
-}): Promise<void> {
+}): Promise<{ attachedSowVersionId: string | null }> {
   const { documensoId, target, next, event, now } = input;
   const title = typeof target?.title === "string" && target.title ? target.title : null;
   const recipients = recipientsOf(target);
@@ -156,7 +157,10 @@ export async function recordInboxDocument(input: {
     below.map((s) => sql`${s}`),
     sql`, `,
   )})`;
-  await db
+  // The conflict path waits on an attach that is writing this row, and
+  // then sees its version id. The webhook hands the event to that
+  // version, so an event racing an attach is never left in the inbox.
+  const [row] = await db
     .insert(documensoInbox)
     .values({
       documensoId,
@@ -179,7 +183,9 @@ export async function recordInboxDocument(input: {
         recipients: sql`case when ${advancing} and jsonb_array_length(excluded.recipients) > 0 then excluded.recipients else ${documensoInbox.recipients} end`,
         completedAt: sql`coalesce(${documensoInbox.completedAt}, excluded.completed_at)`,
       },
-    });
+    })
+    .returning({ attachedSowVersionId: documensoInbox.attachedSowVersionId });
+  return { attachedSowVersionId: row?.attachedSowVersionId ?? null };
 }
 
 /** Most a signed SOW may weigh. Documenso's own upload cap is lower. */
@@ -243,30 +249,31 @@ export async function storeSignedCopy(
   return { stored: false, error: got.error };
 }
 
-/**
- * Apply a webhook event to the SOW version holding this document.
- * Returns whether the row moved; a replay or a late event does not.
- */
-export async function trackSowVersion(input: {
-  versionId: string;
-  next: SignatureStatus;
-  target: DocumensoEnvelope | undefined;
-  /** Recipients from a fresh read, when the payload carried none. */
-  fetchedRecipients?: SowRecipient[];
-  now: string;
-}): Promise<VersionSignatureStatus | null> {
-  const { versionId, next, target, now } = input;
-  const status = versionStatusFor(next);
-  const fromPayload = recipientsOf(target);
-  const recipients = fromPayload.length > 0 ? fromPayload : (input.fetchedRecipients ?? []);
+type Executor = Pick<typeof db, "update">;
 
+/**
+ * Move a SOW version forward to `status`, with the recipients and
+ * completion time that came with it. Forward only: a replay or a late
+ * event matches no row. Returns the status when the row moved.
+ */
+export async function advanceSowVersion(
+  ex: Executor,
+  input: {
+    versionId: string;
+    status: VersionSignatureStatus;
+    recipients: SowRecipient[];
+    completedAt: string | null | undefined;
+    now: string;
+  },
+): Promise<VersionSignatureStatus | null> {
+  const { versionId, status, recipients, now } = input;
   const set: Partial<typeof sowVersions.$inferInsert> = { signatureStatus: status };
   if (recipients.length > 0) set.recipients = recipients;
   if (status === "signed") {
-    set.signedAt = target?.completedAt ?? now;
+    set.signedAt = input.completedAt ?? now;
     set.countersignedAt = countersignedAt(recipients, now);
   }
-  const [moved] = await db
+  const [moved] = await ex
     .update(sowVersions)
     .set({
       ...set,
@@ -280,4 +287,61 @@ export async function trackSowVersion(input: {
     )
     .returning({ id: sowVersions.id });
   return moved ? status : null;
+}
+
+/** Whether `next` is further along than `current`. */
+export function versionAhead(
+  next: VersionSignatureStatus,
+  current: VersionSignatureStatus,
+): boolean {
+  return VERSION_STATUS_RANK[next] > VERSION_STATUS_RANK[current];
+}
+
+/**
+ * Apply a webhook event to the SOW version holding this document.
+ * Returns whether the row moved; a replay or a late event does not.
+ */
+export async function trackSowVersion(input: {
+  versionId: string;
+  next: SignatureStatus;
+  target: DocumensoEnvelope | undefined;
+  /** Recipients from a fresh read, when the payload carried none. */
+  fetchedRecipients?: SowRecipient[];
+  now: string;
+}): Promise<VersionSignatureStatus | null> {
+  const fromPayload = recipientsOf(input.target);
+  return advanceSowVersion(db, {
+    versionId: input.versionId,
+    status: versionStatusFor(input.next),
+    recipients: fromPayload.length > 0 ? fromPayload : (input.fetchedRecipients ?? []),
+    completedAt: input.target?.completedAt,
+    now: input.now,
+  });
+}
+
+/**
+ * Fill in the signers and the countersignature on an executed version
+ * that does not have them, for a completion whose recipients could not
+ * be read at the time (PR 352 review). A countersignature already on
+ * the record is never moved.
+ */
+export async function fillInCountersignature(
+  versionId: string,
+  recipients: SowRecipient[],
+  now: string,
+): Promise<boolean> {
+  if (recipients.length === 0) return false;
+  const at = countersignedAt(recipients, now);
+  const [row] = await db
+    .update(sowVersions)
+    .set({ recipients, ...(at ? { countersignedAt: at } : {}) })
+    .where(
+      and(
+        eq(sowVersions.id, versionId),
+        eq(sowVersions.signatureStatus, "signed"),
+        isNull(sowVersions.countersignedAt),
+      ),
+    )
+    .returning({ id: sowVersions.id });
+  return Boolean(row && at);
 }

@@ -64,6 +64,9 @@ const documenso = new Map<string, Doc>();
 let downloadFails: string | null = null;
 /** When set, Documenso cannot be read at all. */
 let documensoDown = false;
+/** Runs after getDocument has taken its snapshot and before the caller
+ *  hears back: the window between reading Documenso and writing. */
+let afterRead: (() => Promise<void>) | null = null;
 let admin: Record<string, unknown>;
 
 type Actions = typeof import("@/lib/sow-actions");
@@ -93,7 +96,11 @@ before(async () => {
         if (!doc) {
           throw new realDocumenso.DocumensoError("Document not found", 404, null);
         }
-        return doc;
+        const snapshot = structuredClone(doc);
+        const hook = afterRead;
+        afterRead = null;
+        if (hook) await hook();
+        return snapshot;
       },
       downloadSignedDocument: async (documentId: string | number) => {
         if (downloadFails) {
@@ -147,6 +154,7 @@ after(async () => {
 beforeEach(() => {
   downloadFails = null;
   documensoDown = false;
+  afterRead = null;
 });
 
 // ── fixtures ─────────────────────────────────────────────────────
@@ -577,4 +585,132 @@ test("an inbox document that is not a SOW can be set aside", async () => {
   assert.equal(row.dismissed_by_user_id, admin.id);
   const open = await readers.getOpenInboxDocuments();
   assert.ok(!open.some((r) => r.documensoId === d));
+});
+
+// ── PR 352 review (yogabayusavira, 2026-12-11) ────────────────────
+test("#352 review: a completion landing between the attach's Documenso read and its write is not lost", async () => {
+  const projectId = await contract();
+  const d = inDocumenso();
+  // The attach reads the document while it is still out for signature.
+  // Before it writes, both sign and Documenso reports completion. No
+  // version exists yet, so the webhook can only record it in the inbox.
+  afterRead = async () => {
+    complete(d, [client(true), owner(true)]);
+    const r = await webhook("DOCUMENT_COMPLETED", d);
+    assert.equal(r.targetKind, "documenso_inbox");
+  };
+  const r = await actions.attachSowDocument(attachForm(projectId, { documensoRef: d }));
+  assert.equal(r.ok, true, r.message);
+
+  const [v] = await versions(projectId);
+  assert.equal(v.signature_status, "signed", "the SOW stayed marked sent after it was completed");
+  assert.ok(v.signed_at);
+  assert.ok(v.countersigned_at, "the countersignature was lost");
+  assert.ok(v.pdf_base64, "the signed copy was not kept");
+  assert.equal((await inboxRow(d)).attached_sow_version_id, v.id);
+});
+
+test("#352 review: a completion arriving after the attach commits goes to the version", async () => {
+  const projectId = await contract();
+  const d = inDocumenso();
+  await webhook("DOCUMENT_SENT", d);
+  await actions.attachSowDocument(attachForm(projectId, { documensoId: d }));
+  complete(d, [client(true), owner(true)]);
+  const r = await webhook("DOCUMENT_COMPLETED", d);
+  assert.equal(r.targetKind, "sow_version");
+  const [v] = await versions(projectId);
+  assert.equal(v.signature_status, "signed");
+});
+
+test("#352 review: a completion whose signers could not be read is filled in by a replay", async () => {
+  const projectId = await contract();
+  const d = inDocumenso();
+  await actions.attachSowDocument(attachForm(projectId, { documensoRef: d }));
+  complete(d, [client(true), owner(true)]);
+
+  // No recipients in the payload, and Documenso cannot be read.
+  documensoDown = true;
+  await webhook("DOCUMENT_COMPLETED", d, { recipients: undefined });
+  let [v] = await versions(projectId);
+  assert.equal(v.signature_status, "signed");
+  assert.equal(v.countersigned_at, null);
+
+  // Documenso redelivers; the payload still carries no recipients.
+  documensoDown = false;
+  await webhook("DOCUMENT_COMPLETED", d, { recipients: undefined });
+  [v] = await versions(projectId);
+  assert.ok(v.countersigned_at, "a replay could not fill in the countersignature");
+  assert.equal(v.recipients.length, 2);
+});
+
+test("#352 review: an admin can check the signers with Documenso again", async () => {
+  const projectId = await contract();
+  const d = inDocumenso();
+  await actions.attachSowDocument(attachForm(projectId, { documensoRef: d }));
+  complete(d, [client(true), owner(true)]);
+  documensoDown = true;
+  await webhook("DOCUMENT_COMPLETED", d, { recipients: undefined });
+  documensoDown = false;
+  let [v] = await versions(projectId);
+  assert.equal(v.countersigned_at, null);
+
+  const f = new FormData();
+  f.set("versionId", v.id);
+  documensoDown = true;
+  const down = await actions.refreshSowFromDocumenso(f);
+  assert.equal(down.ok, false);
+  assert.match(down.message, /Could not read the document from Documenso/);
+  documensoDown = false;
+  const r = await actions.refreshSowFromDocumenso(f);
+  assert.equal(r.ok, true);
+  assert.match(r.message, /countersignature filled in/);
+  [v] = await versions(projectId);
+  assert.ok(v.countersigned_at, "checking again did not fill in the countersignature");
+  assert.equal(new Date(v.countersigned_at).toISOString(), "2026-12-11T16:00:00.000Z");
+});
+
+test("#352 review: a completion that missed the version while an attach was committing is handed to it", async () => {
+  const projectId = await contract();
+  const d = inDocumenso();
+  await webhook("DOCUMENT_SENT", d);
+
+  // An attach is mid-transaction: it holds the inbox row and has written
+  // the version, not yet committed. The completion arrives now, finds no
+  // committed version, and waits on the inbox row.
+  const attach = await pool.connect();
+  let completion: Promise<Record<string, unknown>> | null = null;
+  let versionId = "";
+  try {
+    await attach.query("BEGIN");
+    await attach.query(`SELECT 1 FROM documenso_inbox WHERE documenso_id = $1 FOR UPDATE`, [d]);
+    const sowId = id("sow");
+    versionId = id("sowv");
+    await attach.query(
+      `INSERT INTO sows (id, project_id, current_version_id, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
+      [sowId, projectId, versionId],
+    );
+    await attach.query(
+      `INSERT INTO sow_versions (id, sow_id, version_number, origin, documenso_id, signature_status, created_at)
+       VALUES ($1, $2, 1, 'imported', $3, 'sent', now())`,
+      [versionId, sowId, d],
+    );
+    await attach.query(
+      `UPDATE documenso_inbox SET attached_sow_version_id = $1, attached_at = now() WHERE documenso_id = $2`,
+      [versionId, d],
+    );
+
+    complete(d, [client(true), owner(true)]);
+    completion = webhook("DOCUMENT_COMPLETED", d);
+    await waitForLockWait("the completion to wait on the inbox row");
+    await attach.query("COMMIT");
+  } finally {
+    attach.release();
+  }
+
+  const r = await completion!;
+  assert.equal(r.targetKind, "sow_version", "the completion stayed in the inbox");
+  const [v] = await versions(projectId);
+  assert.equal(v.signature_status, "signed");
+  assert.ok(v.countersigned_at);
+  assert.ok(v.pdf_base64);
 });

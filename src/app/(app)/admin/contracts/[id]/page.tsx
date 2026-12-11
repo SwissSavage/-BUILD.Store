@@ -68,6 +68,7 @@ import { StatusPill, type StatusTone } from "@/components/StatusPill";
 import { AttachSowForm } from "@/components/AttachSowForm";
 import { getOpenInboxDocuments, getSowVersionsForProject, type SowVersionRow } from "@/lib/readers/sows";
 import { refetchSowSignedCopy } from "@/lib/sow-actions";
+import { SowRefreshButton } from "@/components/SowRefreshButton";
 import { accountOwnerEmail } from "@/lib/sow-documents";
 
 export const dynamic = "force-dynamic";
@@ -122,17 +123,28 @@ function SowStage({
       {current && (
         <div className="space-y-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <StatusPill tone={SOW_STATUS[current.signatureStatus].tone}>
-              {SOW_STATUS[current.signatureStatus].word}
-            </StatusPill>
+            {/* "Executed" needs the countersignature too. A completed
+                document without it says what is missing instead. */}
+            {ownerMissing ? (
+              <StatusPill tone="bad">
+                {current.recipients.length === 0
+                  ? "Completed, signers unknown"
+                  : "Completed, not countersigned"}
+              </StatusPill>
+            ) : (
+              <StatusPill tone={SOW_STATUS[current.signatureStatus].tone}>
+                {SOW_STATUS[current.signatureStatus].word}
+              </StatusPill>
+            )}
             {current.signedAt && (
               <span className="text-ink-muted">Completed {shortDate(current.signedAt)}</span>
             )}
           </div>
           {ownerMissing && (
             <p className="rounded-lg border border-[var(--fm-red-text)]/40 px-3 py-2 text-ink">
-              Documenso reports it completed, but the account owner ({owner}) is not
-              among the signers. It is not executed until FM countersigns.
+              {current.recipients.length === 0
+                ? "Documenso reports it completed, but who signed could not be read. Check with Documenso again to fill it in."
+                : `Documenso reports it completed, but the account owner (${owner}) is not among the signers. It is not executed until FM countersigns.`}
             </p>
           )}
           {current.recipients.length > 0 && (
@@ -175,6 +187,10 @@ function SowStage({
                 </button>
               </form>
             ))}
+          {/* For an event that never arrived, or arrived without what it
+              needed: reads the document and brings this version up to
+              it, forward only (PR 352 review). */}
+          {!executed && <SowRefreshButton versionId={current.id} />}
           {earlier.length > 0 && (
             <details className="text-ink-muted">
               <summary className="cursor-pointer">

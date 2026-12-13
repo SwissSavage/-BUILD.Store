@@ -162,9 +162,9 @@ the same fact decision 1 is about, from the other side.
 **Decided: correct them.** Each affected contract should show the
 held-back amount matching all hours billed, not one hour.
 
-Produce the list first — nobody can see production from a sandbox, and
-the correcting entries should be written against a known set with an
-audit entry each, not swept.
+Post the list first. Correcting entries against live money gets looked
+at before it happens, not after, and each correction carries its own
+audit entry rather than being swept in a batch.
 
 ## 4. The bonus paid twice
 

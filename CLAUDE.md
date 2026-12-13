@@ -155,6 +155,24 @@ matches the latest commit before assuming the code is wrong.
   looks identical to "nothing has happened yet."
 - **Money paths:** advisory locks for the $BUILD supply cap, guarded
   updates (`WHERE ... IS NULL` + `.returning()`) for idempotency.
+- **The decisions are in the file headers, and they bind.** Most files
+  on the money and review paths open with a long comment naming what
+  was decided, why, and usually the words Jamar used. That header is
+  not commentary on the code; it is the record of a decision the code
+  implements. A change that contradicts one is a decision to reverse
+  something, and it gets raised before it gets shipped, not discovered
+  in review.
+  **Read `docs/decisions-money-and-reviews.md` before touching
+  settlement, bonus reconciliation, disposition or reviews.** It
+  collects those headers in one place and separates three things that
+  look identical from inside the code: what is settled, what is
+  deliberately left per-contract, and what genuinely nobody has decided.
+  Treating a deliberate open question as a gap to fill is the most
+  common way work here gets redone.
+  The density is highest in `bonus-reconciliation.ts`,
+  `disposition-actions.ts`, `engagement-roles.ts`, `review-slots.ts`
+  and `writers/reserve-pool.ts`. If you are reading one of those and
+  skipped the header, you are reading it wrong.
 - **A destructive control and its guard are one function, called
   twice.** `deleteMember` and the delete panel on
   `/admin/members/[id]` both call `getMemberFootprint`. Not two lists

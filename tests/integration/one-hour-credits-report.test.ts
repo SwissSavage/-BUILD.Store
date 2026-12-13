@@ -180,7 +180,7 @@ async function runReport() {
 
 const mineOnly = <T extends { title: string }>(xs: T[]) => xs.filter((x) => x.title.includes(`[${run}]`));
 
-test("the report lists one-hour holds, refuses what it cannot compute, lists old releases, and skips the rest", async () => {
+test("the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest", async () => {
   // 1. One-hour credit, two paid invoices, nothing released yet.
   const a = await contract("Held at one hour");
   const ra = await perHour(a);
@@ -194,7 +194,7 @@ test("the report lists one-hour holds, refuses what it cannot compute, lists old
   await paidInvoice(b, [{ id: id("li"), description: "Ozy Design Services $65/hr", amount: "2600.00" }], 2600);
   await ledger(b, { amount: await perHour(b), direction: "credit", credit: "invoice_collection" });
 
-  // 3. Released through graduated release before 0066.
+  // 3. Released through graduated release: finished, not listed.
   const c = await contract("Released on one hour");
   const rc = await perHour(c);
   await paidInvoice(c, [hours(40)], 40 * 59);
@@ -209,6 +209,13 @@ test("the report lists one-hour holds, refuses what it cannot compute, lists old
   const dInv = await paidInvoice(d, [hours(10)], 590);
   await ledger(d, { amount: (await perHour(d)) * 10, direction: "credit", credit: "invoice_collection", source: dInv.id, at: new Date().toISOString() });
 
+  // 3b. Decided on the settle page and never put through graduated
+  // release: also finished, also not listed.
+  const c2 = await contract("Decided on one hour");
+  await paidInvoice(c2, [hours(40)], 40 * 59);
+  await ledger(c2, { amount: await perHour(c2), direction: "credit", credit: "invoice_collection" });
+  await pool.query(`UPDATE projects SET bonus_decision = 'reconciled', bonus_decided_at = $2 WHERE id = $1`, [c2, OLD]);
+
   // 5. Fixed contract: credited once per project by design. Not listed.
   // Given a bonus, so it is the basis, not a null bonus, that keeps it off.
   const e = await contract("Fixed contract", "fixed");
@@ -217,7 +224,6 @@ test("the report lists one-hour holds, refuses what it cannot compute, lists old
 
   const r = await runReport();
   assert.equal(r.readOnly, true);
-  assert.ok(r.oldRuleCutoff, "0066 is applied to the test database");
 
   const holds = mineOnly(r.holdCorrections);
   assert.deepEqual(holds.map((h) => h.title).sort(), [`Free text, one hour [${run}]`, `Held at one hour [${run}]`].sort());
@@ -250,19 +256,12 @@ test("the report lists one-hour holds, refuses what it cannot compute, lists old
   assert.equal(s2.timesheetHours, 32);
   assert.match(s2.timesheetNote ?? "", /bill 40 hours, but the latest issued timesheet records 32/);
 
-  const released = mineOnly(r.paidOnOneHour);
-  assert.equal(released.length, 1);
-  assert.equal(released[0].contractId, c);
-  assert.equal(released[0].paidToBuilderCents, 1200);
-  assert.equal(released[0].paidHours, 40);
-  assert.equal(released[0].sameScoresAtHoursCents, 1200 * 40);
-  assert.equal(released[0].differenceCents, 1200 * 39);
-
   const text = report.render(r);
   assert.match(text, /Read-only: nothing was written/);
   assert.match(text, /Held at one hour/);
   assert.match(text, /Cannot compute yet/);
-  assert.doesNotMatch(text, /Per invoice already|Fixed contract/);
+  assert.doesNotMatch(text, /Per invoice already|Fixed contract|Released on one hour|Decided on one hour/);
+  assert.doesNotMatch(text, /difference|owed/i, "a released bonus is finished; nothing frames it as owed");
   assert.doesNotMatch(text, /—/, "no em-dashes in copy Jamar reads");
 });
 

@@ -18,25 +18,18 @@
  * against a known set with an audit entry each, not swept."
  *
  * So this writes nothing. It runs inside a READ ONLY transaction, which
- * Postgres enforces, and rolls it back. It prints two lists:
+ * Postgres enforces, and rolls it back. It lists the hourly contracts
+ * still carrying the one-hour credit (invoice_collection, no source
+ * invoice) whose bonus has not gone out. For each: the old credit, the
+ * hours on every paid client invoice (the same rule the app now uses,
+ * collection-math.ts), the timesheet beside them, the correct held
+ * amount, and the entries a correction would write. Or the reason it
+ * cannot be computed yet.
  *
- *   1. Hold corrections. Hourly contracts still carrying the one-hour
- *      credit (invoice_collection, no source invoice) whose bonus has
- *      not been paid out. For each: the old credit, the hours on every
- *      paid client invoice (the same rule the app now uses,
- *      collection-math.ts), the timesheet beside them, the correct
- *      held amount, and the entries a correction would write. Or the
- *      reason it cannot be computed yet.
- *
- *   2. Bonuses already paid on one hour. Contracts whose bonus was
- *      released before 0066, with what was paid and what the same
- *      scores come to on the hours the client paid for. Whether FM
- *      pays the difference is an open question for Jamar (question 8),
- *      so this proposes nothing for them.
- *
- * "Before 0066" is read from _platform_migrations, when this database
- * applied 0066_reserve_credit_per_invoice.sql. If it has not been
- * applied, every release counts as old-rule.
+ * A contract whose bonus has already been released or decided is left
+ * out. Nothing is paid on top of a released bonus. Jamar, 2026-12-13:
+ * "No one is owed a bonus." A bonus is earned through the reviews, not
+ * a debt, so a released one is finished.
  * ─────────────────────────────────────────────────────────────
  *
  * Read-only. Safe to run against production. Run it from a checkout,
@@ -87,20 +80,6 @@ interface HoldCorrection {
   cannotCompute: string | null;
 }
 
-interface PaidOnOneHour {
-  contractId: string;
-  title: string;
-  builder: string | null;
-  path: string;
-  releasedAt: string | null;
-  perHourBonus: string;
-  paidToBuilderCents: Money;
-  paidHours: number | null;
-  sameScoresAtHoursCents: Money | null;
-  differenceCents: Money | null;
-  cannotCompute: string | null;
-}
-
 const cents = (v: string | number | null | undefined): Money =>
   Math.round((Number(v ?? 0) || 0) * 100);
 const usd = (c: Money | null): string =>
@@ -129,16 +108,9 @@ async function main(): Promise<void> {
 }
 
 export async function build(db: PoolClient) {
-  const cutoffRow = await db.query(
-    `SELECT applied_at FROM _platform_migrations WHERE filename = '0066_reserve_credit_per_invoice.sql'`,
-  ).catch(() => ({ rows: [] as { applied_at: string }[] }));
-  const cutoff: string | null = cutoffRow.rows[0]?.applied_at
-    ? new Date(cutoffRow.rows[0].applied_at).toISOString()
-    : null;
-
   const contracts = await db.query(`
     SELECT p.id, p.title, p.talent_bonus_amount, p.assigned_member_ids,
-           p.bonus_decision, p.bonus_decided_at, p.bonus_earned_amount
+           p.bonus_decision
       FROM projects p
      WHERE p.engagement_basis = 'hourly'
        AND COALESCE(p.talent_bonus_amount, 0) > 0
@@ -152,7 +124,6 @@ export async function build(db: PoolClient) {
   );
 
   const holds: HoldCorrection[] = [];
-  const paid: PaidOnOneHour[] = [];
 
   for (const p of contracts.rows) {
     const ledger = (
@@ -168,15 +139,13 @@ export async function build(db: PoolClient) {
     );
 
     // A release with no date predates the columns that record it.
-    const isOld = (at: string | null) => !cutoff || at === null || new Date(at) < new Date(cutoff);
-    const releaseDebits = ledger.filter(
-      (r) => r.direction === "debit" && (r.debit_reason === "bonus_release" || r.debit_reason === "peer_coverage"),
-    );
-    const graduatedOld = releaseDebits.filter((r) => isOld(new Date(r.created_at).toISOString()));
-    const decidedOld =
-      p.bonus_decision && p.bonus_decision !== "pending" && isOld(p.bonus_decided_at ? new Date(p.bonus_decided_at).toISOString() : null);
-
-    if (legacy.length === 0 && graduatedOld.length === 0 && !decidedOld) continue;
+    // The bonus has gone out, by graduated release or by decision:
+    // finished, and not on this list.
+    const released =
+      ledger.some(
+        (r) => r.direction === "debit" && (r.debit_reason === "bonus_release" || r.debit_reason === "peer_coverage"),
+      ) || (p.bonus_decision && p.bonus_decision !== "pending");
+    if (legacy.length === 0 || released) continue;
 
     const members: string[] = (p.assigned_member_ids ?? []).filter(Boolean);
     const builder = members.length === 1 ? members[0] : null;
@@ -230,35 +199,6 @@ export async function build(db: PoolClient) {
     const perHour = cents(p.talent_bonus_amount);
     const builderName = builder ? names.get(builder) ?? builder : null;
 
-    if (graduatedOld.length > 0 || decidedOld) {
-      const paidToBuilder =
-        graduatedOld.length > 0
-          ? graduatedOld
-              .filter((r) => r.recipient_id === builder)
-              .reduce((s, r) => s + Math.abs(cents(r.amount)), 0)
-          : cents(p.bonus_earned_amount);
-      const same = paidHours !== null ? Math.round(paidToBuilder * paidHours) : null;
-      paid.push({
-        contractId: p.id,
-        title: p.title,
-        builder: builderName,
-        path: graduatedOld.length > 0 ? "graduated release (/admin/reserve)" : `bonus decision (${p.bonus_decision})`,
-        releasedAt:
-          graduatedOld.length > 0
-            ? new Date(graduatedOld[0].created_at).toISOString()
-            : p.bonus_decided_at
-              ? new Date(p.bonus_decided_at).toISOString()
-              : null,
-        perHourBonus: (perHour / 100).toFixed(2),
-        paidToBuilderCents: paidToBuilder,
-        paidHours,
-        sameScoresAtHoursCents: same,
-        differenceCents: same !== null ? same - paidToBuilder : null,
-        cannotCompute: paidHours === null ? wholeReason : null,
-      });
-      continue;
-    }
-
     // Hold correction: the bonus has not been paid out.
     const invoices: InvoiceHours[] = invRows.map((r) => {
       const credited = ledger.find(
@@ -302,9 +242,7 @@ export async function build(db: PoolClient) {
   return {
     generatedAt: new Date().toISOString(),
     readOnly: true,
-    oldRuleCutoff: cutoff,
     holdCorrections: holds,
-    paidOnOneHour: paid,
   };
 }
 
@@ -313,17 +251,11 @@ export function render(r: Awaited<ReturnType<typeof build>>): string {
   out.push(`# Hourly contracts credited at one hour`);
   out.push("");
   out.push(`Generated ${r.generatedAt}. Read-only: nothing was written.`);
-  out.push(
-    r.oldRuleCutoff
-      ? `Old rule: anything released before 0066 was applied here, ${r.oldRuleCutoff}.`
-      : `0066 has not been applied to this database, so every release so far used the old rule.`,
-  );
   out.push("");
-
-  out.push(`## 1. Hold corrections (${r.holdCorrections.length})`);
+  out.push(`## Reserves still held at one hour (${r.holdCorrections.length})`);
   out.push("");
   out.push(
-    "Bonus not paid out yet. A correction would credit each paid invoice for its own hours, keyed to that invoice, and reverse the one-hour credit, with an audit entry. Nothing below has been written.",
+    "Bonus not released yet. A correction would credit each paid invoice for its own hours, keyed to that invoice, and reverse the one-hour credit, with an audit entry. Nothing below has been written.",
   );
   out.push("");
   if (r.holdCorrections.length === 0) out.push("None.\n");
@@ -357,28 +289,10 @@ export function render(r: Awaited<ReturnType<typeof build>>): string {
     out.push("");
   }
 
-  out.push(`## 2. Bonuses already paid on one hour (${r.paidOnOneHour.length})`);
-  out.push("");
   out.push(
-    "Released under the old rule. \"Same scores\" is what the Builder would have received had the same reviews been applied to every paid hour. Whether FM pays the difference is open (question 8), so nothing is proposed.",
+    "Contracts whose bonus has already been released or decided are not listed. Nothing is paid on top of a released bonus.",
   );
   out.push("");
-  if (r.paidOnOneHour.length === 0) out.push("None.\n");
-  else {
-    out.push("| Contract | Builder | How | When | Paid | Hours | Same scores | Difference |");
-    out.push("|---|---|---|---|---|---|---|---|");
-    for (const p of r.paidOnOneHour) {
-      out.push(
-        `| ${p.title} | ${p.builder ?? "not one Builder"} | ${p.path} | ${p.releasedAt?.slice(0, 10) ?? "?"} | ${usd(p.paidToBuilderCents)} | ${p.paidHours ?? "unreadable"} | ${usd(p.sameScoresAtHoursCents)} | ${usd(p.differenceCents)} |`,
-      );
-    }
-    const blocked = r.paidOnOneHour.filter((p) => p.cannotCompute);
-    if (blocked.length) {
-      out.push("");
-      for (const p of blocked) out.push(`- ${p.title}: ${p.cannotCompute}`);
-    }
-    out.push("");
-  }
   return out.join("\n") + "\n";
 }
 

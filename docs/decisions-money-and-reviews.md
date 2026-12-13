@@ -91,6 +91,24 @@ It is credited to the recovery pool by `creditRecoveryPool`
 Held, not spent and not returned. The pool is a holding place that a
 disposition can later act on, not a reserve FM keeps.
 
+**The pool is not a third destination.** There are two mechanisms and
+the recovery pool feeds one of them.
+
+> "I wasn't adding additional ways the money goes. Peer coverage is
+> 'whoever did the actual work.' General recovery is either funding
+> towards a replacement contractor, or a refund commensurate with the
+> level of performance based on all reviews."
+
+- **Peer coverage** pays the people who actually carried the work. That
+  is the composite >= 4.5 cascade in `src/lib/reserve-actions.ts`, and
+  it already exists.
+- **General recovery** is the pool balance, and it has exactly two
+  outlets: funding a replacement, or a refund sized to performance.
+
+A refund is sized on **all** reviews, at the same 0.4 / 0.4 / 0.2
+blend the margin uses. Not client-only. A client who wants a discount
+is one of three voices, which is the whole reason the blend exists.
+
 ### Disposition is a direction, not an action
 
 `src/lib/disposition-actions.ts`. Nothing in that file moves money.
@@ -197,8 +215,10 @@ case-by-case.
 
 Genuinely unanswered. Anyone is free to propose, nobody should assume.
 
-1. **How a rebate is sized.** The reconciliation produces an uncommitted
-   balance. Nothing converts that into a concession amount.
+1. **The arithmetic that turns a blend into a refund amount.** The
+   inputs are settled: all reviews, at the standard blend, against the
+   pool balance. The curve is not. Whether it mirrors the margin ramp
+   (nothing at 4.0, all of it at 2.0) or uses its own bands is open.
 2. **Whether reviews from people who left an engagement count** toward
    the blend.
 3. **How long a disposition can stay pending**, and what happens at the

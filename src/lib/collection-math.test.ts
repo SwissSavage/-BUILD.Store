@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   collectedRevenueCents,
+  confirmAgainstTimesheet,
   hoursBilledFor,
   marginTotals,
   type BilledInvoice,
@@ -168,4 +169,38 @@ test("fixed and legacy contracts already store totals", () => {
     bonusCents: 25_050,
   });
   assert.equal((marginTotals({ basis: null, baseAmount: "900", bonusAmount: null }) as { baseCents: number }).baseCents, 90_000);
+});
+
+// ── billed hours held against the timesheet (decision 3) ─────────
+
+test("paid hours backed by the issued timesheet stand unchanged", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, { totalHours: "40.00" });
+  assert.deepEqual(r, { ok: true, hours: 40 });
+});
+
+test("fewer paid hours than the sheet records stand: only paid hours earn margin", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 25 }, { totalHours: "40.00" });
+  assert.deepEqual(r, { ok: true, hours: 25 });
+});
+
+test("no issued timesheet refuses, naming the hours that could not be checked", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, null);
+  assert.equal(r.ok, false);
+  assert.match((r as { reason: string }).reason, /40 hours.*no timesheet has been issued/);
+});
+
+test("more paid hours than the issued timesheet refuses, naming both figures", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 42.5 }, { totalHours: "40.25" });
+  assert.equal(r.ok, false);
+  assert.match((r as { reason: string }).reason, /42\.5 hours.*records 40\.25 hours/);
+});
+
+test("a cent of rounding is not drift", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 14.25 }, { totalHours: 14.25 });
+  assert.deepEqual(r, { ok: true, hours: 14.25 });
+});
+
+test("an earlier refusal passes through untouched", () => {
+  const refused = { ok: false as const, reason: "FM-1 line 1 does not name the Builder" };
+  assert.deepEqual(confirmAgainstTimesheet(refused, null), refused);
 });

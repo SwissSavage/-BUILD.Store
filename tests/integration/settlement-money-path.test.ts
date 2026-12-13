@@ -234,6 +234,34 @@ const hoursLine = (hours: number, rate = 59): Line => ({
   discountReason: null,
 });
 
+/**
+ * An issued timesheet on the engagement, shaped the way issueTimesheet
+ * writes one. Inserted directly because issuing goes through the SOW
+ * gate, which these engagements never pass; the release only reads
+ * the latest issued sheet's cumulative hours.
+ */
+async function issuedSheet(projectId: string, hours: number, issuedAt = new Date()): Promise<string> {
+  const sheetId = id("ts");
+  await dbmod.db.insert(schema.timesheets).values({
+    id: sheetId,
+    projectId,
+    issuedAt: issuedAt.toISOString(),
+    supersedesId: null,
+    title: "Combined timesheet",
+    periodStart: "2026-11-02",
+    periodEnd: "2026-11-27",
+    hourlyRate: "59.00",
+    lines: [{ workDate: "2026-11-02", description: "Design", hours, precision: "exact" }] as never,
+    excluded: [] as never,
+    totalHours: hours.toFixed(2),
+    totalAmount: (hours * 59).toFixed(2),
+    priorHours: "0",
+    methodNote: null,
+    clientToken: randomBytes(16).toString("hex"),
+  } as never);
+  return sheetId;
+}
+
 async function collected(projectId: string): Promise<string | null> {
   const r = await pool.query(`SELECT collected_revenue FROM projects WHERE id = $1`, [projectId]);
   return r.rows[0].collected_revenue;
@@ -417,6 +445,7 @@ test("hourly: bonus release reconciles the margin for the hours billed, not one 
   const b = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 15 * 59, lines: [hoursLine(15)] });
   await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
   await invoiceActions.markExternalInvoicePaid(form({ id: b, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
   await bonus.executeBonusDecision(form({ projectId: p }));
   const audit = await pool.query(
     `SELECT after FROM audit_log_entries
@@ -441,6 +470,7 @@ test("hourly: each paid invoice credits its own hours, and the graduated release
     [(perHour * 15).toFixed(2), (perHour * 25).toFixed(2)].sort(),
     "one credit per paid invoice, for that invoice's hours",
   );
+  await issuedSheet(p, 40);
   await reserve.executeGraduatedBonusRelease(
     form({ projectId: p, contributorId: builder.id as string }),
   );
@@ -453,4 +483,61 @@ test("hourly: each paid invoice credits its own hours, and the graduated release
     [p],
   );
   assert.equal(Number(debits.rows[0].total).toFixed(2), (perHour * 40).toFixed(2));
+});
+
+// ── billed hours held against the timesheet (decision 3) ─────────
+
+test("hourly: with no issued timesheet the reserve is still credited, and both releases refuse", async () => {
+  const p = await hourlyEngagement("No timesheet");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  assert.deepEqual(await reserveCredits(p), [(perHour * 40).toFixed(2)], "the hold records what the client paid");
+  await assert.rejects(
+    bonus.executeBonusDecision(form({ projectId: p })),
+    /Bonus release refused: .*no timesheet has been issued/,
+  );
+  await assert.rejects(
+    reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+    /no timesheet has been issued/,
+  );
+  const debits = await pool.query(
+    `SELECT count(*)::int AS n FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
+    [p],
+  );
+  assert.equal(debits.rows[0].n, 0, "a refused release moves nothing");
+});
+
+test("hourly: paid hours above the latest issued timesheet refuse, naming both figures", async () => {
+  const p = await hourlyEngagement("Drift");
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  // An older sheet that covered everything, superseded by a later one
+  // that records less: the latest issued sheet is the one that counts.
+  await issuedSheet(p, 45, new Date(Date.now() - 86_400_000));
+  await issuedSheet(p, 32);
+  await assert.rejects(
+    bonus.executeBonusDecision(form({ projectId: p })),
+    /bill 40 hours, but the latest issued timesheet records 32 hours/,
+  );
+  const decided = await pool.query(`SELECT bonus_decision FROM projects WHERE id = $1`, [p]);
+  assert.equal(decided.rows[0].bonus_decision, null);
+});
+
+test("hourly: a sheet recording more than was paid releases on the paid hours only", async () => {
+  const p = await hourlyEngagement("Billed not paid");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 25 * 59, lines: [hoursLine(25)] });
+  await invoice(p, { direction: "coop_to_client", status: "issued", amount: 15 * 59, lines: [hoursLine(15)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  const audit = await pool.query(
+    `SELECT after FROM audit_log_entries
+      WHERE resource_id = $1 AND action = 'contract.bonus_reconciled'
+      ORDER BY created_at DESC LIMIT 1`,
+    [p],
+  );
+  assert.equal(audit.rows[0].after.billedHours, 25, "the unpaid 15 hours earn nothing yet");
+  assert.equal(audit.rows[0].after.bonusMarginTotal, (perHour * 25).toFixed(2));
 });

@@ -33,6 +33,30 @@
  * builderUserId only since the October billing work, and a free-text
  * line has none of them, so a line that cannot say whose hours it
  * bills, or how many, refuses the total rather than counting as zero.
+ *
+ * WHY (2026-12-13, docs/handoff-settlement-money.md, decision 3)
+ *
+ * Jamar: hours "originate in the timesheet and reach reconciliation
+ * through the invoice generated from it. Reconcile on billed-and-paid
+ * hours." Margin is earned on hours the client paid for, so the count
+ * stays the paid invoice lines. What changes is that those hours must
+ * be backed by the timesheet: "Refuse rather than reconcile when hours
+ * cannot be established."
+ *
+ * Invoice lines are typed on the ledger, not generated from the sheet
+ * (nothing reads a timesheet into an invoice as of this change), so a
+ * line can say more hours than were ever logged and nobody would see
+ * it. That is the drift Jamar named. confirmAgainstTimesheet holds the
+ * paid hours against the latest issued timesheet, the version the
+ * client was shown, and refuses when there is none or when the paid
+ * hours are more than it records. Fewer paid hours than the sheet is
+ * normal: the rest is billed and not yet paid, and earns nothing yet.
+ *
+ * Applied where money goes out (both bonus releases, the settle page,
+ * /admin/reserve), not at the reserve credit on collection. The credit
+ * holds what the client paid; a credit skipped for a missing sheet
+ * would never be retried, and the hold would come up short when the
+ * sheet is issued later.
  * ───────────────────────────────────────────────────────────── */
 
 /** Invoice directions that are money in from the client. */
@@ -164,6 +188,48 @@ export function hoursBilledFor(
     return { ok: false, reason: "The paid client invoices bill no hours for this Builder." };
   }
   return { ok: true, hours: Math.round(hours * 100) / 100 };
+}
+
+/** The latest issued timesheet on the engagement, or null if none. */
+export interface IssuedTimesheet {
+  /** Cumulative: an issued sheet carries every billable hour logged so far. */
+  totalHours: string | number | null;
+}
+
+/**
+ * The billed-and-paid hours, held against the timesheet they should
+ * have come from. Refuses when no timesheet has been issued, or when
+ * the paid invoices bill this Builder more hours than the latest
+ * issued sheet records. Otherwise the paid hours stand unchanged.
+ *
+ * The sheet is per engagement, not per person. That is enough here
+ * because an hourly engagement bills exactly one Builder (margin-totals
+ * refuses otherwise).
+ */
+export function confirmAgainstTimesheet(
+  billed: HoursBilled,
+  sheet: IssuedTimesheet | null,
+): HoursBilled {
+  if (!billed.ok) return billed;
+  if (!sheet) {
+    return {
+      ok: false,
+      reason: `The paid invoices bill ${formatHourCount(billed.hours)}, but no timesheet has been issued for this engagement, so those hours cannot be checked against the work logged. Issue the timesheet from the contract ledger.`,
+    };
+  }
+  const sheetHours = Math.round((Number(sheet.totalHours ?? 0) || 0) * 100) / 100;
+  if (billed.hours > sheetHours + 0.001) {
+    return {
+      ok: false,
+      reason: `The paid invoices bill ${formatHourCount(billed.hours)}, but the latest issued timesheet records ${formatHourCount(sheetHours)}. An invoice line no longer matches the timesheet; correct the line or reissue the timesheet.`,
+    };
+  }
+  return billed;
+}
+
+function formatHourCount(hours: number): string {
+  const n = Math.round(hours * 100) / 100;
+  return `${n} ${n === 1 ? "hour" : "hours"}`;
 }
 
 export type MarginTotals =

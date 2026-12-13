@@ -9,10 +9,11 @@
  *
  * Not a "use server" module. See collection-math.ts for the rules.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { invoices } from "@/db/schema";
+import { invoices, timesheets } from "@/db/schema";
 import {
+  confirmAgainstTimesheet,
   hoursBilledFor,
   marginTotals,
   type BillableLine,
@@ -27,7 +28,11 @@ type MarginProject = {
   assignedMemberIds?: readonly string[] | null;
 };
 
-/** The whole contract: every paid client invoice. */
+/**
+ * The whole contract: every paid client invoice, held against the
+ * latest issued timesheet (collection-math.ts, confirmAgainstTimesheet).
+ * Every surface that pays margin out reads this.
+ */
 export async function marginTotalsFor(project: MarginProject): Promise<MarginTotals> {
   return hourlyOrWhole(project);
 }
@@ -37,6 +42,10 @@ export async function marginTotalsFor(project: MarginProject): Promise<MarginTot
  * credit taken when that invoice is paid. On a fixed or legacy
  * contract the margin is not per invoice, so this is the whole of it,
  * credited once per project.
+ *
+ * Not held against the timesheet. The credit records what the client
+ * paid; the release, which reads marginTotalsFor, is where a mismatch
+ * refuses.
  */
 export async function marginTotalsForInvoice(
   project: MarginProject,
@@ -82,16 +91,31 @@ async function hourlyOrWhole(
         invoiceId === undefined ? undefined : eq(invoices.id, invoiceId),
       ),
     );
+  let hoursBilled = hoursBilledFor(
+    rows.map((r) => ({
+      ...r,
+      lineItems: (r.lineItems ?? []) as BillableLine[],
+    })),
+    members[0],
+  );
+  if (invoiceId === undefined && hoursBilled.ok) {
+    // The latest ISSUED sheet: the one the client was shown. A draft
+    // was never shown to anyone. Sheets are cumulative, so the latest
+    // carries every billable hour logged up to its issue.
+    const [sheet] = await db
+      .select({ totalHours: timesheets.totalHours })
+      .from(timesheets)
+      .where(
+        and(eq(timesheets.projectId, project.id), isNotNull(timesheets.issuedAt)),
+      )
+      .orderBy(desc(timesheets.issuedAt), desc(timesheets.createdAt))
+      .limit(1);
+    hoursBilled = confirmAgainstTimesheet(hoursBilled, sheet ?? null);
+  }
   return marginTotals({
     basis: "hourly",
     baseAmount: project.talentBaseAmount,
     bonusAmount: project.talentBonusAmount,
-    hoursBilled: hoursBilledFor(
-      rows.map((r) => ({
-        ...r,
-        lineItems: (r.lineItems ?? []) as BillableLine[],
-      })),
-      members[0],
-    ),
+    hoursBilled,
   });
 }

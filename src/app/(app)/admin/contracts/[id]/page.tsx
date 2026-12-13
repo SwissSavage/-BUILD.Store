@@ -40,6 +40,7 @@
  * form.
  * ─────────────────────────────────────────────────────────────
  */
+import { collectedRevenueNow } from "@/lib/collected-revenue";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq, inArray } from "drizzle-orm";
@@ -485,9 +486,10 @@ export default async function ContractHubPage({
   const owners = project.adminUserIds ?? [];
   const hasOwners = owners.length > 0;
   const hasAttribution = attributions.length > 0;
-  const collected = project.collectedRevenue
-    ? Number(project.collectedRevenue)
-    : 0;
+  // Summed now from the received client payments until the contract is
+  // settled, not the stored figure (collected-revenue, Bayu's review).
+  const liveCollected = (await collectedRevenueNow([project.id])).get(project.id) ?? null;
+  const collected = liveCollected ? Number(liveCollected) : 0;
   const hasRevenue = collected > 0;
   const isSettled = splits.length > 0;
   // Client payments only, the same rows collectedRevenue is summed

@@ -692,3 +692,177 @@ test("graduated release refuses rather than overdraw a reserve still holding the
   );
   assert.equal(debits.rows[0].n, 0);
 });
+
+// ── contracts paid before #364, and a collection step that did not finish
+//    (Bayu's review) ───────────────────────────────────────────────
+
+let collection: typeof import("@/lib/collected-revenue");
+async function collectionMod() {
+  collection ??= await import("@/lib/collected-revenue");
+  return collection;
+}
+
+async function auditCount(projectId: string, action: string): Promise<number> {
+  const r = await pool.query(
+    `SELECT count(*)::int AS n FROM audit_log_entries WHERE resource_id = $1 AND action = $2`,
+    [projectId, action],
+  );
+  return r.rows[0].n;
+}
+
+test("a figure stored before #364 with a Builder invoice in it is not what is shown or settled", async () => {
+  const c = await collectionMod();
+  const p = await hourlyEngagement("Stored 18,500");
+  await invoice(p, { direction: "talent_to_coop", status: "received", amount: 8500 });
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 10000, lines: [hoursLine(169.49, 59)] });
+  // What the old ledger wrote: both invoices summed.
+  await pool.query(`UPDATE projects SET collected_revenue = 18500, collected_at = now() WHERE id = $1`, [p]);
+
+  assert.equal((await c.collectedRevenueNow([p])).get(p), "10000.00");
+  const gaps = await c.collectionGaps(p);
+  assert.equal(gaps?.revenueStale, true);
+  assert.equal(gaps?.storedRevenue, "18500.00");
+  assert.equal(gaps?.currentRevenue, "10000.00");
+  // The money path recomputes under the lock and writes what it used.
+  assert.equal(await c.collectedRevenueForMoney(p), "10000.00");
+  assert.equal(await collected(p), "10000.00");
+});
+
+test("a contract paid on /admin/invoices before #364 shows as collected, and the ledger brings it up to date once", async () => {
+  const c = await collectionMod();
+  const p = await hourlyEngagement("Paid, never collected");
+  await pool.query(
+    `UPDATE projects SET engagement_basis = 'fixed', talent_bonus_amount = 750 WHERE id = $1`,
+    [p],
+  );
+  const inv = await invoice(p, { direction: "coop_to_client", status: "received", amount: 3000 });
+  assert.equal(await collected(p), null);
+
+  assert.equal((await c.collectedRevenueNow([p])).get(p), "3000.00", "visible as collected before anything is written");
+  const gaps = await c.collectionGaps(p);
+  assert.equal(gaps?.revenueStale, true);
+  assert.deepEqual(gaps?.uncredited.map((i) => i.invoiceId), [inv]);
+
+  await invoiceActions.bringCollectionUpToDate(form({ contractId: p }));
+  assert.equal(await collected(p), "3000.00");
+  assert.deepEqual(await reserveCredits(p), ["750.00"]);
+  assert.equal(await auditCount(p, "contract.collection_reconciled"), 1);
+  const after = await c.collectionGaps(p);
+  assert.equal(after?.revenueStale, false);
+  assert.deepEqual(after?.uncredited, []);
+
+  // Idempotent: nothing left to do is refused, and nothing is credited twice.
+  await assert.rejects(
+    invoiceActions.bringCollectionUpToDate(form({ contractId: p })),
+    /already up to date/,
+  );
+  assert.deepEqual(await reserveCredits(p), ["750.00"]);
+
+  actor = builder;
+  await assert.rejects(invoiceActions.bringCollectionUpToDate(form({ contractId: p })), /not an admin/);
+});
+
+test("a settled contract keeps the figure it was settled on and is not brought up to date", async () => {
+  const c = await collectionMod();
+  const p = await hourlyEngagement("Settled at 9,000");
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 10000, lines: [hoursLine(169.49, 59)] });
+  await pool.query(`UPDATE projects SET collected_revenue = 9000 WHERE id = $1`, [p]);
+  await pool.query(
+    `INSERT INTO revenue_splits (id, contract_id, source_kind, source_id, recipient_id, pool, share_pct, amount, payout_status)
+     VALUES ($1, $2, 'contract_settlement', $2, $3, 'contributor', 85, 7650, 'pending')`,
+    [id("rs"), p, builder.id],
+  );
+  assert.equal((await c.collectedRevenueNow([p])).get(p), "9000.00");
+  assert.equal((await c.collectionGaps(p))?.revenueStale, false);
+  assert.equal(await c.collectedRevenueForMoney(p), "9000.00");
+  assert.equal(await collected(p), "9000.00");
+  await assert.rejects(
+    invoiceActions.bringCollectionUpToDate(form({ contractId: p })),
+    /settled/,
+  );
+});
+
+test("bringing collection up to date never sweeps credits onto a contract still holding the one-hour credit", async () => {
+  const c = await collectionMod();
+  const p = await hourlyEngagement("Legacy, brought up to date");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  await pool.query(
+    `INSERT INTO reserve_pool_ledger (id, project_id, amount, direction, credit_reason, rationale, created_at)
+     VALUES ($1, $2, $3, 'credit', 'invoice_collection', 'legacy one-hour credit', now())`,
+    [id("rpl"), p, perHour.toFixed(2)],
+  );
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 40 * 59, lines: [hoursLine(40)] });
+
+  const gaps = await c.collectionGaps(p);
+  assert.deepEqual(gaps?.uncredited, []);
+  assert.equal(gaps?.blocked.length, 1);
+  assert.match(gaps!.blocked[0].reason, /corrected from the list Jamar reviews/);
+
+  // Revenue is still brought up to date; the reserve is left alone.
+  await invoiceActions.bringCollectionUpToDate(form({ contractId: p }));
+  assert.equal(await collected(p), (40 * 59).toFixed(2));
+  assert.deepEqual(await reserveCredits(p), [perHour.toFixed(2)]);
+});
+
+test("the bonus decision recomputes a stale stored figure before reading the contract value", async () => {
+  const p = await hourlyEngagement("Decision on 18,500");
+  await invoice(p, { direction: "talent_to_coop", status: "received", amount: 8500 });
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 40 * 59, lines: [hoursLine(40)] });
+  await pool.query(`UPDATE projects SET collected_revenue = 10860 WHERE id = $1`, [p]);
+  await issuedSheet(p, 40);
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  assert.equal(await collected(p), (40 * 59).toFixed(2));
+});
+
+test("a settled contract's figure is not rewritten by a later payment or by hours recorded after settlement", async () => {
+  const p = await hourlyEngagement("Settled, then paid again");
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 10000, lines: [hoursLine(169.49, 59)] });
+  await pool.query(`UPDATE projects SET collected_revenue = 18500, collected_at = '2026-11-01T00:00:00Z' WHERE id = $1`, [p]);
+  await pool.query(
+    `INSERT INTO revenue_splits (id, contract_id, source_kind, source_id, recipient_id, pool, share_pct, amount, payout_status)
+     VALUES ($1, $2, 'contract_settlement', $2, $3, 'contributor', 85, 15725, 'pending')`,
+    [id("rs"), p, builder.id],
+  );
+  const later = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 2000, lines: [hoursLine(33.9, 59)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: later, method: "ach_mercury" }));
+  assert.equal(await collected(p), "18500.00", "the splits were written on 18,500");
+});
+
+test("recomputing a figure that has not changed leaves collectedAt alone", async () => {
+  const c = await collectionMod();
+  const p = await hourlyEngagement("Unchanged figure");
+  const client = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 2360, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: client, method: "ach_mercury" }));
+  await pool.query(`UPDATE projects SET collected_at = '2026-11-01T00:00:00Z' WHERE id = $1`, [p]);
+  assert.equal(await c.collectedRevenueForMoney(p), "2360.00");
+  const r = await pool.query(`SELECT collected_at FROM projects WHERE id = $1`, [p]);
+  assert.equal(new Date(r.rows[0].collected_at).toISOString(), "2026-11-01T00:00:00.000Z");
+});
+
+test("a contract still holding the one-hour credit gets no per-invoice credit from a new payment or from recording hours", async () => {
+  const p = await hourlyEngagement("Legacy, paid again");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  await pool.query(
+    `INSERT INTO reserve_pool_ledger (id, project_id, amount, direction, credit_reason, rationale, created_at)
+     VALUES ($1, $2, $3, 'credit', 'invoice_collection', 'legacy one-hour credit', now())`,
+    [id("rpl"), p, perHour.toFixed(2)],
+  );
+  // A new payment through the normal path.
+  const fresh = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 10 * 59, lines: [hoursLine(10)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: fresh, method: "ach_mercury" }));
+  // An old paid line whose hours are recorded now.
+  const lineId = id("li");
+  const old = await invoice(p, {
+    direction: "coop_to_client",
+    status: "received",
+    amount: 2000,
+    lines: [{ id: lineId, description: "Contributor billing", amount: "2000.00" }],
+  });
+  await invoiceActions.recordInvoiceLineHours(
+    form({ invoiceId: old, lineId, mode: "hours", builderUserId: builder.id as string, hours: 33.9 }),
+  );
+  assert.deepEqual(await reserveCredits(p), [perHour.toFixed(2)], "only the legacy row; nothing held twice");
+  const gaps = await (await collectionMod()).collectionGaps(p);
+  assert.equal(gaps?.uncredited.length, 0);
+  assert.equal(gaps?.blocked.length, 2);
+});

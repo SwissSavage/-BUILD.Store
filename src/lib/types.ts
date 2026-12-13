@@ -4980,7 +4980,14 @@ export type AuditLogAction =
    * line's amount is unchanged; before/after hold the whole line.
    * Financial subset: it decides how much margin a Builder is paid.
    */
-  | "invoice.hours_recorded";
+  | "invoice.hours_recorded"
+  /**
+   * An admin re-ran the collection step on a contract whose payment
+   * was recorded but whose collected revenue or reserve credit was not
+   * (2026-12-13, Bayu's review of #364). Before/after hold the figure
+   * and the invoices credited. Financial subset.
+   */
+  | "contract.collection_reconciled";
 
 export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "user.signed_in": "User signed in",
@@ -5131,6 +5138,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "invoice.source_document_attached": "Real invoice attached to the record",
   "invoice.sent_to_client": "Invoice emailed to the client",
   "invoice.hours_recorded": "Hours recorded on a paid invoice line",
+  "contract.collection_reconciled": "Collected revenue and reserve brought up to date",
 };
 
 /** Coarse resource kinds referenced from audit entries. Keep aligned

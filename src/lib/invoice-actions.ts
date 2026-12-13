@@ -34,7 +34,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { recordClientCollection } from "@/lib/collected-revenue";
+import {
+  collectionGaps,
+  needsCollection,
+  recordClientCollection,
+  recordCollectedRevenue,
+} from "@/lib/collected-revenue";
+import { creditReserveOnInvoiceCollection } from "@/lib/reserve-actions";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { secureToken } from "@/lib/secure-token";
@@ -527,6 +533,7 @@ export async function markLedgerInvoiceReceived(
     direction: inv.direction,
     status: nextStatus,
     contractId: inv.contractId ?? null,
+    saved: `The payment on ${inv.number} was recorded`,
   });
 
   revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
@@ -661,10 +668,76 @@ export async function recordInvoiceLineHours(formData: FormData): Promise<void> 
     direction: inv.direction,
     status: inv.status,
     contractId: inv.contractId,
+    saved: `The hours on ${inv.number} were recorded`,
   });
 
   revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
   revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
+  revalidatePath("/admin/reserve");
+}
+
+
+/**
+ * Re-run the collection step on a contract whose payment is recorded
+ * but whose collected revenue or reserve credit is not.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-13, Bayu's review of #364)
+ *
+ * The invoice row commits before the collection step runs. If that
+ * step fails, retrying the payment is refused as already received, so
+ * nothing could finish the job. Bayu: "provide a durable, idempotent
+ * retry that can process an already-received invoice."
+ *
+ * This does what the payment would have done, for whatever
+ * collectionGaps says is missing: recompute collectedRevenue under the
+ * project lock, and make each reserve credit that can be made. Both are
+ * idempotent, so a second run changes nothing. It never touches a
+ * settled contract, and never sweeps credits onto one still holding the
+ * one-hour credit; collectionGaps leaves those out with the reason.
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function bringCollectionUpToDate(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const contractId = String(formData.get("contractId") ?? "").trim();
+  const before = await collectionGaps(contractId);
+  if (!before) throw new Error("Contract not found.");
+  if (before.settled) {
+    throw new Error(
+      "This contract is settled. It keeps the revenue it was settled on, so nothing is recomputed here.",
+    );
+  }
+  if (!needsCollection(before)) {
+    throw new Error("Collection is already up to date on this contract.");
+  }
+
+  await recordCollectedRevenue(contractId);
+  for (const inv of before.uncredited) {
+    await creditReserveOnInvoiceCollection({ projectId: contractId, invoiceId: inv.invoiceId });
+  }
+  const after = await collectionGaps(contractId);
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "contract.collection_reconciled",
+    resourceKind: "project",
+    resourceId: contractId,
+    before: {
+      collectedRevenue: before.storedRevenue,
+      uncredited: before.uncredited.map((i) => i.number),
+    },
+    after: {
+      collectedRevenue: after?.storedRevenue ?? null,
+      uncredited: after?.uncredited.map((i) => i.number) ?? [],
+    },
+    reason: `Collection brought up to date: revenue ${before.storedRevenue ?? "none"} to ${after?.storedRevenue ?? "none"}${before.uncredited.length ? `, reserve credited for ${before.uncredited.map((i) => i.number).join(", ")}` : ""}.`,
+  });
+
+  revalidatePath(`/admin/contracts/${contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${contractId}/settle`);
+  revalidatePath(`/admin/contracts/${contractId}`);
+  revalidatePath("/admin/contracts");
   revalidatePath("/admin/reserve");
 }
 
@@ -796,6 +869,7 @@ export async function markExternalInvoicePaid(
     direction: row.direction,
     status: newStatus,
     contractId: row.contractId,
+    saved: `The payment on ${row.number} was recorded`,
   });
 
   revalidatePath("/admin/invoices");
@@ -988,6 +1062,7 @@ export async function createRetroactiveReceipt(
     direction: row.direction,
     status: row.status,
     contractId: row.contractId,
+    saved: `The retroactive receipt ${row.number} was recorded`,
   });
 
   revalidatePath("/admin/invoices");

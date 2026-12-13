@@ -17,6 +17,7 @@
  */
 "use server";
 
+import { collectedRevenueForMoney } from "@/lib/collected-revenue";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-stub";
 import { and, eq, isNull, or } from "drizzle-orm";
@@ -205,8 +206,12 @@ export async function executeBonusDecision(formData: FormData) {
   }
   const bonusMarginCents = totals.bonusCents;
   const baseCents = totals.baseCents;
+  // Recomputed under the project lock, not the stored figure, which on a
+  // contract paid before #364 can include Builder invoices
+  // (collected-revenue, Bayu's review).
+  const liveCollected = await collectedRevenueForMoney(project.id);
   const contractCents = Math.round(
-    Number(project.collectedRevenue ?? project.budget ?? 0) * 100,
+    Number(liveCollected ?? project.budget ?? 0) * 100,
   );
 
   const recon = reconcileBonusMargin({

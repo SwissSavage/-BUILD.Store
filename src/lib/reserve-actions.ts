@@ -34,6 +34,7 @@ import {
 } from "@/lib/readers";
 import {
   getComposite,
+  hasLegacyHourlyCredit,
   hasReserveCredit,
   reservePoolBalance,
 } from "@/lib/readers/reserve-pool";
@@ -113,6 +114,24 @@ export async function creditReserveOnInvoiceCollection(input: {
   // the release refuses on the same line.
   const hourly = project.engagementBasis === "hourly";
   if (hourly && !input.invoiceId) return null;
+  // ─────────────────────────────────────────────────────────────
+  // WHY (2026-12-13, review of #364)
+  //
+  // A contract still holding the one-hour credit from before 0066 is
+  // corrected from the list Jamar reviews, against a known set, not
+  // swept. Crediting its invoices per invoice beside that row holds the
+  // hour twice, and the surplus the release does not pay routes to the
+  // Engagement Recovery Pool as money no client paid. So none is made
+  // here until the correction; the graduated release refuses on the
+  // shortfall and says why, and collectionGaps reports the same reason.
+  // ─────────────────────────────────────────────────────────────
+  if (hourly && (await hasLegacyHourlyCredit(input.projectId))) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[reserve] invoice_collection credit not made for ${input.projectId}: still holds the one-hour credit, corrected from the list Jamar reviews`,
+    );
+    return null;
+  }
   const totals = hourly
     ? await marginTotalsForInvoice(project, input.invoiceId as string)
     : await marginTotalsFor(project);

@@ -33,6 +33,7 @@ import { Button } from "@/components/Button";
  */
 import { StatusPill } from "@/components/StatusPill";
 import { marginTotalsFor } from "@/lib/margin-totals";
+import { collectedRevenueForMoney, collectedRevenueNow } from "@/lib/collected-revenue";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -114,9 +115,7 @@ async function settleContract(formData: FormData) {
     .from(projects)
     .where(eq(projects.id, contractId))
     .limit(1);
-  if (!project || !project.collectedRevenue) {
-    throw new Error("Contract not eligible — no collected revenue.");
-  }
+  if (!project) throw new Error("Contract not found.");
   // Paying out completes the contract, so it waits on the paperwork
   // like every other step of the work (contract flow PR 5).
   const blocked = await workBlockedReason(contractId);
@@ -135,7 +134,15 @@ async function settleContract(formData: FormData) {
     );
   }
 
-  const collected = Number(project.collectedRevenue);
+  // Recomputed from the received client payments and written under the
+  // project lock, not read from what was stored: a contract paid before
+  // #364 can still hold a figure with Builder invoices in it
+  // (collected-revenue, Bayu's review).
+  const live = await collectedRevenueForMoney(contractId);
+  if (!live) {
+    throw new Error("Contract not eligible: no client payment is fully received.");
+  }
+  const collected = Number(live);
 
   // Contributor rows.
   const contribIds = formData.getAll("contribId").map(String);
@@ -298,7 +305,12 @@ export default async function SettlePage({
     return <SettledView project={project} splits={existingSplits} />;
   }
 
-  if (!project.collectedRevenue) {
+  // What the client has paid, summed now from the received client
+  // invoices rather than read from what was stored (collected-revenue).
+  const live = (await collectedRevenueNow([id])).get(id) ?? null;
+  const storedDiffers = (project.collectedRevenue ?? null) !== live;
+
+  if (!live) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
         <Link
@@ -322,7 +334,7 @@ export default async function SettlePage({
     );
   }
 
-  const collected = Number(project.collectedRevenue);
+  const collected = Number(live);
   const contributorPool = collected * CONTRIBUTOR_POOL_PCT;
   const adminPool = collected * ADMIN_PCT;
   const reservePool = collected * (TREASURY_PCT + LP_PCT);
@@ -430,8 +442,25 @@ export default async function SettlePage({
         />
       </div>
 
+      {storedDiffers && (
+        <Card className="mt-6">
+          <CardEyebrow>Collected revenue recomputed</CardEyebrow>
+          <p className="mt-2 text-sm text-ink-muted">
+            On record as{" "}
+            {project.collectedRevenue
+              ? `$${Number(project.collectedRevenue).toLocaleString()}`
+              : "nothing"}
+            . The client payments fully received come to $
+            {collected.toLocaleString()}, and that is what settling uses and
+            writes. The record predates counting client payments only, or
+            its update did not finish; the contract ledger can bring it up
+            to date now.
+          </p>
+        </Card>
+      )}
+
       <BonusReleasePanel
-        project={project as unknown as Project}
+        project={{ ...project, collectedRevenue: live } as unknown as Project}
         allPeerReviews={allPeerReviews}
       />
 

@@ -56,7 +56,12 @@ import {
 import { contractRatesForProject } from "@/lib/invoice-contract-rates";
 import { InvoiceLineBuilder } from "@/components/InvoiceLineBuilder";
 import { RESERVE_RECIPIENTS } from "@/lib/mock-data/splits";
-import { markLedgerInvoiceReceived, recordInvoiceLineHours } from "@/lib/invoice-actions";
+import {
+  bringCollectionUpToDate,
+  markLedgerInvoiceReceived,
+  recordInvoiceLineHours,
+} from "@/lib/invoice-actions";
+import { collectionGaps, needsCollection } from "@/lib/collected-revenue";
 import {
   INVOICE_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -400,6 +405,11 @@ export default async function ContractLedgerPage({
     ]);
   const userById = new Map(roster.map((u) => [u.id, u]));
   const assignedIds = ((project.assignedMemberIds ?? []) as string[]).filter(Boolean);
+  // What the collection step still owes this contract, counted from the
+  // rows. Same function bringCollectionUpToDate checks, so the button
+  // shows exactly when the action would do something.
+  const gaps = await collectionGaps(id);
+  const canBringUpToDate = needsCollection(gaps);
 
   // AR roll-ups.
   const totalIssued = invoices
@@ -510,6 +520,54 @@ export default async function ContractLedgerPage({
             </p>
           </div>
         </div>
+
+        {gaps && !gaps.settled && (canBringUpToDate || gaps.blocked.length > 0) && (
+          <Card className="mt-4">
+            <CardEyebrow>Collection not up to date</CardEyebrow>
+            {gaps.revenueStale && (
+              <p className="mt-2 text-sm text-ink-muted">
+                Collected revenue on record is{" "}
+                <strong>
+                  {gaps.storedRevenue
+                    ? `$${Number(gaps.storedRevenue).toLocaleString()}`
+                    : "nothing"}
+                </strong>
+                . The client payments fully received come to{" "}
+                <strong>
+                  {gaps.currentRevenue
+                    ? `$${Number(gaps.currentRevenue).toLocaleString()}`
+                    : "nothing"}
+                </strong>
+                . Settling and the bonus decision already use the second
+                figure.
+              </p>
+            )}
+            {gaps.uncredited.length > 0 && (
+              <p className="mt-2 text-sm text-ink-muted">
+                The reserve was not credited when{" "}
+                {gaps.uncredited.map((i) => i.number).join(", ")}{" "}
+                {gaps.uncredited.length === 1 ? "was" : "were"} paid.
+              </p>
+            )}
+            {gaps.blocked.map((b) => (
+              <p key={b.invoiceId} className="mt-2 text-sm text-ink-muted">
+                <strong>{b.number}:</strong> {b.reason}
+              </p>
+            ))}
+            {canBringUpToDate && (
+              <form action={bringCollectionUpToDate} className="mt-3">
+                <input type="hidden" name="contractId" value={id} />
+                <Button type="submit" size="compact">
+                  Bring collection up to date
+                </Button>
+                <p className="mt-2 text-xs text-ink-muted">
+                  Does what recording the payment would have done. Safe to
+                  run more than once.
+                </p>
+              </form>
+            )}
+          </Card>
+        )}
 
         {invoices.length === 0 && (
           <Card className="mt-4">

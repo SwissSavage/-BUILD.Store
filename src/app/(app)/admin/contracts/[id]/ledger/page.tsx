@@ -56,7 +56,7 @@ import {
 import { contractRatesForProject } from "@/lib/invoice-contract-rates";
 import { InvoiceLineBuilder } from "@/components/InvoiceLineBuilder";
 import { RESERVE_RECIPIENTS } from "@/lib/mock-data/splits";
-import { markLedgerInvoiceReceived } from "@/lib/invoice-actions";
+import { markLedgerInvoiceReceived, recordInvoiceLineHours } from "@/lib/invoice-actions";
 import {
   INVOICE_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -399,6 +399,7 @@ export default async function ContractLedgerPage({
       safely(() => getTimesheetsForProject(id), []),
     ]);
   const userById = new Map(roster.map((u) => [u.id, u]));
+  const assignedIds = ((project.assignedMemberIds ?? []) as string[]).filter(Boolean);
 
   // AR roll-ups.
   const totalIssued = invoices
@@ -914,6 +915,15 @@ export default async function ContractLedgerPage({
     const isClosed =
       invoice.status === "received" || invoice.status === "void";
     const remaining = Number(invoice.total) - Number(invoice.paidAmount);
+    // A paid client line that names no Builder blocks the hourly
+    // margin; recordInvoiceLineHours is how an admin fixes that.
+    const canRecordHours =
+      project!.engagementBasis === "hourly" &&
+      (invoice.direction === "coop_to_client" ||
+        invoice.direction === "retroactive_receipt") &&
+      (invoice.status === "received" ||
+        invoice.status === "partially_received") &&
+      assignedIds.length > 0;
 
     return (
       <div
@@ -959,6 +969,69 @@ export default async function ContractLedgerPage({
                     <span className="ml-2 rounded bg-[var(--surface-inset)] px-1.5 py-0.5 text-[10px] uppercase tracking-wider">
                       Auto · gross-up
                     </span>
+                  )}
+                  {li.builderUserId && li.unitLabel && li.units && (
+                    <span className="ml-2 text-xs text-ink-faint">
+                      {li.units} {li.unitLabel} · {adminName(userById.get(li.builderUserId))}
+                    </span>
+                  )}
+                  {li.notHours && (
+                    <span className="ml-2 text-xs text-ink-faint">Bills no hours</span>
+                  )}
+                  {li.hoursAttributedAt && (
+                    <span className="mt-1 block text-[11px] text-ink-faint">
+                      Recorded after payment by{" "}
+                      {adminName(userById.get(li.hoursAttributedBy ?? ""))} on{" "}
+                      {shortDate(li.hoursAttributedAt.slice(0, 10))}
+                    </span>
+                  )}
+                  {canRecordHours && !li.isProcessingFee && !li.builderUserId && !li.notHours && (
+                    <div className="mt-2 rounded-lg bg-[var(--surface-inset)] p-3 text-xs">
+                      <p className="text-ink-muted">
+                        This paid line does not say whose hours it bills, so the
+                        hourly margin cannot be counted. Record what it was for.
+                        The amount does not change.
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-end gap-2">
+                        <form action={recordInvoiceLineHours} className="flex flex-wrap items-end gap-2">
+                          <input type="hidden" name="invoiceId" value={invoice.id} />
+                          <input type="hidden" name="lineId" value={li.id} />
+                          <input type="hidden" name="mode" value="hours" />
+                          <label className="flex flex-col gap-1">
+                            <span className="text-[10px] uppercase tracking-wider text-ink-faint">Builder</span>
+                            <select
+                              name="builderUserId"
+                              required
+                              className="rounded border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-2 py-1"
+                            >
+                              {assignedIds.map((uid) => (
+                                <option key={uid} value={uid}>
+                                  {adminName(userById.get(uid))}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="text-[10px] uppercase tracking-wider text-ink-faint">Hours</span>
+                            <input
+                              name="hours"
+                              type="number"
+                              step="0.25"
+                              min="0.25"
+                              required
+                              className="w-20 rounded border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-2 py-1"
+                            />
+                          </label>
+                          <Button type="submit" size="compact">Record hours</Button>
+                        </form>
+                        <form action={recordInvoiceLineHours}>
+                          <input type="hidden" name="invoiceId" value={invoice.id} />
+                          <input type="hidden" name="lineId" value={li.id} />
+                          <input type="hidden" name="mode" value="not_hours" />
+                          <Button type="submit" size="compact" variant="secondary">Bills no hours</Button>
+                        </form>
+                      </div>
+                    </div>
                   )}
                 </td>
                 <td className="py-2 text-right font-mono text-xs">

@@ -101,6 +101,8 @@ export interface BillableLine {
   builderUserId?: string | null;
   units?: string | null;
   unitLabel?: string | null;
+  /** Recorded by an admin: this line bills no hours. */
+  notHours?: boolean;
 }
 
 export interface BilledInvoice {
@@ -151,6 +153,9 @@ export function hoursBilledFor(
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       if (line.isProcessingFee) continue;
+      // An admin recorded that this line bills no hours (a fee,
+      // materials). Visible on the ledger as an edit.
+      if (line.notHours) continue;
       const where = `${inv.number} line ${i + 1}`;
       const builder = line.builderUserId ?? null;
       // A line that names no Builder cannot be told apart from hours:
@@ -161,7 +166,7 @@ export function hoursBilledFor(
       if (!builder) {
         return {
           ok: false,
-          reason: `${where} ("${(line.description ?? "").trim() || "no description"}") does not name the Builder whose hours it bills${hasValue(line.units) ? "" : " or how many hours"}, so it cannot be counted toward an hourly engagement.`,
+          reason: `${where} ("${(line.description ?? "").trim() || "no description"}") does not name the Builder whose hours it bills${hasValue(line.units) ? "" : " or how many hours"}, so it cannot be counted toward an hourly engagement. Record its hours, or that it bills none, on the contract ledger.`,
         };
       }
       if (builder !== talentUserId) continue;
@@ -199,16 +204,19 @@ export interface IssuedTimesheet {
 /**
  * The billed-and-paid hours, held against the timesheet they should
  * have come from. Refuses when no timesheet has been issued, or when
- * the paid invoices bill this Builder more hours than the latest
- * issued sheet records. Otherwise the paid hours stand unchanged.
+ * the paid invoices bill this Builder more hours than are backed.
+ * Otherwise the paid hours stand unchanged.
  *
- * The sheet is per engagement, not per person. That is enough here
- * because an hourly engagement bills exactly one Builder (margin-totals
- * refuses otherwise).
+ * Backed means both: within the latest issued sheet (the version the
+ * client was shown) and within this Builder's own billable logged
+ * hours. The sheet is per engagement and counts everyone's time,
+ * an admin's or a Builder since removed included, so on its own it
+ * could vouch for hours this Builder never logged.
  */
 export function confirmAgainstTimesheet(
   billed: HoursBilled,
   sheet: IssuedTimesheet | null,
+  builderLoggedHours: number,
 ): HoursBilled {
   if (!billed.ok) return billed;
   if (!sheet) {
@@ -217,14 +225,25 @@ export function confirmAgainstTimesheet(
       reason: `The paid invoices bill ${formatHourCount(billed.hours)}, but no timesheet has been issued for this engagement, so those hours cannot be checked against the work logged. Issue the timesheet from the contract ledger.`,
     };
   }
-  const sheetHours = Math.round((Number(sheet.totalHours ?? 0) || 0) * 100) / 100;
+  const sheetHours = round2(Number(sheet.totalHours ?? 0) || 0);
   if (billed.hours > sheetHours + 0.001) {
     return {
       ok: false,
       reason: `The paid invoices bill ${formatHourCount(billed.hours)}, but the latest issued timesheet records ${formatHourCount(sheetHours)}. An invoice line no longer matches the timesheet; correct the line or reissue the timesheet.`,
     };
   }
+  const logged = round2(Number(builderLoggedHours) || 0);
+  if (billed.hours > logged + 0.001) {
+    return {
+      ok: false,
+      reason: `The paid invoices bill this Builder ${formatHourCount(billed.hours)}, but only ${formatHourCount(logged)} of billable time is logged under their name. The rest of the timesheet is someone else's time.`,
+    };
+  }
   return billed;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 function formatHourCount(hours: number): string {

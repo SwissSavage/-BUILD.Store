@@ -23,6 +23,7 @@ import { db } from "@/db/client";
 import {
   customerFeedback,
   projects as projectsTable,
+  reservePoolLedger,
 } from "@/db/schema";
 import { getProjectById } from "@/lib/readers/projects";
 import { marginTotalsFor, marginTotalsForInvoice } from "@/lib/margin-totals";
@@ -307,6 +308,43 @@ export async function executeGraduatedBonusRelease(
     throw new Error(`Bonus release refused: ${totals.reason}`);
   }
   const totalBonus = totals.bonusCents / 100;
+
+  // The release pays out of this contract's reserve, so the reserve
+  // has to hold it. Two ways it can fall short, both refused rather
+  // than overdrawn (handoff-settlement-money.md: "Refuse rather than
+  // reconcile when hours cannot be established", and the one-hour
+  // contracts are corrected "with the list produced first"):
+  //   - an hourly contract still carrying a pre-0066 credit of one
+  //     hour's margin, which is corrected from that list, not here;
+  //   - a paid invoice whose credit was not made at payment because
+  //     its hours could not be read then. Recording the line's hours
+  //     on the ledger makes the credit.
+  const heldCents = Math.round((await reservePoolBalance(projectId)) * 100);
+  if (heldCents + 1 < totals.bonusCents) {
+    const legacy =
+      totals.basis === "hourly"
+        ? await db
+            .select({ id: reservePoolLedger.id })
+            .from(reservePoolLedger)
+            .where(
+              and(
+                eq(reservePoolLedger.projectId, projectId),
+                eq(reservePoolLedger.direction, "credit"),
+                eq(reservePoolLedger.creditReason, "invoice_collection"),
+                isNull(reservePoolLedger.sourceInvoiceId),
+              ),
+            )
+            .limit(1)
+        : [];
+    throw new Error(
+      `Bonus release refused: this contract's reserve holds ${(heldCents / 100).toFixed(2)}, less than the ${totalBonus.toFixed(2)} margin${totals.hours !== null ? ` on ${totals.hours} hours` : ""} this release would pay. ` +
+        (legacy.length > 0
+          ? "It still carries the one-hour credit written before per-invoice credits; that is corrected from the list Jamar reviews, not here."
+          : totals.basis === "hourly"
+            ? "A paid invoice was not credited when it was paid. Record that invoice's hours on the contract ledger and the credit is made."
+            : "The margin was never credited to the reserve on payment."),
+    );
+  }
 
   // Per-contributor bonus share = weighted by their internal invoice
   // amount, NOT even split. This aligns the bonus math with the same

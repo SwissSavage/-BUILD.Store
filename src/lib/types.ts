@@ -1503,6 +1503,30 @@ export interface InvoiceLineItem {
    * look identical once they are both just a smaller total.
    */
   discountReason?: string | null;
+
+  /* ── Hours recorded after payment ──────────────────────────────
+   *
+   * WHY (2026-12-13, docs/handoff-settlement-money.md, decision 3)
+   *
+   * A paid client line that names no Builder (a free-text line, the
+   * "Contributor billing" line the generator writes, a retroactive
+   * receipt) refuses the hourly margin, and a received invoice's lines
+   * cannot be edited, so the refusal had no fix. Jamar: "a refusal is
+   * a row an admin can see and fix", and "an edited line should be
+   * visible as edited".
+   *
+   * So an admin can record, after payment, whose hours a line billed
+   * or that it bills none. `amount` is never touched; only the fields
+   * that say what the amount was for. These two say who did it and
+   * when, and the ledger shows them.
+   * ───────────────────────────────────────────────────────────── */
+
+  /** When an admin recorded this line's hours (or none) after payment. */
+  hoursAttributedAt?: string | null;
+  /** Who did. */
+  hoursAttributedBy?: string | null;
+  /** True for a line that bills no hours (a fee, materials). Not counted as hours. */
+  notHours?: boolean;
 }
 
 /**
@@ -4949,7 +4973,14 @@ export type AuditLogAction =
    * Financial subset: this is the record of who was billed, when, and
    * which account they were told to pay into.
    */
-  | "invoice.sent_to_client";
+  | "invoice.sent_to_client"
+  /**
+   * An admin recorded, after payment, whose hours a client line billed
+   * or that it bills none (2026-12-13, settlement decision 3). The
+   * line's amount is unchanged; before/after hold the whole line.
+   * Financial subset: it decides how much margin a Builder is paid.
+   */
+  | "invoice.hours_recorded";
 
 export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "user.signed_in": "User signed in",
@@ -5099,6 +5130,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "remittance.disputed": "Payout statement disputed by recipient",
   "invoice.source_document_attached": "Real invoice attached to the record",
   "invoice.sent_to_client": "Invoice emailed to the client",
+  "invoice.hours_recorded": "Hours recorded on a paid invoice line",
 };
 
 /** Coarse resource kinds referenced from audit entries. Keep aligned

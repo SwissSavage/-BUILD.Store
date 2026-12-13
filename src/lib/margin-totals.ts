@@ -9,9 +9,9 @@
  *
  * Not a "use server" module. See collection-math.ts for the rules.
  */
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { invoices, timesheets } from "@/db/schema";
+import { invoices, timeEntries, timesheets } from "@/db/schema";
 import {
   confirmAgainstTimesheet,
   hoursBilledFor,
@@ -110,7 +110,23 @@ async function hourlyOrWhole(
       )
       .orderBy(desc(timesheets.issuedAt), desc(timesheets.createdAt))
       .limit(1);
-    hoursBilled = confirmAgainstTimesheet(hoursBilled, sheet ?? null);
+    // And this Builder's own billable time: the sheet counts
+    // everyone's.
+    const [logged] = await db
+      .select({ hours: sql<string>`COALESCE(SUM(${timeEntries.hours}), 0)` })
+      .from(timeEntries)
+      .where(
+        and(
+          eq(timeEntries.projectId, project.id),
+          eq(timeEntries.userId, members[0]),
+          eq(timeEntries.billable, true),
+        ),
+      );
+    hoursBilled = confirmAgainstTimesheet(
+      hoursBilled,
+      sheet ?? null,
+      Number(logged?.hours ?? 0),
+    );
   }
   return marginTotals({
     basis: "hourly",

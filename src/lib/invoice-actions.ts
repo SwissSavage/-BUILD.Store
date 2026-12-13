@@ -534,6 +534,141 @@ export async function markLedgerInvoiceReceived(
 }
 
 /**
+ * Record, after payment, whose hours a client invoice line billed, or
+ * that it bills none.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-13, docs/handoff-settlement-money.md, decision 3)
+ *
+ * An hourly engagement's margin is counted from the paid client lines
+ * that name the Builder and their hours. A line that names nobody (a
+ * free-text line, the generator's "Contributor billing" line, a
+ * retroactive receipt) refuses the margin, and a received invoice's
+ * lines are locked, so that refusal had no fix. Jamar: "a refusal is a
+ * row an admin can see and fix", and "an edited line should be visible
+ * as edited".
+ *
+ * So this records two facts on one line and nothing else: whose hours
+ * and how many, or "not hours". The amount the client paid is never
+ * touched. The line keeps who recorded it and when, the ledger shows
+ * that, and the audit entry holds the line before and after. A line
+ * already carrying a Builder, or already recorded, is refused: a
+ * second change to money already counted is a correction, not this.
+ *
+ * Once recorded on a fully paid invoice, the reserve credit that could
+ * not be made at payment is made now (idempotent per invoice, 0066).
+ * The hours still have to be backed by the issued timesheet before any
+ * margin is paid out (margin-totals).
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function recordInvoiceLineHours(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+
+  const invoiceId = String(formData.get("invoiceId") ?? "").trim();
+  const lineId = String(formData.get("lineId") ?? "").trim();
+  const mode = String(formData.get("mode") ?? "").trim();
+  if (!invoiceId || !lineId) throw new Error("Invoice and line are required.");
+  if (mode !== "hours" && mode !== "not_hours") {
+    throw new Error("Say whether the line bills hours or not.");
+  }
+
+  const [inv] = await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1);
+  if (!inv) throw new Error("Invoice not found.");
+  if (inv.direction !== "coop_to_client" && inv.direction !== "retroactive_receipt") {
+    throw new Error("Only a client invoice or receipt carries billed hours.");
+  }
+  if (inv.status !== "received" && inv.status !== "partially_received") {
+    throw new Error(
+      "Hours are recorded here only on a paid invoice. An unpaid one can still be edited directly.",
+    );
+  }
+  if (!inv.contractId) throw new Error("This invoice is not on a contract.");
+
+  const lines = (inv.lineItems ?? []) as InvoiceLineItem[];
+  const index = lines.findIndex((l) => l.id === lineId);
+  if (index < 0) throw new Error("Line not found on this invoice.");
+  const line = lines[index];
+  if (line.isProcessingFee) throw new Error("The processing fee line bills no hours.");
+  if (line.builderUserId || line.notHours || line.hoursAttributedAt) {
+    throw new Error(
+      "This line already says whose hours it bills. Changing that on a paid invoice is a correction, not a recording.",
+    );
+  }
+
+  const now = new Date().toISOString();
+  let next: InvoiceLineItem;
+  if (mode === "not_hours") {
+    next = { ...line, notHours: true, hoursAttributedAt: now, hoursAttributedBy: admin.id };
+  } else {
+    const builderUserId = String(formData.get("builderUserId") ?? "").trim();
+    const hours = Number(String(formData.get("hours") ?? "").trim());
+    if (!Number.isFinite(hours) || hours <= 0 || hours > 10000) {
+      throw new Error("Enter the number of hours this line billed.");
+    }
+    const [project] = await db
+      .select({ assignedMemberIds: projects.assignedMemberIds })
+      .from(projects)
+      .where(eq(projects.id, inv.contractId))
+      .limit(1);
+    const members = ((project?.assignedMemberIds ?? []) as string[]).filter(Boolean);
+    if (!builderUserId || !members.includes(builderUserId)) {
+      throw new Error("Choose a Builder assigned to this contract.");
+    }
+    next = {
+      ...line,
+      builderUserId,
+      units: (Math.round(hours * 100) / 100).toFixed(2),
+      unitLabel: "hours",
+      hoursAttributedAt: now,
+      hoursAttributedBy: admin.id,
+    };
+  }
+
+  const updated = lines.map((l, i) => (i === index ? next : l));
+  // Guarded on the line still being unrecorded, so two admins recording
+  // the same line together cannot both land.
+  const written = await db
+    .update(invoices)
+    .set({ lineItems: updated, updatedAt: now })
+    .where(
+      and(
+        eq(invoices.id, inv.id),
+        eq(invoices.updatedAt, inv.updatedAt),
+      ),
+    )
+    .returning({ id: invoices.id });
+  if (written.length === 0) {
+    throw new Error("This invoice changed while you were recording. Reload and try again.");
+  }
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "invoice.hours_recorded",
+    resourceKind: "invoice",
+    resourceId: inv.id,
+    before: { line },
+    after: { line: next },
+    reason:
+      mode === "not_hours"
+        ? `Line ${index + 1} of ${inv.number} recorded as billing no hours.`
+        : `Line ${index + 1} of ${inv.number} recorded as ${next.units} hours.`,
+  });
+
+  // The credit skipped at payment, if this invoice is fully paid.
+  await recordClientCollection({
+    id: inv.id,
+    direction: inv.direction,
+    status: inv.status,
+    contractId: inv.contractId,
+  });
+
+  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
+  revalidatePath("/admin/reserve");
+}
+
+/**
  * Admin logs payment received on an external (coop_to_client) invoice.
  * This is the moment the payout gate opens for settlement to fire —
  * once a coop_to_client invoice is `received`, hasValidPayoutDocument()

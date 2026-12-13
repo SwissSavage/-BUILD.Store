@@ -988,9 +988,9 @@ async function BonusReleasePanel({
           <StatusPill tone="bad">Hours not readable</StatusPill>
           <p className="mt-2 text-ink">{totals.reason}</p>
           <p className="mt-1 text-[11px] text-ink-muted">
-            The margin is a rate per hour on this engagement, so it cannot
-            be reconciled until every paid client invoice line says whose
-            hours it bills and how many. Nothing is reconciled as zero.
+            The margin is a rate per hour on this engagement. It is counted
+            on the hours the client has paid for, and only once the issued
+            timesheet backs them. Nothing is reconciled as zero.
           </p>
         </div>
       )}

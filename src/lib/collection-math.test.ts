@@ -174,33 +174,53 @@ test("fixed and legacy contracts already store totals", () => {
 // ── billed hours held against the timesheet (decision 3) ─────────
 
 test("paid hours backed by the issued timesheet stand unchanged", () => {
-  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, { totalHours: "40.00" });
+  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, { totalHours: "40.00" }, 40);
   assert.deepEqual(r, { ok: true, hours: 40 });
 });
 
 test("fewer paid hours than the sheet records stand: only paid hours earn margin", () => {
-  const r = confirmAgainstTimesheet({ ok: true, hours: 25 }, { totalHours: "40.00" });
+  const r = confirmAgainstTimesheet({ ok: true, hours: 25 }, { totalHours: "40.00" }, 40);
   assert.deepEqual(r, { ok: true, hours: 25 });
 });
 
 test("no issued timesheet refuses, naming the hours that could not be checked", () => {
-  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, null);
+  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, null, 40);
   assert.equal(r.ok, false);
   assert.match((r as { reason: string }).reason, /40 hours.*no timesheet has been issued/);
 });
 
 test("more paid hours than the issued timesheet refuses, naming both figures", () => {
-  const r = confirmAgainstTimesheet({ ok: true, hours: 42.5 }, { totalHours: "40.25" });
+  const r = confirmAgainstTimesheet({ ok: true, hours: 42.5 }, { totalHours: "40.25" }, 50);
   assert.equal(r.ok, false);
   assert.match((r as { reason: string }).reason, /42\.5 hours.*records 40\.25 hours/);
 });
 
 test("a cent of rounding is not drift", () => {
-  const r = confirmAgainstTimesheet({ ok: true, hours: 14.25 }, { totalHours: 14.25 });
+  const r = confirmAgainstTimesheet({ ok: true, hours: 14.25 }, { totalHours: 14.25 }, 14.25);
   assert.deepEqual(r, { ok: true, hours: 14.25 });
 });
 
 test("an earlier refusal passes through untouched", () => {
   const refused = { ok: false as const, reason: "FM-1 line 1 does not name the Builder" };
-  assert.deepEqual(confirmAgainstTimesheet(refused, null), refused);
+  assert.deepEqual(confirmAgainstTimesheet(refused, null, 0), refused);
+});
+
+test("hours the sheet covers but this Builder never logged refuse: the sheet counts everyone's time", () => {
+  const r = confirmAgainstTimesheet({ ok: true, hours: 40 }, { totalHours: "40.00" }, 30);
+  assert.equal(r.ok, false);
+  assert.match((r as { reason: string }).reason, /bill this Builder 40 hours, but only 30 hours/);
+});
+
+test("a line an admin recorded as not hours is skipped, not refused", () => {
+  const r = hoursBilledFor(
+    [paid("FM-6", [hourLine("12"), { description: "Network fee (15%)", amount: "300.00", notHours: true }])],
+    BUILDER,
+  );
+  assert.deepEqual(r, { ok: true, hours: 12 });
+});
+
+test("the refusal for an unattributed line says where to fix it", () => {
+  const r = hoursBilledFor([paid("FM-7", [{ description: "Contributor billing", amount: "900.00" }])], BUILDER);
+  assert.equal(r.ok, false);
+  assert.match((r as { reason: string }).reason, /Record its hours, or that it bills none, on the contract ledger/);
 });

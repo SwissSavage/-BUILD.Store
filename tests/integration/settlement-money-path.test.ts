@@ -117,6 +117,9 @@ after(async () => {
   await pool.query(`DELETE FROM engagement_terms WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM invoices WHERE contract_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM notifications WHERE user_id LIKE $1`, [`%_${run}_%`]);
+  await pool.query(`DELETE FROM time_entries WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM timesheets WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM reserve_pool_ledger WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM projects WHERE title LIKE $1`, [mine]);
   await pool.query(`DELETE FROM clients WHERE display_name LIKE $1`, [mine]);
   await pool.query(`DELETE FROM users WHERE id LIKE $1`, [`%_${run}_%`]);
@@ -240,8 +243,31 @@ const hoursLine = (hours: number, rate = 59): Line => ({
  * gate, which these engagements never pass; the release only reads
  * the latest issued sheet's cumulative hours.
  */
-async function issuedSheet(projectId: string, hours: number, issuedAt = new Date()): Promise<string> {
+async function issuedSheet(
+  projectId: string,
+  hours: number,
+  issuedAt = new Date(),
+  // Whose time the sheet's hours are, logged as time entries the way
+  // logTimeEntry writes them. Null logs none.
+  loggedFor: string | null = builder.id as string,
+): Promise<string> {
   const sheetId = id("ts");
+  if (loggedFor) {
+    // Only the difference from what is already logged, so a second,
+    // cumulative sheet does not double the time behind it.
+    const prior = await pool.query(
+      `SELECT COALESCE(SUM(hours), 0)::numeric AS h FROM time_entries WHERE project_id = $1 AND user_id = $2`,
+      [projectId, loggedFor],
+    );
+    const add = hours - Number(prior.rows[0].h);
+    if (add > 0) {
+      await pool.query(
+        `INSERT INTO time_entries (id, project_id, user_id, work_date, hours, description)
+         VALUES ($1, $2, $3, '2026-11-02', $4, 'Design')`,
+        [id("te"), projectId, loggedFor, add.toFixed(2)],
+      );
+    }
+  }
   await dbmod.db.insert(schema.timesheets).values({
     id: sheetId,
     projectId,
@@ -540,4 +566,129 @@ test("hourly: a sheet recording more than was paid releases on the paid hours on
   );
   assert.equal(audit.rows[0].after.billedHours, 25, "the unpaid 15 hours earn nothing yet");
   assert.equal(audit.rows[0].after.bonusMarginTotal, (perHour * 25).toFixed(2));
+});
+
+test("hourly: a sheet that counts someone else's time does not vouch for this Builder's hours", async () => {
+  const p = await hourlyEngagement("Someone else's time");
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  // 40 hours on the sheet, but they are the admin's, not the Builder's.
+  await issuedSheet(p, 40, new Date(), admin.id as string);
+  await assert.rejects(
+    bonus.executeBonusDecision(form({ projectId: p })),
+    /bill this Builder 40 hours, but only 0 hours of billable time is logged under their name/,
+  );
+});
+
+// ── recording hours on a paid line (decision 3: a refusal an admin can fix) ──
+
+test("hourly: recording a paid free-text line's hours makes the skipped credit and unblocks release", async () => {
+  const p = await hourlyEngagement("Record hours");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const lineId = id("li");
+  const inv = await invoice(p, {
+    direction: "coop_to_client",
+    status: "issued",
+    amount: 2360,
+    lines: [
+      { id: lineId, description: "Contributor billing — FM-INT-1", amount: "2000.00" },
+      { id: id("li"), description: "Network fee (15%)", amount: "360.00" },
+    ],
+  });
+  await invoiceActions.markExternalInvoicePaid(form({ id: inv, method: "ach_mercury" }));
+  assert.deepEqual(await reserveCredits(p), [], "nothing credited while the hours are unknown");
+
+  await invoiceActions.recordInvoiceLineHours(
+    form({ invoiceId: inv, lineId, mode: "hours", builderUserId: builder.id as string, hours: 40 }),
+  );
+  const row = await pool.query(`SELECT line_items, subtotal FROM invoices WHERE id = $1`, [inv]);
+  const recorded = row.rows[0].line_items[0];
+  assert.equal(recorded.amount, "2000.00", "the amount the client paid is untouched");
+  assert.equal(recorded.units, "40.00");
+  assert.equal(recorded.unitLabel, "hours");
+  assert.equal(recorded.builderUserId, builder.id);
+  assert.ok(recorded.hoursAttributedAt, "an edited line reads as edited");
+  assert.equal(recorded.hoursAttributedBy, admin.id);
+  // The fee line still names nobody, so the margin still refuses, and
+  // so does the credit.
+  assert.deepEqual(await reserveCredits(p), []);
+  const feeLine = row.rows[0].line_items[1].id;
+  await invoiceActions.recordInvoiceLineHours(form({ invoiceId: inv, lineId: feeLine, mode: "not_hours" }));
+  assert.deepEqual(await reserveCredits(p), [(perHour * 40).toFixed(2)], "the credit skipped at payment is made now");
+
+  const audit = await pool.query(
+    `SELECT before, after FROM audit_log_entries WHERE resource_id = $1 AND action = 'invoice.hours_recorded' ORDER BY created_at`,
+    [inv],
+  );
+  assert.equal(audit.rows.length, 2);
+  assert.equal(audit.rows[0].before.line.builderUserId ?? null, null);
+  assert.equal(audit.rows[0].after.line.units, "40.00");
+
+  await issuedSheet(p, 40);
+  await reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string }));
+  const balance = await pool.query(
+    `SELECT COALESCE(SUM(amount), 0)::numeric(12,2) AS b FROM reserve_pool_ledger WHERE project_id = $1`,
+    [p],
+  );
+  assert.equal(Number(balance.rows[0].b).toFixed(2), "0.00", "released exactly what was credited");
+});
+
+test("recording hours: refused for a non-admin, an unpaid invoice, a line already recorded, and a Builder not on the contract", async () => {
+  const p = await hourlyEngagement("Record refusals");
+  const lineId = id("li");
+  const unpaid = await invoice(p, {
+    direction: "coop_to_client",
+    status: "issued",
+    amount: 500,
+    lines: [{ id: lineId, description: "Ozy Design Services $65/hr", amount: "500.00" }],
+  });
+  await assert.rejects(
+    invoiceActions.recordInvoiceLineHours(form({ invoiceId: unpaid, lineId, mode: "not_hours" })),
+    /only on a paid invoice/,
+  );
+  await invoiceActions.markExternalInvoicePaid(form({ id: unpaid, method: "ach_mercury" }));
+  await assert.rejects(
+    invoiceActions.recordInvoiceLineHours(
+      form({ invoiceId: unpaid, lineId, mode: "hours", builderUserId: admin.id as string, hours: 8 }),
+    ),
+    /Choose a Builder assigned to this contract/,
+  );
+  actor = builder;
+  await assert.rejects(
+    invoiceActions.recordInvoiceLineHours(form({ invoiceId: unpaid, lineId, mode: "not_hours" })),
+    /not an admin/,
+  );
+  actor = admin;
+  await invoiceActions.recordInvoiceLineHours(
+    form({ invoiceId: unpaid, lineId, mode: "hours", builderUserId: builder.id as string, hours: 8 }),
+  );
+  await assert.rejects(
+    invoiceActions.recordInvoiceLineHours(form({ invoiceId: unpaid, lineId, mode: "not_hours" })),
+    /already says whose hours it bills/,
+  );
+});
+
+test("graduated release refuses rather than overdraw a reserve still holding the old one-hour credit", async () => {
+  const p = await hourlyEngagement("Old one-hour credit");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  // What the code before per-invoice credits wrote: one credit, no
+  // invoice, the per-hour figure.
+  await pool.query(
+    `INSERT INTO reserve_pool_ledger (id, project_id, amount, direction, credit_reason, rationale, created_at)
+     VALUES ($1, $2, $3, 'credit', 'invoice_collection', 'legacy one-hour credit', now())`,
+    [id("rpl"), p, perHour.toFixed(2)],
+  );
+  // Payment recorded in the database directly, as it was before this
+  // PR, so no per-invoice credit exists beside the legacy row.
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 40 * 59, lines: [hoursLine(40)] });
+  await issuedSheet(p, 40);
+  await assert.rejects(
+    reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+    /reserve holds .* less than the .* margin on 40 hours.*corrected from the list Jamar reviews/,
+  );
+  const debits = await pool.query(
+    `SELECT count(*)::int AS n FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
+    [p],
+  );
+  assert.equal(debits.rows[0].n, 0);
 });

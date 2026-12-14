@@ -2691,20 +2691,23 @@ export interface PeerReview {
   contextId: string;
   reviewerId: string;
   revieweeId: string;
-  /** Overall 1–5. */
+  /**
+   * Overall, in integer half-steps 2..10 (7 is 3.5 stars) since
+   * drizzle/0054. Display with formatStars / toStars.
+   */
   stars: number;
-  /** Sub-dimensions, all 1–5. */
+  /** Sub-dimensions, all half-steps 2..10. */
   collaboration: number;
   craft: number;
   reliability: number;
   /**
-   * Professionalism sub-rating (task #28). 1–5 peer-graded sentiment
+   * Professionalism sub-rating (task #28). Half-step (2..10) peer-graded sentiment
    * for client-facing conduct. Nullable on legacy rows that predate
    * the rubric addition; new submissions always populate.
    */
   professionalism: number | null;
   /**
-   * Communication sub-rating (Aug 2026). 1–5 peer-graded assessment
+   * Communication sub-rating (Aug 2026). Half-step (2..10) peer-graded assessment
    * of how the reviewee kept the room informed — clarity, cadence,
    * proactive check-ins. Distinct from Collaboration (how they work
    * WITH people) — Communication scores how they SIGNAL.
@@ -2803,9 +2806,12 @@ export interface CustomerFeedback {
   contextId: string;
   customerName: string;
   customerEmail: string;
-  /** Overall 1–5. */
+  /**
+   * Overall, in integer half-steps 2..10 (7 is 3.5 stars) since
+   * drizzle/0054, despite the name. Display with formatStars / toStars.
+   */
   overallStars: number;
-  /** Sub-dimensions, all 1–5. */
+  /** Sub-dimensions, all half-steps 2..10. */
   metExpectations: number;
   communication: number;
   /** Honest "would you hire/buy again?" boolean. */

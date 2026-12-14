@@ -25,6 +25,7 @@ import {
 } from "@/lib/client-feedback-confirmation-actions";
 import { adminName } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { formatStars } from "@/lib/ratings";
 
 export const dynamic = "force-dynamic";
 
@@ -88,7 +89,8 @@ export default async function ClientFeedbackConfirmPage({
               Overall rating
             </p>
             <p className="mt-1 font-display text-3xl font-semibold">
-              {row.overallStars} / 5
+              {/* Half-steps since drizzle/0054: 7 is 3.5 stars. */}
+              {formatStars(row.overallStars)} / 5
             </p>
           </div>
           <div className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3">

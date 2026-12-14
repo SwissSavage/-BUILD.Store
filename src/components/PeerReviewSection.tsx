@@ -16,6 +16,7 @@ import { Button } from "@/components/Button";
  */
 import { getAllUsers } from "@/lib/readers/users";
 import { getReviewsBy, safely } from "@/lib/readers";
+import { formatStars } from "@/lib/ratings";
 import { submitPeerReview } from "@/lib/peer-review-actions";
 import { publicName, type Project, type User } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
@@ -136,7 +137,8 @@ function ReviewedStub({
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium">{publicName(teammate)}</span>
         <span className="text-xs uppercase tracking-wider text-[#007048]">
-          Submitted · {stars}★
+          {/* Half-steps since drizzle/0054. */}
+          Submitted · {formatStars(stars)}★
         </span>
       </div>
     </div>

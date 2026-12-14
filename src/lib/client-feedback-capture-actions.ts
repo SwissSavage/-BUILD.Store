@@ -34,6 +34,7 @@ import { getProjectById } from "@/lib/readers/projects";
 import { customerFeedbackReader, minutesReader } from "@/lib/readers";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import type { CustomerFeedback } from "@/lib/types";
+import { formatStars, parseWholeStars } from "@/lib/ratings";
 
 function nextFeedbackId(): string {
   return `cf_${Date.now().toString(36)}_${Math.random()
@@ -91,9 +92,13 @@ export async function captureClientFeedbackDuringCall(
       "Capture context required — e.g. \"Q3 review call 2026-08-04\".",
     );
   }
-  const overallStars = Number(overallStarsRaw);
-  if (!Number.isFinite(overallStars) || overallStars < 1 || overallStars > 5) {
-    throw new Error("Overall rating must be 1–5.");
+  // The admin types whole stars, as the client said them on the call.
+  // customer_feedback stores half-steps 2..10 since drizzle/0054, and
+  // saving the raw 1-5 recorded a five-star client as 2.5 stars in the
+  // blend that moves the bonus. See parseWholeStars.
+  const overallStars = parseWholeStars(overallStarsRaw);
+  if (overallStars === null) {
+    throw new Error("Overall rating must be a whole number of stars, 1–5.");
   }
   const wouldHireAgain = wouldHireAgainRaw === "yes";
   if (!clientName) throw new Error("Client name required.");
@@ -196,12 +201,14 @@ export async function captureClientFeedbackDuringCall(
     after: {
       kind: "customer_feedback_captured_by_admin",
       projectId,
-      overallStars,
+      // Named for its scale so the audit trail is not ambiguous the
+      // way the rows themselves became.
+      overallHalfSteps: overallStars,
       meetingMinuteId,
       captureContext,
       confirmationToken,
     },
-    reason: `Admin captured client rating (${overallStars}/5) during CX call. Meeting minute: ${meetingMinuteId}. Confirmation magic-link fired to ${clientEmail}.`,
+    reason: `Admin captured client rating (${formatStars(overallStars)}/5) during CX call. Meeting minute: ${meetingMinuteId}. Confirmation magic-link fired to ${clientEmail}.`,
   });
 
   // Confirmation magic-link — MVP logs the intent; production

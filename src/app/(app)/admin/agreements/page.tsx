@@ -25,7 +25,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getAllUsers } from "@/lib/readers/users";
-import { agreementReader, safely } from "@/lib/readers";
+import { agreementReader, outstandingAgreements, safely } from "@/lib/readers";
 import { publicName } from "@/lib/types";
 import type { Agreement, User } from "@/lib/types";
 import {
@@ -165,9 +165,7 @@ export default async function AdminAgreementsPage() {
   // agreement existed nowhere except the audit log. Jamar: "I just
   // sent out another NCNDA to Aftab, but I'm not seeing it in my
   // inbox." He was right, and there was nothing to see.
-  const outstanding = allAgreements
-    .filter((a) => !a.signedAt)
-    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const outstanding = outstandingAgreements(allAgreements);
 
   const partyName = (a: Agreement): string => {
     if (a.userId) {

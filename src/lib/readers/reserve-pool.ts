@@ -5,7 +5,7 @@
  * `mock-data/reserve-pool.ts` and `mock-data/engagement-recovery-pools.ts`,
  * with the same names and shapes so call sites only gain an `await`.
  */
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   engagementRecoveryPools,
@@ -59,9 +59,38 @@ export async function allReserveEntries(): Promise<ReservePoolLedgerEntry[]> {
  * Has this project already been credited for a given reason? Backs the
  * idempotency guard on invoice-collection funding.
  */
+/**
+ * Whether an hourly contract still holds the one-hour invoice_collection
+ * credit written before 0066: a credit with no source invoice. It is
+ * corrected from the list Jamar reviews; until then no per-invoice
+ * credit is made beside it (reserve-actions, review of #364).
+ */
+export async function hasLegacyHourlyCredit(projectId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: reservePoolLedger.id })
+    .from(reservePoolLedger)
+    .where(
+      and(
+        eq(reservePoolLedger.projectId, projectId),
+        eq(reservePoolLedger.direction, "credit"),
+        eq(reservePoolLedger.creditReason, "invoice_collection"),
+        isNull(reservePoolLedger.sourceInvoiceId),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function hasReserveCredit(
   projectId: string,
   creditReason: string,
+  /**
+   * Hourly collections are credited once per paid invoice (0066), so
+   * the guard asks about that invoice. Omitted: any credit for the
+   * reason on the project, the once-per-project rule fixed contracts
+   * keep.
+   */
+  sourceInvoiceId?: string,
 ): Promise<boolean> {
   const rows = await db
     .select({ id: reservePoolLedger.id })
@@ -71,6 +100,9 @@ export async function hasReserveCredit(
         eq(reservePoolLedger.projectId, projectId),
         eq(reservePoolLedger.direction, "credit"),
         eq(reservePoolLedger.creditReason, creditReason as "invoice_collection"),
+        sourceInvoiceId === undefined
+          ? undefined
+          : eq(reservePoolLedger.sourceInvoiceId, sourceInvoiceId),
       ),
     )
     .limit(1);

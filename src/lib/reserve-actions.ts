@@ -23,8 +23,10 @@ import { db } from "@/db/client";
 import {
   customerFeedback,
   projects as projectsTable,
+  reservePoolLedger,
 } from "@/db/schema";
 import { getProjectById } from "@/lib/readers/projects";
+import { marginTotalsFor, marginTotalsForInvoice } from "@/lib/margin-totals";
 import { getUserById } from "@/lib/readers/users";
 import {
   customerFeedbackReader,
@@ -32,6 +34,7 @@ import {
 } from "@/lib/readers";
 import {
   getComposite,
+  hasLegacyHourlyCredit,
   hasReserveCredit,
   reservePoolBalance,
 } from "@/lib/readers/reserve-pool";
@@ -73,6 +76,12 @@ import type {
 export async function creditReserveOnInvoiceCollection(input: {
   projectId: string;
   /**
+   * The client invoice whose payment this is. An hourly engagement is
+   * credited the margin on that invoice's hours, once per invoice; a
+   * fixed or legacy one is credited its whole margin once per project.
+   */
+  invoiceId?: string | null;
+  /**
    * @deprecated Ignored. Identity comes from the session.
    *
    * ─────────────────────────────────────────────────────────
@@ -96,14 +105,57 @@ export async function creditReserveOnInvoiceCollection(input: {
   const project = await getProjectById(input.projectId);
   if (!project) return null;
   if (!project.talentBonusAmount) return null;
-  const amount = Number(project.talentBonusAmount);
+  // On an hourly engagement talentBonusAmount is per hour, and this
+  // credited the per-hour figure as the whole margin. It now credits
+  // the margin on the hours this invoice billed, once per invoice
+  // (0066), so the credits add up to what both bonus releases work
+  // from: the hours on every paid invoice. An invoice whose hours
+  // cannot be read is not credited as zero; it is not credited, and
+  // the release refuses on the same line.
+  const hourly = project.engagementBasis === "hourly";
+  if (hourly && !input.invoiceId) return null;
+  // ─────────────────────────────────────────────────────────────
+  // WHY (2026-12-13, review of #364)
+  //
+  // A contract still holding the one-hour credit from before 0066 is
+  // corrected from the list Jamar reviews, against a known set, not
+  // swept. Crediting its invoices per invoice beside that row holds the
+  // hour twice, and the surplus the release does not pay routes to the
+  // Engagement Recovery Pool as money no client paid. So none is made
+  // here until the correction; the graduated release refuses on the
+  // shortfall and says why, and collectionGaps reports the same reason.
+  // ─────────────────────────────────────────────────────────────
+  if (hourly && (await hasLegacyHourlyCredit(input.projectId))) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[reserve] invoice_collection credit not made for ${input.projectId}: still holds the one-hour credit, corrected from the list Jamar reviews`,
+    );
+    return null;
+  }
+  const totals = hourly
+    ? await marginTotalsForInvoice(project, input.invoiceId as string)
+    : await marginTotalsFor(project);
+  if (!totals.ok) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[reserve] invoice_collection credit not made for ${input.projectId}: ${totals.reason}`,
+    );
+    return null;
+  }
+  const amount = totals.bonusCents / 100;
   if (amount <= 0) return null;
 
-  // Idempotency guard. Also enforced by a partial unique index in
-  // 0015 — two invoice-payment webhooks arriving together can both
-  // pass this check, and double-funding the reserve inflates every
-  // contributor's bonus release downstream.
-  if (await hasReserveCredit(input.projectId, "invoice_collection")) {
+  // Idempotency guard. Also enforced by a partial unique index (0015,
+  // per invoice since 0066): two invoice payments arriving together
+  // can both pass this check, and double-funding the reserve inflates
+  // every contributor's bonus release downstream.
+  if (
+    await hasReserveCredit(
+      input.projectId,
+      "invoice_collection",
+      hourly ? (input.invoiceId as string) : undefined,
+    )
+  ) {
     return null;
   }
 
@@ -115,7 +167,10 @@ export async function creditReserveOnInvoiceCollection(input: {
     debitReason: null,
     recipientId: null,
     actorUserId: actorUserId,
-    rationale: `Top − bottom delta credited on external invoice payment (${amount.toFixed(2)}).`,
+    rationale: hourly
+      ? `Bonus margin on ${totals.hours} hours billed, credited on payment of invoice ${input.invoiceId} (${amount.toFixed(2)}).`
+      : `Top − bottom delta credited on external invoice payment (${amount.toFixed(2)}).`,
+    sourceInvoiceId: hourly ? (input.invoiceId as string) : null,
   });
 
   const actor = actorUserId
@@ -265,7 +320,50 @@ export async function executeGraduatedBonusRelease(
     projectId,
   });
 
-  const totalBonus = Number(project.talentBonusAmount);
+  // Whole-contract margin, not the per-hour figure an hourly
+  // engagement stores.
+  const totals = await marginTotalsFor(project);
+  if (!totals.ok) {
+    throw new Error(`Bonus release refused: ${totals.reason}`);
+  }
+  const totalBonus = totals.bonusCents / 100;
+
+  // The release pays out of this contract's reserve, so the reserve
+  // has to hold it. Two ways it can fall short, both refused rather
+  // than overdrawn (handoff-settlement-money.md: "Refuse rather than
+  // reconcile when hours cannot be established", and the one-hour
+  // contracts are corrected "with the list produced first"):
+  //   - an hourly contract still carrying a pre-0066 credit of one
+  //     hour's margin, which is corrected from that list, not here;
+  //   - a paid invoice whose credit was not made at payment because
+  //     its hours could not be read then. Recording the line's hours
+  //     on the ledger makes the credit.
+  const heldCents = Math.round((await reservePoolBalance(projectId)) * 100);
+  if (heldCents + 1 < totals.bonusCents) {
+    const legacy =
+      totals.basis === "hourly"
+        ? await db
+            .select({ id: reservePoolLedger.id })
+            .from(reservePoolLedger)
+            .where(
+              and(
+                eq(reservePoolLedger.projectId, projectId),
+                eq(reservePoolLedger.direction, "credit"),
+                eq(reservePoolLedger.creditReason, "invoice_collection"),
+                isNull(reservePoolLedger.sourceInvoiceId),
+              ),
+            )
+            .limit(1)
+        : [];
+    throw new Error(
+      `Bonus release refused: this contract's reserve holds ${(heldCents / 100).toFixed(2)}, less than the ${totalBonus.toFixed(2)} margin${totals.hours !== null ? ` on ${totals.hours} hours` : ""} this release would pay. ` +
+        (legacy.length > 0
+          ? "It still carries the one-hour credit written before per-invoice credits; that is corrected from the list Jamar reviews, not here."
+          : totals.basis === "hourly"
+            ? "A paid invoice was not credited when it was paid. Record that invoice's hours on the contract ledger and the credit is made."
+            : "The margin was never credited to the reserve on payment."),
+    );
+  }
 
   // Per-contributor bonus share = weighted by their internal invoice
   // amount, NOT even split. This aligns the bonus math with the same

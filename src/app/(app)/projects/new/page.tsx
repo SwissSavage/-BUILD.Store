@@ -93,7 +93,11 @@ async function createInitiative(formData: FormData) {
     // never lit the admin queue.
     await notify({
       userId: admin.id,
-      kind: "prospective_contribution",
+      // Not prospective_contribution. That kind means a stranger is
+      // offering work and its label says "Outside contributor", which
+      // is what a member or admin proposing internal work was being
+      // called in the admin queue.
+      kind: "internal_initiative",
       title: `Initiative proposed: ${title}`,
       body: `${proposer.firstName ?? proposer.handle ?? "A member"} proposed a new internal initiative. Review + assign contributors.`,
       href: `/admin/projects`,

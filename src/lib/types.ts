@@ -3086,6 +3086,7 @@ export type NotificationKind =
   | "project_application"
   | "project_application_decision"
   | "prospective_contribution"
+  | "internal_initiative"
   | "peer_review_requested"
   | "customer_feedback_received"
   | "customer_review_optin"
@@ -3153,6 +3154,15 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   project_application: "Project application",
   project_application_decision: "Project decision",
   prospective_contribution: "Outside contributor",
+  /**
+   * An initiative proposed from inside — a member or an admin, not a
+   * stranger offering work. It used to reuse prospective_contribution,
+   * so Jamar proposing The Surveillance Files arrived in the admin
+   * queue labelled "Outside contributor". Two different events sharing
+   * one kind means one of them is described wrongly, and it was always
+   * going to be this one.
+   */
+  internal_initiative: "Internal initiative",
   peer_review_requested: "Peer review",
   customer_feedback_received: "Customer feedback",
   customer_review_optin: "Google review opt-in",

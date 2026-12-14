@@ -37,6 +37,7 @@ const KIND_ACCENT: Record<NotificationKind, string> = {
   project_application: "#5070F0",
   project_application_decision: "#D828A0",
   prospective_contribution: "#007048",
+  internal_initiative: "#5070F0",
   peer_review_requested: "#5070F0",
   customer_feedback_received: "#D828A0",
   customer_review_optin: "#5070F0",

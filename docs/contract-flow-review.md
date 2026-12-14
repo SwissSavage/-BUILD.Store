@@ -178,6 +178,19 @@ Dropped: the Builder engagement confirmation, the in-app SOW editor and generato
 
 **Separate PR: settlement money path.** Filter `collectedRevenue` by direction, settle per-hour against total units for hourly engagements, and record collected revenue when the client invoice is marked paid on `/admin/invoices`.
 
+### Settlement decisions (Jamar, 2026-12-11)
+
+1. **Builder invoices in revenue and retroactive receipts are one bug.** Revenue counts `coop_to_client` and `retroactive_receipt` only. A retroactive receipt is just another client payment and keeps counting; `hasValidPayoutDocument` accepts one as the document that authorizes settlement.
+2. **Partials do not count yet.** Settlement is one-shot per contract (settle refuses once any `revenue_splits` row exists), so counting a partial would settle a fraction and lock the contract. Keep summing fully received client invoices. Counting partials and settling the delta instead of the total ship together as one later PR; either half alone is worse than neither.
+3. **Hourly margin is per hour.** `talentBaseAmount` and `talentBonusAmount` are per hour on hourly engagements. Totals use the hours on paid client invoice lines (`units`, `unitLabel`, `builderUserId`), and a line that cannot say whose hours it bills or how many refuses rather than reconciling a zero.
+4. **The bonus double payment (settlement and release overlapping) is its own PR.**
+5. **Revenue is `paidAmount` with no voids.** `clientInvoicesFor` shares only the direction filter; it keeps voids for display and ignores amounts.
+
+Shipped in the settlement money path PR. Open for Jamar:
+
+- The `/admin/invoices` generator and the Builder invoice form write free-text lines, so an hourly contract billed through them refuses bonus release until those writers carry hours.
+- On a card-paid invoice `paidAmount` includes the Stripe processing fee, which the old ledger sum (`subtotal`) left out.
+
 **Later, not in this work:** a single deal owner per contract, so full members can sign off on deals they manage.
 
 ## Not checked

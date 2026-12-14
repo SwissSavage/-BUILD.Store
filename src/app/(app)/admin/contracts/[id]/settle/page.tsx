@@ -31,6 +31,9 @@ import { Button } from "@/components/Button";
  * REPLACE WITH: Drizzle insert into `revenue_splits` + Stripe Connect
  * transfers + audit log entries on every decision.
  */
+import { StatusPill } from "@/components/StatusPill";
+import { marginTotalsFor } from "@/lib/margin-totals";
+import { collectedRevenueForMoney, collectedRevenueNow } from "@/lib/collected-revenue";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -112,9 +115,7 @@ async function settleContract(formData: FormData) {
     .from(projects)
     .where(eq(projects.id, contractId))
     .limit(1);
-  if (!project || !project.collectedRevenue) {
-    throw new Error("Contract not eligible — no collected revenue.");
-  }
+  if (!project) throw new Error("Contract not found.");
   // Paying out completes the contract, so it waits on the paperwork
   // like every other step of the work (contract flow PR 5).
   const blocked = await workBlockedReason(contractId);
@@ -133,7 +134,15 @@ async function settleContract(formData: FormData) {
     );
   }
 
-  const collected = Number(project.collectedRevenue);
+  // Recomputed from the received client payments and written under the
+  // project lock, not read from what was stored: a contract paid before
+  // #364 can still hold a figure with Builder invoices in it
+  // (collected-revenue, Bayu's review).
+  const live = await collectedRevenueForMoney(contractId);
+  if (!live) {
+    throw new Error("Contract not eligible: no client payment is fully received.");
+  }
+  const collected = Number(live);
 
   // Contributor rows.
   const contribIds = formData.getAll("contribId").map(String);
@@ -296,7 +305,12 @@ export default async function SettlePage({
     return <SettledView project={project} splits={existingSplits} />;
   }
 
-  if (!project.collectedRevenue) {
+  // What the client has paid, summed now from the received client
+  // invoices rather than read from what was stored (collected-revenue).
+  const live = (await collectedRevenueNow([id])).get(id) ?? null;
+  const storedDiffers = (project.collectedRevenue ?? null) !== live;
+
+  if (!live) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
         <Link
@@ -309,17 +323,18 @@ export default async function SettlePage({
           <CardEyebrow>Not ready to settle</CardEyebrow>
           <CardTitle className="mt-2">{project.title}</CardTitle>
           <p className="mt-2 text-sm text-ink-muted">
-            Revenue hasn&apos;t landed for this contract yet. Once payment is
-            confirmed (Stripe webhook fires `charge.succeeded` and the engine
-            writes `collectedRevenue`), this page will scaffold the split
-            allocator.
+            No client payment is fully received on this contract yet. Record
+            it with Mark received on the contract ledger or Log payment
+            received on /admin/invoices, or attach a retroactive receipt.
+            Once a client invoice is fully paid, this page will scaffold the
+            split allocator.
           </p>
         </Card>
       </div>
     );
   }
 
-  const collected = Number(project.collectedRevenue);
+  const collected = Number(live);
   const contributorPool = collected * CONTRIBUTOR_POOL_PCT;
   const adminPool = collected * ADMIN_PCT;
   const reservePool = collected * (TREASURY_PCT + LP_PCT);
@@ -427,8 +442,25 @@ export default async function SettlePage({
         />
       </div>
 
+      {storedDiffers && (
+        <Card className="mt-6">
+          <CardEyebrow>Collected revenue recomputed</CardEyebrow>
+          <p className="mt-2 text-sm text-ink-muted">
+            On record as{" "}
+            {project.collectedRevenue
+              ? `$${Number(project.collectedRevenue).toLocaleString()}`
+              : "nothing"}
+            . The client payments fully received come to $
+            {collected.toLocaleString()}, and that is what settling uses and
+            writes. The record predates counting client payments only, or
+            its update did not finish; the contract ledger can bring it up
+            to date now.
+          </p>
+        </Card>
+      )}
+
       <BonusReleasePanel
-        project={project as unknown as Project}
+        project={{ ...project, collectedRevenue: live } as unknown as Project}
         allPeerReviews={allPeerReviews}
       />
 
@@ -814,8 +846,17 @@ async function BonusReleasePanel({
   allPeerReviews: PeerReview[];
 }) {
   if (!project.talentBonusAmount) return null;
-  const baseAmount = Number(project.talentBaseAmount ?? 0);
-  const bonusAmount = Number(project.talentBonusAmount);
+  // Whole-contract amounts, the same figures executeBonusDecision pays
+  // from. An hourly engagement stores them per hour; this panel used to
+  // preview the per-hour figure as the whole margin.
+  const totals = await marginTotalsFor(project);
+  const hourly = project.engagementBasis === "hourly";
+  const baseAmount = totals.ok
+    ? totals.baseCents / 100
+    : Number(project.talentBaseAmount ?? 0);
+  const bonusAmount = totals.ok
+    ? totals.bonusCents / 100
+    : Number(project.talentBonusAmount);
   // Every reading, not the first. Feedback is collected at each
   // milestone and can come from more than one contact at the client,
   // so taking [0] would let the earliest milestone decide the margin.
@@ -863,8 +904,17 @@ async function BonusReleasePanel({
         <div>
           <CardEyebrow>Bonus-release decision</CardEyebrow>
           <CardTitle className="mt-1 text-2xl">
-            ${baseAmount.toLocaleString()} base + ${bonusAmount.toLocaleString()} ceiling
+            ${baseAmount.toLocaleString()}
+            {totals.ok ? "" : "/hr"} base + ${bonusAmount.toLocaleString()}
+            {totals.ok ? "" : "/hr"} ceiling
           </CardTitle>
+          {hourly && totals.ok && totals.hours !== null && (
+            <p className="mt-1 text-xs text-ink-muted">
+              {totals.hours.toLocaleString()} hours billed to the client at $
+              {Number(project.talentBaseAmount ?? 0).toLocaleString()} + $
+              {Number(project.talentBonusAmount).toLocaleString()} an hour.
+            </p>
+          )}
         </div>
         <span
           className="rounded-full px-3 py-1 text-[10px] uppercase tracking-wider"
@@ -962,6 +1012,19 @@ async function BonusReleasePanel({
         />
       </div>
 
+      {!totals.ok && (
+        <div className="mt-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-sm">
+          <StatusPill tone="bad">Hours not readable</StatusPill>
+          <p className="mt-2 text-ink">{totals.reason}</p>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            The margin is a rate per hour on this engagement. It is counted
+            on the hours the client has paid for, and only once the issued
+            timesheet backs them. Nothing is reconciled as zero.
+          </p>
+        </div>
+      )}
+
+      {totals.ok && (
       <div
         className="mt-4 rounded-lg p-3 text-sm"
         style={{
@@ -1003,6 +1066,7 @@ async function BonusReleasePanel({
           </p>
         )}
       </div>
+      )}
 
       {project.bonusDecision === "pending" && (
         <>
@@ -1042,6 +1106,7 @@ async function BonusReleasePanel({
             </Button>
           </form>
 
+          {totals.ok && (
           <form action={executeBonusDecision} className="mt-3">
             <input type="hidden" name="projectId" value={project.id} />
             <Button
@@ -1065,6 +1130,7 @@ async function BonusReleasePanel({
               their wallet history once executed.
             </p>
           </form>
+          )}
         </>
       )}
 

@@ -2287,6 +2287,12 @@ export const reservePoolLedger = pgTable("reserve_pool_ledger", {
     onDelete: "set null",
   }),
   rationale: text("rationale"),
+  /**
+   * The paid invoice an hourly invoice_collection credit was collected
+   * on (0066). Null for every other entry, and for fixed or legacy
+   * contracts, which are credited once per project.
+   */
+  sourceInvoiceId: text("source_invoice_id"),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
 });
 

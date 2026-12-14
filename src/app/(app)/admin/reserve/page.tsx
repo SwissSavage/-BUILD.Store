@@ -52,6 +52,8 @@ import {
 import type { MeetingMinute, User } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { Avatar } from "@/components/Avatar";
+import { StatusPill } from "@/components/StatusPill";
+import { marginTotalsFor } from "@/lib/margin-totals";
 
 export const dynamic = "force-dynamic";
 
@@ -206,6 +208,13 @@ async function ReserveCard({
 
   const bonusPending =
     project.bonusDecision === null || project.bonusDecision === "pending";
+  // The same totals executeGraduatedBonusRelease works from. When an
+  // hourly contract's billed hours cannot be read, the release refuses,
+  // so the card says why instead of offering a form that would throw.
+  const margin =
+    bonusPending && project.talentBonusAmount
+      ? await safely(() => marginTotalsFor(project), null)
+      : null;
   const contribs = project.assignedMemberIds
     .map((id) => roster.find((u) => u.id === id))
     .filter((u): u is NonNullable<typeof u> => !!u);
@@ -222,6 +231,9 @@ async function ReserveCard({
               <>
                 {" · bonus pool "}
                 {USD_FMT.format(Number(project.talentBonusAmount))}
+                {/* Per hour on an hourly engagement; the release reads
+                    the whole-contract total from margin-totals. */}
+                {project.engagementBasis === "hourly" ? "/hr" : ""}
               </>
             )}
             {" · status "}
@@ -305,7 +317,18 @@ async function ReserveCard({
       )}
 
       {/* Graduated bonus release — ratings from source tables, read-only */}
-      {bonusPending && project.talentBonusAmount && contribs.length > 0 && (() => {
+      {margin && !margin.ok && (
+        <div className="mt-4 rounded-lg border border-[var(--surface-border)] p-4 text-sm">
+          <StatusPill tone="bad">Hours not readable</StatusPill>
+          <p className="mt-2 text-ink">{margin.reason}</p>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            Graduated bonus release refuses until every paid client invoice
+            line names its Builder and the hours it bills.
+          </p>
+        </div>
+      )}
+
+      {bonusPending && project.talentBonusAmount && contribs.length > 0 && margin?.ok !== false && (() => {
         const adminRating = project.pmEngagementRating ?? null;
         const clientRating = extractClientRatingForProject({
           feedback: projectFeedback,

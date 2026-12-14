@@ -11,6 +11,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getContracts } from "@/lib/readers/projects";
+import { collectedRevenueNow, contractsNeedingCollection } from "@/lib/collected-revenue";
+import { CollectionGapsNotice } from "@/components/CollectionGapsNotice";
 import { attributionReader, splitReader, safely } from "@/lib/readers";
 import { trashProject } from "@/lib/project-trash-actions";
 import {
@@ -33,11 +35,22 @@ export default async function AdminContractsIndex() {
   const user = await getCurrentUser();
   if (!user || !user.isAdmin) redirect("/dashboard");
 
-  const [{ projects: contracts }, splits, attributions] = await Promise.all([
+  const [{ projects: storedContracts }, splits, attributions] = await Promise.all([
     getContracts(),
     safely(() => splitReader.all(), []),
     safely(() => attributionReader.all(), []),
   ]);
+  // What each unsettled contract has collected, summed now from its
+  // received client payments, so a figure stored before #364 cannot put
+  // a contract in the wrong bucket or keep a paid one out of "ready to
+  // settle" (collected-revenue, Bayu's review). Settled ones keep theirs.
+  const [liveRevenue, unfinished] = await Promise.all([
+    collectedRevenueNow(storedContracts.map((p) => p.id)),
+    contractsNeedingCollection(),
+  ]);
+  const contracts = storedContracts.map((p) =>
+    liveRevenue.has(p.id) ? { ...p, collectedRevenue: liveRevenue.get(p.id) ?? null } : p,
+  );
 
   // Bucket by lifecycle stage.
   // Grouped by contract so each card gets its own slice without a
@@ -152,6 +165,8 @@ export default async function AdminContractsIndex() {
         Run the attribution ledger and the 85 / 12 / 3 split engine. Each contract
         moves left → right through these stages.
       </p>
+
+      <CollectionGapsNotice contracts={unfinished} />
 
       {collectedUnsettled.length > 0 && (
         <Section

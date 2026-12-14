@@ -47,6 +47,17 @@ async function createInitiative(formData: FormData) {
   const now = new Date().toISOString();
   const projectId = `p_${Date.now()}`;
 
+  // An admin is a member who also runs things, so they read as a
+  // member here — the eyebrow answers "who proposed this", not "what
+  // permissions do they hold". A viewer falls through to the generic
+  // label rather than being called something they are not.
+  const proposerKind =
+    proposer.membershipTier === "member" || proposer.isAdmin
+      ? ("member_initiative" as const)
+      : proposer.membershipTier === "partner"
+        ? ("partner_initiative" as const)
+        : ("internal_initiative" as const);
+
   await db.insert(projects).values({
     id: projectId,
     title,
@@ -97,7 +108,12 @@ async function createInitiative(formData: FormData) {
       // offering work and its label says "Outside contributor", which
       // is what a member or admin proposing internal work was being
       // called in the admin queue.
-      kind: "internal_initiative",
+      //
+      // The tier is frozen into the kind here rather than looked up at
+      // render time. Tiers change; what somebody was when they
+      // proposed does not, and an admin reading the queue next month
+      // is reading a record of what happened.
+      kind: proposerKind,
       title: `Initiative proposed: ${title}`,
       body: `${proposer.firstName ?? proposer.handle ?? "A member"} proposed a new internal initiative. Review + assign contributors.`,
       href: `/admin/projects`,

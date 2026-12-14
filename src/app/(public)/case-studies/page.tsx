@@ -22,6 +22,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { portfolioEntries } from "@/db/schema";
 import { getAllProjects } from "@/lib/readers/projects";
+import { publiclyListable } from "@/lib/public-visibility";
 import { safely } from "@/lib/readers";
 import { INDUSTRY_LABELS, type Project } from "@/lib/types";
 import { briefSummary } from "@/components/Brief";
@@ -85,7 +86,10 @@ export default async function CaseStudiesIndex() {
     .map((e) => ({ entry: e, project: projectById.get(e.projectId) }))
     .filter(
       (row): row is { entry: (typeof entries)[number]; project: Project } =>
-        Boolean(row.project),
+        // Published work, so stealth should rarely apply here — but a
+        // project can be put back under wraps, and this page is
+        // indexed. drizzle/0069.
+        Boolean(row.project) && publiclyListable(row.project!),
     );
 
   return (

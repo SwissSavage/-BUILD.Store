@@ -35,8 +35,35 @@ export default async function ProjectsPage() {
   });
   const internal = projects.filter((p) => p.kind === "internal");
 
-  const openHere = internal.filter((p) => p.status === "open");
+  // ── What leads the page ──────────────────────────────────────
+  //
+  // Jamar: "The project page should display results or what's active,
+  // not engagements that are not yet underway."
+  //
+  // The board used to open with initiatives nobody had started, which
+  // is the part that describes somebody's idea before there is
+  // anything to show for it. Shipped work and work underway lead now;
+  // what has not started sits below them.
   const active = internal.filter((p) => p.status === "in_progress");
+  const results = internal.filter((p) => p.status === "completed");
+
+  // ── Who sees what has not started ────────────────────────────
+  //
+  // Members and partners. A viewer is signed in and still outside the
+  // working network, and an unstarted initiative is the thing worth
+  // protecting until it materializes.
+  //
+  // An admin is a member who also runs things, so the tier check
+  // carries them; isAdmin is here for an admin account that was never
+  // given a tier rather than as a separate privilege.
+  const seesUnstarted =
+    user.isAdmin ||
+    user.membershipTier === "member" ||
+    user.membershipTier === "partner";
+  const openHere = seesUnstarted
+    ? internal.filter((p) => p.status === "open")
+    : [];
+
   const myContribs = user
     ? internal.filter((p) => p.assignedMemberIds.includes(user.id))
     : [];
@@ -131,27 +158,29 @@ export default async function ProjectsPage() {
         </Section>
       )}
 
-      <Section
-        title="Open for contribution"
-        subtitle={
-          user
-            ? "Pick up a thread — no bidding, just opt in."
-            : "Pick a project. The next page has an 'Offer to help' form for outside contributors."
-        }
-      >
-        {openHere.length === 0 ? <Empty /> : <Grid items={openHere} />}
-      </Section>
-
+      {/* Underway first, then shipped, then what has not started. */}
       <Section
         title="In progress"
-        subtitle={
-          user
-            ? "Initiatives already under way. See who's on it or join an existing crew."
-            : "Already under way — outside contributors can still offer to pair on these."
-        }
+        subtitle="Initiatives already under way. See who's on it or join an existing crew."
       >
         {active.length === 0 ? <Empty /> : <Grid items={active} />}
       </Section>
+
+      <Section
+        title="Results"
+        subtitle="Finished and on the record."
+      >
+        {results.length === 0 ? <Empty /> : <Grid items={results} />}
+      </Section>
+
+      {seesUnstarted && (
+        <Section
+          title="Open for contribution"
+          subtitle="Proposed and not started. Pick up a thread — no bidding, just opt in."
+        >
+          {openHere.length === 0 ? <Empty /> : <Grid items={openHere} />}
+        </Section>
+      )}
     </BoardBackdrop>
   );
 }

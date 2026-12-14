@@ -203,6 +203,15 @@ export const projects = pgTable("projects", {
     enum: ["open", "awarded", "in_progress", "completed", "cancelled"],
   }).notNull(),
   /**
+   * Keep this one off the indexable web. drizzle/0069.
+   *
+   * Public surfaces only: /contracts and its JSON-LD, case studies,
+   * the landing page. Signed-in members see a stealth project exactly
+   * as before, because this is publication and not permission. Who
+   * may reach a project inside the network is roles.
+   */
+  stealth: boolean("stealth").notNull().default(false),
+  /**
    * Legacy free-text client label. Kept because existing rows carry it
    * and some are the only record of who the work was for. New code
    * reads clientRefId; this is not written by anything new.

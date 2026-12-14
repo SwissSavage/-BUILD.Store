@@ -394,6 +394,15 @@ export interface Project {
   skillsRequired: string[];
   budget: string; // numeric(12,2)
   status: "open" | "awarded" | "in_progress" | "completed" | "cancelled";
+  /**
+   * Hidden from public, indexable surfaces. drizzle/0069.
+   *
+   * Publication, not permission: signed-in members see a stealth
+   * project exactly as before. Optional so rows read before the
+   * column existed still satisfy the type; publiclyListable treats
+   * undefined as not stealth, which matches the column default.
+   */
+  stealth?: boolean;
   clientId: string;
   /** The client as a record. Null while the backfill settles. */
   clientRefId: string | null;
@@ -3113,6 +3122,8 @@ export type NotificationKind =
   | "project_application_decision"
   | "prospective_contribution"
   | "internal_initiative"
+  | "member_initiative"
+  | "partner_initiative"
   | "peer_review_requested"
   | "customer_feedback_received"
   | "customer_review_optin"
@@ -3189,6 +3200,20 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
    * going to be this one.
    */
   internal_initiative: "Internal initiative",
+  /**
+   * Who proposed it, in the eyebrow. Jamar: "partner proposed should
+   * say so and member proposed should say so."
+   *
+   * The tier is read at proposal time and frozen into the kind rather
+   * than looked up when the notification renders. Somebody's tier
+   * changes; what they were when they proposed does not.
+   *
+   * internal_initiative above stays as the fallback. /projects/new
+   * gates on sign-in alone, so a viewer can propose, and a viewer is
+   * neither of these. Better a generic label than a wrong one.
+   */
+  member_initiative: "Member proposed",
+  partner_initiative: "Partner proposed",
   peer_review_requested: "Peer review",
   customer_feedback_received: "Customer feedback",
   customer_review_optin: "Google review opt-in",

@@ -15,6 +15,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { portfolioEntries } from "@/db/schema";
 import { getProjectById } from "@/lib/readers/projects";
+import { publiclyListable } from "@/lib/public-visibility";
 import { memberLabel } from "@/lib/member-label";
 import { getAllUsers } from "@/lib/readers/users";
 import {
@@ -86,6 +87,8 @@ export default async function CaseStudyDetail({
 
   const project = await getProjectById(id);
   if (!project) notFound();
+  // Same as the listing: off the board means off the URL too.
+  if (!publiclyListable(project)) notFound();
 
   const { users: roster } = await getAllUsers();
   const contributors = (project.assignedMemberIds ?? [])

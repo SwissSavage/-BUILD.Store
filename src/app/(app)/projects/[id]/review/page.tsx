@@ -23,9 +23,17 @@ import { notFound, redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { clients, engagementTerms, projects } from "@/db/schema";
-import { builderTermChanges, termsOfProject, termsOfRow } from "@/lib/engagement-terms";
+import {
+  builderTermChanges,
+  termsDecisionRefusal,
+  termsOfProject,
+  termsOfRow,
+} from "@/lib/engagement-terms";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { EngagementReviewCard } from "@/components/EngagementReviewCard";
+
+// Reads the database, and who may decide depends on rows that change.
+export const dynamic = "force-dynamic";
 
 interface EngagementAttachment {
   name: string;
@@ -128,18 +136,46 @@ export default async function EngagementReviewPage({
     );
   }
 
+  // The buttons show only to the Builder the terms are addressed to,
+  // by the same check decideEngagementTerms refuses with. Being on the
+  // roster is not enough once a second member has been added to it.
+  const refusal = termsDecisionRefusal(user.id, pending, assigned);
+
+  // Somebody else on the engagement. They are told why, and are not
+  // shown another Builder's pay.
+  if (refusal && !isAdmin) {
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-10">
+        <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6">
+          <p className="text-[11px] uppercase tracking-wider text-ink-muted">
+            {clientDisplayName}
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold">{project.title}</h1>
+          <p className="mt-4 text-sm text-ink-muted">{refusal}</p>
+          <Link
+            href={`/projects/${id}`}
+            className="mt-5 inline-block text-[11px] text-brand-magentaText hover:underline"
+          >
+            Open the engagement
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   // An admin looking at the Builder's screen sees it, and cannot act on
   // it: accepting on their behalf is the hot start this flow removed.
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
-      {!isTalent && isAdmin && (
+      {refusal && isAdmin && (
         <div className="mb-5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-4 py-3 text-xs text-ink-muted">
           This is the Builder&rsquo;s review screen, waiting on them
           {amendment ? " to accept an amendment" : ""}. You cannot accept it
           for them.
+          {isTalent ? ` ${refusal}` : ""}
         </div>
       )}
-      {isTalent ? (
+      {!refusal ? (
         <EngagementReviewCard
           projectId={project.id}
           title={project.title}

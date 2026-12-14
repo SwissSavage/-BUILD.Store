@@ -777,6 +777,14 @@ export const engagementTerms = pgTable("engagement_terms", {
     .notNull()
     .references(() => projects.id),
   version: integer("version").notNull(),
+  /**
+   * The Builder these terms are addressed to, and the only person who
+   * may accept or decline them. See drizzle/0068 and termsAddressee.
+   * Null only on a row from before 0068 the backfill could not
+   * attribute. No ON DELETE: what somebody was offered stops a delete
+   * of their account rather than vanishing or losing its addressee.
+   */
+  talentUserId: text("talent_user_id").references(() => users.id),
   title: text("title").notNull(),
   scope: text("scope").notNull(),
   basis: text("basis", { enum: ["hourly", "fixed"] }).notNull(),

@@ -327,6 +327,20 @@ export function getAgreementsForUser(userId: string): Promise<Agreement[]> {
   return agreementReader.where(eq(agreements.userId, userId));
 }
 
+/**
+ * Envelopes that have gone out and not come back: the outstanding
+ * queue on /admin/agreements, newest first. A row is outstanding until
+ * it has a signedAt, which the Documenso webhook sets on every row of
+ * an envelope when the document completes. Kept here rather than
+ * inline in the page so the webhook's integration test reads the queue
+ * the page shows.
+ */
+export function outstandingAgreements(all: Agreement[]): Agreement[] {
+  return all
+    .filter((a) => !a.signedAt)
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
+
 // ──────────────────────────────────────────────────────────────
 //  Direct messages / chat
 // ──────────────────────────────────────────────────────────────

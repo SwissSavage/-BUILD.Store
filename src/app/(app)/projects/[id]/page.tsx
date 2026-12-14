@@ -31,7 +31,8 @@ import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
 import { getAllUsers } from "@/lib/readers/users";
-import { hasPendingAmendment } from "@/lib/readers/engagement-terms";
+import { getLatestTermsAddressee, hasPendingAmendment } from "@/lib/readers/engagement-terms";
+import { engagementPanelView } from "@/lib/engagement-terms";
 import {
   getMilestonesForProject,
   mvpScoreReader,
@@ -202,11 +203,16 @@ export default async function ProjectDetailPage({
             <section>
               <EngagementTermsPanel
                 project={project}
-                amendmentPending={await safely(() => hasPendingAmendment(project.id), false)}
                 clientDisplayName={project.clientId}
-                viewer={
-                  isAdmin ? "admin" : onTeam ? "talent" : "other"
-                }
+                view={engagementPanelView({
+                  userId: user?.id ?? null,
+                  isAdmin,
+                  assignedMemberIds: project.assignedMemberIds,
+                  // Who the terms are for, by the same check the
+                  // decision uses: on the roster is not enough.
+                  terms: await safely(() => getLatestTermsAddressee(project.id), null),
+                  amendmentPending: await safely(() => hasPendingAmendment(project.id), false),
+                })}
               />
             </section>
           )}

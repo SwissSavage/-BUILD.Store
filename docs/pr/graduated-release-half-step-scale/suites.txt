@@ -1,0 +1,22 @@
+Full suites on this branch, TEST_DATABASE_URL = a fresh database migrated with scripts/migrate.mjs (72 migrations).
+
+npm run test:integration
+ℹ tests 116
+ℹ pass 116
+ℹ fail 0
+
+npm test
+ℹ tests 44
+ℹ pass 44
+ℹ fail 0
+
+npm run typecheck
+✓ use-server exports clean (596 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (264 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1086 columns)
+tsc --noEmit: exit 0

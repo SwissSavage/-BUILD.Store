@@ -120,6 +120,9 @@ after(async () => {
   await pool.query(`DELETE FROM time_entries WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM timesheets WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM reserve_pool_ledger WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM triangulated_composites WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM customer_feedback WHERE context_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM peer_reviews WHERE context_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM projects WHERE title LIKE $1`, [mine]);
   await pool.query(`DELETE FROM clients WHERE display_name LIKE $1`, [mine]);
   await pool.query(`DELETE FROM users WHERE id LIKE $1`, [`%_${run}_%`]);
@@ -904,4 +907,94 @@ test("a contract still holding the one-hour credit stays refused for graduated r
   assert.equal(debits.rows[0].n, 0, "nothing released");
   const decision = (await pool.query(`SELECT bonus_decision FROM projects WHERE id = $1`, [p])).rows[0].bonus_decision;
   assert.ok(decision === null || decision === "pending", `bonus still undecided, got ${decision}`);
+});
+
+// ── ratings are half-steps, the graduated release works in stars ──
+//
+// Since drizzle/0054 every rating column holds integer half-steps
+// 2..10 (7 is 3.5 stars). The graduated release read them straight
+// into computeTriangulatedComposite, whose scale is 0..5 stars, so a
+// 2.5-star rating (stored 5) released the whole margin and a 5-star
+// one (stored 10) made a composite of 10, which overflows
+// triangulated_composites.weighted_composite numeric(4,3) and threw.
+
+/** A paid 40-hour engagement with an issued sheet, ready to release. */
+async function readyToRelease(label: string): Promise<{ p: string; margin: number }> {
+  const p = await hourlyEngagement(label);
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const inv = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: inv, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  return { p, margin: perHour * 40 };
+}
+
+async function clientFeedback(projectId: string, halfSteps: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO customer_feedback (id, context_kind, context_id, customer_name, customer_email,
+       overall_stars, met_expectations, communication, would_hire_again, prose, created_at)
+     VALUES ($1, 'contract', $2, 'Client', 'client@test.example', $3, $3, $3, true, 'Fine.', now())`,
+    [id("cf"), projectId, halfSteps],
+  );
+}
+
+async function peerReview(projectId: string, halfSteps: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO peer_reviews (id, context_kind, context_id, reviewer_id, reviewee_id,
+       stars, collaboration, craft, reliability, prose, created_at)
+     VALUES ($1, 'contract', $2, $3, $4, $5, $5, $5, $5, 'Worked alongside them.', now())`,
+    [id("pr"), projectId, admin.id, builder.id, halfSteps],
+  );
+}
+
+async function storedComposite(projectId: string) {
+  const r = await pool.query(
+    `SELECT admin_rating, peer_rating, client_rating, weighted_composite, bonus_release_fraction
+       FROM triangulated_composites WHERE project_id = $1`,
+    [projectId],
+  );
+  assert.equal(r.rows.length, 1, "one composite snapshotted");
+  return r.rows[0] as Record<string, string | null>;
+}
+
+async function released(projectId: string): Promise<number> {
+  const r = await pool.query(
+    `SELECT COALESCE(SUM(ABS(amount)), 0)::numeric(12,2) AS total FROM reserve_pool_ledger
+      WHERE project_id = $1 AND direction = 'debit' AND debit_reason = 'bonus_release'`,
+    [projectId],
+  );
+  return Number(r.rows[0].total);
+}
+
+test("graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite", async () => {
+  const { p, margin } = await readyToRelease("Graduated five stars");
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "10" }));
+  await reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string }));
+
+  const c = await storedComposite(p);
+  assert.equal(Number(c.admin_rating), 5, "PM rating stored in stars");
+  assert.equal(c.peer_rating, null);
+  assert.equal(c.client_rating, null);
+  assert.equal(Number(c.weighted_composite), 5);
+  assert.equal(Number(c.bonus_release_fraction), 1);
+  assert.equal((await released(p)).toFixed(2), margin.toFixed(2), "five stars releases the whole margin");
+});
+
+test("graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release", async () => {
+  const { p, margin } = await readyToRelease("Graduated two and a half");
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "5" }));
+  await clientFeedback(p, 5);
+  await peerReview(p, 5);
+  await reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string }));
+
+  const c = await storedComposite(p);
+  // What fraction 2.5 stars earns is the graduated curve's business
+  // (raised separately); what this pins is that it is not all of it,
+  // and that the debit is the fraction the composite recorded.
+  const fraction = Number(c.bonus_release_fraction);
+  assert.ok(fraction < 1, `2.5 stars must not release the whole margin, got fraction ${fraction} (composite ${c.weighted_composite})`);
+  assert.equal((await released(p)).toFixed(2), (margin * fraction).toFixed(2));
+  assert.equal(Number(c.weighted_composite), 2.5, "composite on the star scale");
+  assert.equal(Number(c.admin_rating), 2.5, "PM rating stored in stars");
+  assert.equal(Number(c.peer_rating), 2.5, "peer aggregate stored in stars");
+  assert.equal(Number(c.client_rating), 2.5, "client rating stored in stars");
 });

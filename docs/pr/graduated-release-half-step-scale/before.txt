@@ -1,0 +1,60 @@
+(node:91049) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:91049) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.
+✖ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (155.396334ms)
+✖ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (29.054458ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 488.558375
+
+✖ failing tests:
+
+test at tests/integration/settlement-money-path.test.ts:22:186
+✖ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (155.396334ms)
+  error: numeric field overflow
+      at ./node_modules/pg-pool/index.js:45:11
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async insertComposite (./src/lib/writers/reserve-pool.ts:132:3)
+      at async snapshotComposite (./src/lib/reserve-actions.ts:211:15)
+      at async Object.executeGraduatedBonusRelease (./src/lib/reserve-actions.ts:449:23)
+      at async TestContext.<anonymous> (./tests/integration/settlement-money-path.test.ts:971:3)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    length: 164,
+    severity: 'ERROR',
+    code: '22003',
+    detail: 'A field with precision 3, scale 2 must round to an absolute value less than 10^1.',
+    hint: undefined,
+    position: undefined,
+    internalPosition: undefined,
+    internalQuery: undefined,
+    where: undefined,
+    schema: undefined,
+    table: undefined,
+    column: undefined,
+    dataType: undefined,
+    constraint: undefined,
+    file: 'numeric.c',
+    line: '8026',
+    routine: 'apply_typmod'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:22:993
+✖ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (29.054458ms)
+  AssertionError [ERR_ASSERTION]: 2.5 stars must not release the whole margin, got fraction 1 (composite 5.000)
+      at TestContext.<anonymous> (./tests/integration/settlement-money-path.test.ts:994:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

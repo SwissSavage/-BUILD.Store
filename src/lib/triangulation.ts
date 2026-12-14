@@ -11,6 +11,7 @@
  * module to make decisions; this module never touches storage.
  */
 import type { CustomerFeedback, PeerReview } from "@/lib/types";
+import { toStars } from "@/lib/ratings";
 import {
   PEER_COVERAGE_THRESHOLD,
   TRIANGULATION_WEIGHTS,
@@ -20,6 +21,15 @@ import {
 //  Composite computation
 // ────────────────────────────────────────────────────────────────
 
+/**
+ * Every rating here is in STARS, 1.0 to 5.0. The columns they come
+ * from hold integer half-steps 2..10 since drizzle/0054 (7 is 3.5
+ * stars), so a caller converts with `toStars` before passing one in.
+ * Handing a half-step straight through doubled the composite: 2.5
+ * stars released the whole margin, and 5 stars made a composite of 10
+ * that overflows triangulated_composites.weighted_composite
+ * numeric(4,3), so the release threw.
+ */
 export interface CompositeRatingsInput {
   /** PM / admin rating (0–5). Null if not captured. */
   adminRating: number | null;
@@ -206,8 +216,10 @@ function round2(n: number): number {
 /**
  * Peer composite for a specific contributor on a specific project.
  * Averages the `stars` field across all peer reviews where this
- * contributor is the reviewee. Returns null if no peer reviews are
- * on file for this contributor on this project.
+ * contributor is the reviewee, and returns it in stars: the column
+ * holds half-steps 2..10, the composite works in 1.0 to 5.0. Returns
+ * null if no peer reviews are on file for this contributor on this
+ * project.
  *
  * Even weighting for MVP — no recency bias, no reviewer-tenure
  * weighting. Refinement can add those later without changing the
@@ -225,12 +237,13 @@ export function aggregatePeerCompositeForContributor(input: {
   );
   if (applicable.length === 0) return null;
   const sum = applicable.reduce((s, r) => s + r.stars, 0);
-  return round2(sum / applicable.length);
+  return round2(toStars(sum / applicable.length));
 }
 
 /**
  * Client rating for a project. Uses `overallStars` from the most
- * recent customer feedback entry on the project.
+ * recent customer feedback entry on the project, converted from the
+ * stored half-steps to stars.
  *
  * Excludes disputed rows: when a client disputes an admin-captured
  * rating via /feedback/confirm/[token], that row's confirmation
@@ -261,5 +274,5 @@ export function extractClientRatingForProject(input: {
   const sorted = [...applicable].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
   );
-  return sorted[0].overallStars;
+  return toStars(sorted[0].overallStars);
 }

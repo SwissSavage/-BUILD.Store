@@ -66,8 +66,15 @@ export function toHalfSteps(stars: number): number {
 
 /** "3.5" / "4" for display. */
 export function formatStars(halfSteps: number): string {
-  const s = toStars(halfSteps);
-  return Number.isInteger(s) ? String(s) : s.toFixed(1);
+  return formatStarValue(toStars(halfSteps));
+}
+
+/**
+ * The same, for a value already in stars: a slot mean or a blend from
+ * bonus-reconciliation, which works in stars rather than half-steps.
+ */
+export function formatStarValue(stars: number): string {
+  return Number.isInteger(stars) ? String(stars) : stars.toFixed(1);
 }
 
 export function isHalfStep(n: unknown): n is number {

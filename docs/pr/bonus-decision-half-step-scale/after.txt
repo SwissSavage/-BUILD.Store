@@ -1,0 +1,21 @@
+(node:74614) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:74614) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.
+✔ bonus decision: a 1-star PM rating (stored 2) earns 0% of the margin (160.956625ms)
+✔ bonus decision: a 2-star PM rating (stored 4) earns 0% of the margin (20.668625ms)
+✔ bonus decision: a 2.5-star PM rating (stored 5) earns 25% of the margin (22.800417ms)
+✔ bonus decision: a 3-star PM rating (stored 6) earns 50% of the margin (20.437834ms)
+✔ bonus decision: a 4-star PM rating (stored 8) earns 100% of the margin (16.918625ms)
+✔ bonus decision: a 5-star PM rating (stored 10) earns 100% of the margin (18.275ms)
+✔ bonus decision: a 2.5-star client rating (stored 5) earns 25%, not the whole margin (18.46825ms)
+✔ bonus decision: a 3-star peer rating (stored 6) earns 50%, not the whole margin (18.093541ms)
+✔ bonus decision: a written review from the PM (stored 5) counts as 2.5 stars in the PM slot and earns 25% (19.566959ms)
+✔ bonus decision: client 4, peer 2 and PM 3 stars blend at 0.4/0.4/0.2 to 3.0 and earn 50% (20.094584ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 534.888542

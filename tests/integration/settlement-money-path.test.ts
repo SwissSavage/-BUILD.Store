@@ -120,6 +120,9 @@ after(async () => {
   await pool.query(`DELETE FROM time_entries WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM timesheets WHERE project_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM reserve_pool_ledger WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM triangulated_composites WHERE project_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM customer_feedback WHERE context_id IN ${inMine}`, [mine]);
+  await pool.query(`DELETE FROM peer_reviews WHERE context_id IN ${inMine}`, [mine]);
   await pool.query(`DELETE FROM projects WHERE title LIKE $1`, [mine]);
   await pool.query(`DELETE FROM clients WHERE display_name LIKE $1`, [mine]);
   await pool.query(`DELETE FROM users WHERE id LIKE $1`, [`%_${run}_%`]);
@@ -904,4 +907,144 @@ test("a contract still holding the one-hour credit stays refused for graduated r
   assert.equal(debits.rows[0].n, 0, "nothing released");
   const decision = (await pool.query(`SELECT bonus_decision FROM projects WHERE id = $1`, [p])).rows[0].bonus_decision;
   assert.ok(decision === null || decision === "pending", `bonus still undecided, got ${decision}`);
+});
+
+// ── ratings are half-steps, the bonus decision works in stars ──
+//
+// Since drizzle/0054 every rating column holds integer half-steps
+// 2..10 (7 is 3.5 stars). executeBonusDecision read them straight into
+// the 2.0-to-4.0 star ramp, so a 2-star rating (stored 4) sat on the
+// "full" breakpoint and every rating of 2 stars or more earned the
+// whole margin. The agreed rule (docs/decisions-money-and-reviews.md):
+// nothing at 2.0, all of it at 4.0, linear between.
+
+/** A paid 40-hour engagement with an issued sheet, ready for the bonus decision. */
+async function readyForDecision(label: string): Promise<{ p: string; margin: number }> {
+  const p = await hourlyEngagement(label);
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const inv = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: inv, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  return { p, margin: perHour * 40 };
+}
+
+async function clientReading(projectId: string, halfSteps: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO customer_feedback (id, context_kind, context_id, customer_name, customer_email,
+       overall_stars, met_expectations, communication, would_hire_again, prose, created_at)
+     VALUES ($1, 'contract', $2, 'Client', 'client@test.example', $3, $3, $3, true, 'Fine.', now())`,
+    [id("cf"), projectId, halfSteps],
+  );
+}
+
+/** A review written by the Builder, a contributor, so it lands in the peer slot. */
+async function peerReading(projectId: string, halfSteps: number): Promise<void> {
+  await pool.query(
+    `INSERT INTO peer_reviews (id, context_kind, context_id, reviewer_id, reviewee_id,
+       stars, collaboration, craft, reliability, prose, created_at)
+     VALUES ($1, 'contract', $2, $3, $4, $5, $5, $5, $5, 'Worked alongside them.', now())`,
+    [id("pr"), projectId, builder.id, admin.id, halfSteps],
+  );
+}
+
+async function decidedBonus(projectId: string) {
+  const r = await pool.query(
+    `SELECT bonus_decision, bonus_earned_amount, bonus_blend_half_steps, bonus_blend_inputs
+       FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  return r.rows[0] as {
+    bonus_decision: string | null;
+    bonus_earned_amount: string | null;
+    bonus_blend_half_steps: string | null;
+    bonus_blend_inputs: { client: number[]; peer: number[]; pm: number[] } | null;
+  };
+}
+
+const shareOf = (margin: number, fraction: number) =>
+  (Math.round(margin * fraction * 100) / 100).toFixed(2);
+
+for (const c of [
+  { stars: 1, halfSteps: 2, fraction: 0 },
+  { stars: 2, halfSteps: 4, fraction: 0 },
+  { stars: 2.5, halfSteps: 5, fraction: 0.25 },
+  { stars: 3, halfSteps: 6, fraction: 0.5 },
+  { stars: 4, halfSteps: 8, fraction: 1 },
+  { stars: 5, halfSteps: 10, fraction: 1 },
+]) {
+  test(`bonus decision: a ${c.stars}-star PM rating (stored ${c.halfSteps}) earns ${c.fraction * 100}% of the margin`, async () => {
+    const { p, margin } = await readyForDecision(`Decision at ${c.stars} stars`);
+    await bonus.setPmEngagementRating(form({ projectId: p, rating: String(c.halfSteps) }));
+    await bonus.executeBonusDecision(form({ projectId: p }));
+
+    const d = await decidedBonus(p);
+    assert.equal(d.bonus_decision, "reconciled");
+    assert.equal(
+      d.bonus_earned_amount,
+      shareOf(margin, c.fraction),
+      `${c.stars} stars earns ${c.fraction * 100}% of the $${margin.toFixed(2)} margin`,
+    );
+    // The record keeps the storage unit: half-steps, inside the 2..10
+    // CHECK on bonus_blend_half_steps.
+    assert.equal(Number(d.bonus_blend_half_steps), c.halfSteps, "blend recorded in half-steps");
+    assert.deepEqual(
+      d.bonus_blend_inputs,
+      { client: [], peer: [], pm: [c.halfSteps] },
+      "inputs recorded in half-steps",
+    );
+  });
+}
+
+test("bonus decision: a 2.5-star client rating (stored 5) earns 25%, not the whole margin", async () => {
+  const { p, margin } = await readyForDecision("Decision client 2.5");
+  await clientReading(p, 5);
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  const d = await decidedBonus(p);
+  assert.equal(d.bonus_earned_amount, shareOf(margin, 0.25));
+  assert.deepEqual(d.bonus_blend_inputs, { client: [5], peer: [], pm: [] });
+});
+
+test("bonus decision: a 3-star peer rating (stored 6) earns 50%, not the whole margin", async () => {
+  const { p, margin } = await readyForDecision("Decision peer 3");
+  await peerReading(p, 6);
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  const d = await decidedBonus(p);
+  assert.equal(d.bonus_earned_amount, shareOf(margin, 0.5));
+  assert.deepEqual(d.bonus_blend_inputs, { client: [], peer: [6], pm: [] });
+});
+
+test("bonus decision: a written review from the PM (stored 5) counts as 2.5 stars in the PM slot and earns 25%", async () => {
+  const { p, margin } = await readyForDecision("Decision PM review 2.5");
+  // Written by the admin, who is not a contributor on the engagement,
+  // so resolveSlot puts it in the PM slot.
+  await pool.query(
+    `INSERT INTO peer_reviews (id, context_kind, context_id, reviewer_id, reviewee_id,
+       stars, collaboration, craft, reliability, prose, created_at)
+     VALUES ($1, 'contract', $2, $3, $4, 5, 5, 5, 5, 'Ran it with them.', now())`,
+    [id("pr"), p, admin.id, builder.id],
+  );
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  const d = await decidedBonus(p);
+  assert.equal(d.bonus_earned_amount, shareOf(margin, 0.25));
+  assert.deepEqual(d.bonus_blend_inputs, { client: [], peer: [], pm: [5] });
+});
+
+test("bonus decision: client 4, peer 2 and PM 3 stars blend at 0.4/0.4/0.2 to 3.0 and earn 50%", async () => {
+  const { p, margin } = await readyForDecision("Decision blended");
+  await clientReading(p, 8);
+  await peerReading(p, 4);
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "6" }));
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  const d = await decidedBonus(p);
+  assert.equal(Number(d.bonus_blend_half_steps), 6, "0.4*4 + 0.4*2 + 0.2*3 = 3.0 stars, stored 6");
+  assert.equal(d.bonus_earned_amount, shareOf(margin, 0.5));
+  const audit = await pool.query(
+    `SELECT after, reason FROM audit_log_entries
+      WHERE resource_id = $1 AND action = 'contract.bonus_reconciled'
+      ORDER BY created_at DESC LIMIT 1`,
+    [p],
+  );
+  assert.equal(audit.rows[0].after.bonusEarnedAmount, shareOf(margin, 0.5));
+  assert.equal(audit.rows[0].after.bonusBlendHalfSteps, "6.00");
+  assert.match(audit.rows[0].reason, /^Blended rating 3 of 5\. 50% of the Bonus Margin/);
 });

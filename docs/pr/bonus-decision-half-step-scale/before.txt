@@ -1,0 +1,149 @@
+(node:74339) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:74339) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.
+✔ bonus decision: a 1-star PM rating (stored 2) earns 0% of the margin (166.653167ms)
+✖ bonus decision: a 2-star PM rating (stored 4) earns 0% of the margin (31.935917ms)
+✖ bonus decision: a 2.5-star PM rating (stored 5) earns 25% of the margin (23.613917ms)
+✖ bonus decision: a 3-star PM rating (stored 6) earns 50% of the margin (21.694916ms)
+✔ bonus decision: a 4-star PM rating (stored 8) earns 100% of the margin (18.819584ms)
+✔ bonus decision: a 5-star PM rating (stored 10) earns 100% of the margin (16.305375ms)
+✖ bonus decision: a 2.5-star client rating (stored 5) earns 25%, not the whole margin (21.807125ms)
+✖ bonus decision: a 3-star peer rating (stored 6) earns 50%, not the whole margin (20.667791ms)
+✖ bonus decision: a written review from the PM (stored 5) counts as 2.5 stars in the PM slot and earns 25% (19.63475ms)
+✖ bonus decision: client 4, peer 2 and PM 3 stars blend at 0.4/0.4/0.2 to 3.0 and earn 50% (17.968ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 3
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 702.585833
+
+✖ failing tests:
+
+test at tests/integration/settlement-money-path.test.ts:21:449
+✖ bonus decision: a 2-star PM rating (stored 4) earns 0% of the margin (31.935917ms)
+  AssertionError [ERR_ASSERTION]: 2 stars earns 0% of the $800.00 margin
+  
+  '800.00' !== '0.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:982:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '0.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:21:449
+✖ bonus decision: a 2.5-star PM rating (stored 5) earns 25% of the margin (23.613917ms)
+  AssertionError [ERR_ASSERTION]: 2.5 stars earns 25% of the $800.00 margin
+  
+  '800.00' !== '200.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:982:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '200.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:21:449
+✖ bonus decision: a 3-star PM rating (stored 6) earns 50% of the margin (21.694916ms)
+  AssertionError [ERR_ASSERTION]: 3 stars earns 50% of the $800.00 margin
+  
+  '800.00' !== '400.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:982:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '400.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:21:1278
+✖ bonus decision: a 2.5-star client rating (stored 5) earns 25%, not the whole margin (21.807125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '800.00' !== '200.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:1003:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '200.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:21:1725
+✖ bonus decision: a 3-star peer rating (stored 6) earns 50%, not the whole margin (20.667791ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '800.00' !== '400.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:1012:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '400.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:21:2161
+✖ bonus decision: a written review from the PM (stored 5) counts as 2.5 stars in the PM slot and earns 25% (19.63475ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '800.00' !== '200.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:1028:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '200.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/integration/settlement-money-path.test.ts:23:380
+✖ bonus decision: client 4, peer 2 and PM 3 stars blend at 0.4/0.4/0.2 to 3.0 and earn 50% (17.968ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '800.00' !== '400.00'
+  
+      at TestContext.<anonymous> (tests/integration/settlement-money-path.test.ts:1040:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '800.00',
+    expected: '400.00',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

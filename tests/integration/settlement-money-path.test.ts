@@ -866,3 +866,42 @@ test("a contract still holding the one-hour credit gets no per-invoice credit fr
   assert.equal(gaps?.uncredited.length, 0);
   assert.equal(gaps?.blocked.length, 2);
 });
+
+// Decided 2026-12-13: a contract still holding the one-hour credit keeps
+// its graduated bonus release refused until it is corrected from the list
+// Jamar reviews (scripts/one-hour-credits-report.ts). Nothing on the
+// normal paths may lift that by topping the reserve up: not a new
+// payment, not hours recorded later, not Bring collection up to date.
+test("a contract still holding the one-hour credit stays refused for graduated release after every normal path has run", async () => {
+  const p = await hourlyEngagement("Legacy, kept blocked");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  await pool.query(
+    `INSERT INTO reserve_pool_ledger (id, project_id, amount, direction, credit_reason, rationale, created_at)
+     VALUES ($1, $2, $3, 'credit', 'invoice_collection', 'legacy one-hour credit', now())`,
+    [id("rpl"), p, perHour.toFixed(2)],
+  );
+  // Paid through the normal path.
+  const fresh = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 20 * 59, lines: [hoursLine(20)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: fresh, method: "ach_mercury" }));
+  // Paid the way it was before #364, in the database directly, so the
+  // stored revenue is behind and the retry has work to do.
+  await invoice(p, { direction: "coop_to_client", status: "received", amount: 20 * 59, lines: [hoursLine(20)] });
+  // The retry an admin would press: it brings revenue up to date and
+  // credits nothing.
+  await invoiceActions.bringCollectionUpToDate(form({ contractId: p }));
+  assert.equal(await collected(p), (40 * 59).toFixed(2));
+  await issuedSheet(p, 40);
+
+  assert.deepEqual(await reserveCredits(p), [perHour.toFixed(2)], "the reserve still holds one hour");
+  await assert.rejects(
+    reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+    /reserve holds .* less than the .* margin on 40 hours.*corrected from the list Jamar reviews/,
+  );
+  const debits = await pool.query(
+    `SELECT count(*)::int AS n FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
+    [p],
+  );
+  assert.equal(debits.rows[0].n, 0, "nothing released");
+  const decision = (await pool.query(`SELECT bonus_decision FROM projects WHERE id = $1`, [p])).rows[0].bonus_decision;
+  assert.ok(decision === null || decision === "pending", `bonus still undecided, got ${decision}`);
+});

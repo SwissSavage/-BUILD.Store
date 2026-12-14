@@ -1,0 +1,22 @@
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (rated) (135.582958ms)
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (unrated) (23.519709ms)
+✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing (27.885042ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 357.62875
+
+--- full suites on this branch
+npm run test:integration
+ℹ tests 117
+ℹ pass 117
+ℹ fail 0
+npm test
+ℹ tests 44
+ℹ pass 44
+ℹ fail 0
+npm run typecheck: exit 0

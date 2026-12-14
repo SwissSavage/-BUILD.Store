@@ -43,6 +43,10 @@ let invoiceActions: typeof import("@/lib/invoice-actions");
 let bonus: typeof import("@/lib/bonus-release-actions");
 let reserve: typeof import("@/lib/reserve-actions");
 let dbmod: typeof import("@/db/client");
+let realProjects: typeof import("@/lib/readers/projects");
+// Set by a test to hand the actions a project row as it was read
+// before another request changed it: the race, made deterministic.
+let staleProject: Record<string, unknown> | null = null;
 let schema: typeof import("@/db/schema");
 
 before(async () => {
@@ -74,6 +78,16 @@ before(async () => {
         if (!actor?.isAdmin) throw new Error("not an admin");
         return actor;
       },
+    },
+  });
+  realProjects = await import("@/lib/readers/projects");
+  mock.module("@/lib/readers/projects", {
+    namedExports: {
+      ...realProjects,
+      getProjectById: async (pid: string, ...rest: unknown[]) =>
+        staleProject && staleProject.id === pid
+          ? { ...staleProject }
+          : (realProjects.getProjectById as (...a: unknown[]) => unknown)(pid, ...rest),
     },
   });
   const realEmail = await import("@/lib/email");
@@ -130,6 +144,7 @@ after(async () => {
 
 beforeEach(() => {
   actor = admin;
+  staleProject = null;
 });
 
 // ── helpers ──────────────────────────────────────────────────────
@@ -509,6 +524,94 @@ test("hourly: each paid invoice credits its own hours, and the graduated release
     [p],
   );
   assert.equal(Number(debits.rows[0].total).toFixed(2), (perHour * 40).toFixed(2));
+});
+
+// The settle page's bonus decision and the graduated release on
+// /admin/reserve are two ways to pay the same margin. Once the first
+// has run (bonus_decision "reconciled"), the second has to refuse
+// before it writes anything: its reserve debits are the payout.
+for (const c of [
+  // 4.0 stars from the PM: the release debits margin to the Builder.
+  { label: "rated", pmRating: "8", expect: "bonus_release" },
+  // No ratings at all: nothing is released and the margin is routed to
+  // the recovery pool, which credits that pool a second time.
+  { label: "unrated", pmRating: undefined, expect: "recovery_pool" },
+]) {
+  test(`a contract whose bonus was decided on the settle page gets nothing from the graduated release (${c.label})`, async () => {
+    const p = await hourlyEngagement(`Decided then graduated, ${c.label}`);
+    const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+    await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+    await issuedSheet(p, 40);
+    if (c.pmRating) await bonus.setPmEngagementRating(form({ projectId: p, rating: c.pmRating }));
+    // The settle page: splits written, unearned margin parked in the
+    // recovery pool, the contract marked "reconciled".
+    await bonus.executeBonusDecision(form({ projectId: p }));
+    const state = async () =>
+      (
+        await pool.query(
+          `SELECT p.bonus_decision,
+                  (SELECT COUNT(*)::int FROM revenue_splits WHERE contract_id = p.id) AS splits,
+                  (SELECT COUNT(*)::int FROM triangulated_composites WHERE project_id = p.id) AS composites,
+                  (SELECT balance_usd FROM engagement_recovery_pools WHERE project_id = p.id) AS recovery,
+                  (SELECT COALESCE(SUM(amount), 0)::numeric(12,2) FROM reserve_pool_ledger WHERE project_id = p.id) AS reserve
+             FROM projects p WHERE p.id = $1`,
+          [p],
+        )
+      ).rows[0];
+    const decided = await state();
+    assert.equal(decided.bonus_decision, "reconciled");
+
+    await assert.rejects(
+      reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+      /already recorded/,
+    );
+
+    const debits = await pool.query(
+      `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
+      [p],
+    );
+    assert.deepEqual(debits.rows, [], `a refused release writes no reserve debit (would have been ${c.expect})`);
+    assert.deepEqual(await state(), decided, "decision, splits, composites, recovery pool and reserve all untouched");
+  });
+}
+
+test("a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing", async () => {
+  const p = await hourlyEngagement("Graduated release racing the settle page");
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "8" }));
+  // The release's read of the contract: still pending.
+  const readBefore = await realProjects.getProjectById(p);
+  assert.ok(readBefore);
+  assert.equal(readBefore.bonusDecision ?? null, null);
+  // The settle page decides in between.
+  await bonus.executeBonusDecision(form({ projectId: p }));
+  staleProject = readBefore as unknown as Record<string, unknown>;
+
+  // Past the early refusal on its stale read, so only the claim stands
+  // between it and the reserve.
+  await assert.rejects(
+    reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+    /already recorded for this contract by another request/,
+  );
+  staleProject = null;
+
+  const debits = await pool.query(
+    `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
+    [p],
+  );
+  assert.deepEqual(debits.rows, [], "the losing request writes no reserve debit");
+  const row = await pool.query(
+    `SELECT p.bonus_decision,
+            (SELECT COALESCE(SUM(amount), 0)::numeric(12,2) FROM reserve_pool_ledger WHERE project_id = p.id) AS reserve,
+            (SELECT COUNT(*)::int FROM audit_log_entries WHERE resource_id = p.id AND action LIKE 'reserve.%') AS reserve_audits
+       FROM projects p WHERE p.id = $1`,
+    [p],
+  );
+  assert.equal(row.rows[0].bonus_decision, "reconciled", "the settle page's decision stands");
+  assert.equal(Number(row.rows[0].reserve).toFixed(2), (Number((await project(p)).talent_bonus_amount) * 40).toFixed(2), "the reserve still holds the whole margin");
+  assert.equal(row.rows[0].reserve_audits, 1, "only the credit on payment, no release or coverage logged");
 });
 
 // ── billed hours held against the timesheet (decision 3) ─────────

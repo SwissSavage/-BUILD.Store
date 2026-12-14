@@ -292,7 +292,12 @@ export async function executeGraduatedBonusRelease(
       "No bonus amount on this contract — nothing to release.",
     );
   }
-  if (project.bonusDecision === "released" || project.bonusDecision === "reclaimed") {
+  // Any recorded decision refuses, not only this path's own. The settle
+  // page's executeBonusDecision records "reconciled" after paying the
+  // same margin through revenue splits; this listed only "released"
+  // and "reclaimed", so a reconciled contract got through to the
+  // reserve debits below. Same test as executeBonusDecision's.
+  if (project.bonusDecision !== null && project.bonusDecision !== "pending") {
     throw new Error(
       `Bonus decision already recorded (${project.bonusDecision}).`,
     );
@@ -467,6 +472,64 @@ export async function executeGraduatedBonusRelease(
     });
   }
 
+  // ────────────────────────────────────────────────────────────
+  // CLAIM BEFORE PAYING (2026-12-13)
+  //
+  // The same rule as executeBonusDecision's header, which this path
+  // did not follow. The guarded UPDATE below used to run after the
+  // whole cascade: every bonus_release, peer_coverage and
+  // recovery_pool debit (and the recovery-pool credit) was written
+  // first, through appendReserveEntry with no transaction, and only
+  // then did the claim find the decision already taken and throw. The
+  // debits stayed. On a contract the settle page had already decided,
+  // that paid the margin a second time out of the reserve.
+  //
+  // Now the claim comes after every refusal above and before the
+  // first reserve entry. Whoever wins it is the request that pays; a
+  // losing request throws here having moved nothing. Recording a
+  // decision and then failing to pay is visible and recoverable;
+  // paying twice is neither.
+  //
+  // The composite snapshots above are written before the claim on
+  // purpose. They move no money, and a snapshot insert that fails
+  // (a rating out of range) should leave the contract pending and
+  // refusable, not marked released with nothing paid. A race loser can
+  // leave a duplicate snapshot of the same ratings; it cannot leave a
+  // debit.
+  // ────────────────────────────────────────────────────────────
+  // Persisted, not assigned. `project` is a database row, not the
+  // shared fixture object it used to be, so mutating it here did
+  // nothing at all — the graduated release ran, money moved through
+  // the ledger, and the contract stayed marked bonus-pending.
+  //
+  // Guarded on still-pending so a second run can't re-release a bonus
+  // that has already been paid out, by this path or the settle page.
+  const bonusDecidedAt = new Date().toISOString();
+  const released = await db
+    .update(projectsTable)
+    .set({
+      bonusDecision: "released",
+      bonusDecidedAt,
+      updatedAt: bonusDecidedAt,
+    })
+    .where(
+      and(
+        eq(projectsTable.id, projectId),
+        or(
+          isNull(projectsTable.bonusDecision),
+          eq(projectsTable.bonusDecision, "pending"),
+        ),
+      ),
+    )
+    .returning({ id: projectsTable.id });
+  if (released.length === 0) {
+    throw new Error(
+      "Bonus decision was already recorded for this contract by another request.",
+    );
+  }
+  project.bonusDecision = "released";
+  project.bonusDecidedAt = bonusDecidedAt;
+
   // 2. Debit reserve for each contributor's graduated release
   //    (share weighted by their internal invoice amount, composite
   //    fraction applied per contributor)
@@ -572,39 +635,6 @@ export async function executeGraduatedBonusRelease(
       });
     }
   }
-
-  // Persisted, not assigned. `project` is a database row, not the
-  // shared fixture object it used to be, so mutating it here did
-  // nothing at all — the graduated release ran, money moved through
-  // the ledger, and the contract stayed marked bonus-pending.
-  //
-  // Guarded on still-pending so a second run can't re-release a bonus
-  // that has already been paid out.
-  const bonusDecidedAt = new Date().toISOString();
-  const released = await db
-    .update(projectsTable)
-    .set({
-      bonusDecision: "released",
-      bonusDecidedAt,
-      updatedAt: bonusDecidedAt,
-    })
-    .where(
-      and(
-        eq(projectsTable.id, projectId),
-        or(
-          isNull(projectsTable.bonusDecision),
-          eq(projectsTable.bonusDecision, "pending"),
-        ),
-      ),
-    )
-    .returning({ id: projectsTable.id });
-  if (released.length === 0) {
-    throw new Error(
-      "Bonus decision was already recorded for this contract by another request.",
-    );
-  }
-  project.bonusDecision = "released";
-  project.bonusDecidedAt = bonusDecidedAt;
 
   // Log a summary of what the release fired against — including
   // any missing sources — so the audit trail captures the state.

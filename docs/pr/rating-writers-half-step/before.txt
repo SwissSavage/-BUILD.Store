@@ -1,0 +1,59 @@
+tests/integration/rating-half-steps.test.ts on the BASE code (src from cd02cf9, this branch's test file), TEST_DATABASE_URL = a test database migrated this session
+
+✖ peer review: 5 stars is stored as 10, 1 star as 2, and the notification still says stars
+    error: new row for relation "peer_reviews" violates check constraint "peer_reviews_half_steps"
+✖ peer review: anything outside 1..5 stars is still refused
+    AssertionError [ERR_ASSERTION]: Missing expected rejection.
+    actual: undefined,
+    expected: /1–5|whole/,
+✖ contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    actual: [ { overall_stars: 5, met_expectations: 5, communication: 5 } ],
+    expected: [ { overall_stars: 10, met_expectations: 10, communication: 10 } ],
+✖ contract questionnaire: 1 star is stored as 2 instead of breaking the CHECK
+    error: new row for relation "customer_feedback" violates check constraint "customer_feedback_half_steps"
+✖ marketplace questionnaire: 5 stars is stored as 10 and 1 star as 2
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    actual: [ { overall_stars: 5, met_expectations: 5, communication: 5 } ],
+    expected: [ { overall_stars: 10, met_expectations: 10, communication: 10 } ],
+✖ CX-call capture: 5 stars is stored as 10 and 1 star as 2, on all three columns
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    actual: [ { overall_stars: 5, met_expectations: 5, communication: 5 } ],
+    expected: [ { overall_stars: 10, met_expectations: 10, communication: 10 } ],
+✖ admin testimonials: shows stars, not half-steps
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Testimonial Pending 2fc17988 · 5★/. (page HTML elided)
+    actual: '<div class="mx-auto max-w-app px-6 py-12"><div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between"><div><div class="text-xs uppercase tracking-wider text-brand
+    expected: /Testimonial Pending 2fc17988 · 5★/,
+✖ public profile: peer rating and testimonials show stars, not half-steps
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression />4\.8★</. (page HTML elided)
+    expected: />4\.8★</,
+✖ capture confirmation page: shows the captured stars, not half-steps
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression /3\.5 \/ 5/. (page HTML elided)
+    expected: /3\.5 \/ 5/,
+✖ admin peer reviews: shows stars, not half-steps
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression />5<span[^>]*>\/5</. (page HTML elided)
+    actual: 'eed OVR, which sets standing band, card tier and promotion eligibility, so a review left in error moves someone&#x27;s standing until it is voided. Voiding removes it from every a
+    expected: />5<span[^>]*>\/5</,
+✖ peer review section: the submitted stub shows stars, not half-steps
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Submitted · 4\.5★/. (page HTML elided)
+    actual: '<div class="rounded-2xl border bg-[var(--surface-elevated)] p-6 border-[#5070F0]/40"><div class="text-xs uppercase tracking-wider text-brand-magentaText">Peer review</div><h3 clas
+    expected: /Submitted · 4\.5★/,
+✖ client patterns: a 3-star rating counts as low, a 3.5-star one does not
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    actual: 0,
+    expected: 4,
+ℹ tests 12
+ℹ pass 0
+ℹ fail 12
+
+src/lib/ratings.test.ts on the BASE code (parseWholeStars does not exist yet)
+
+✖ 1..5 stars become half-steps 2..10, the scale the PM and admin writers use
+    TypeError [Error]: undefined is not a function
+✖ a skip is null, not a low score
+    TypeError [Error]: (0 , import_ratings.parseWholeStars) is not a function
+✖ anything that is not a whole star from 1 to 5 is refused, never rounded or clamped
+    TypeError [Error]: (0 , import_ratings.parseWholeStars) is not a function
+ℹ tests 3
+ℹ pass 0
+ℹ fail 3

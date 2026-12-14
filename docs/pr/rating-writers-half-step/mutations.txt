@@ -1,0 +1,62 @@
+Each line undoes one fix on top of this branch, runs tests/integration/rating-half-steps.test.ts and src/lib/ratings.test.ts, and restores the file. Display mutations remove one formatStars/toStars call at a time.
+
+CAUGHT  peer review saves raw whole stars again
+          ✖ peer review: 5 stars is stored as 10, 1 star as 2, and the notification still says stars
+CAUGHT  peer notification prints half-steps
+          ✖ peer review: 5 stars is stored as 10, 1 star as 2, and the notification still says stars
+CAUGHT  both questionnaires save raw whole stars again
+          ✖ contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too
+          ✖ contract questionnaire: 1 star is stored as 2 instead of breaking the CHECK
+          ✖ marketplace questionnaire: 5 stars is stored as 10 and 1 star as 2
+CAUGHT  management block saves raw whole stars again
+          ✖ contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too
+          ✖ contract questionnaire: 1 star is stored as 2 instead of breaking the CHECK
+CAUGHT  contract notification prints half-steps
+          ✖ contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too
+          ✖ contract questionnaire: 1 star is stored as 2 instead of breaking the CHECK
+CAUGHT  marketplace notification prints half-steps
+          ✖ marketplace questionnaire: 5 stars is stored as 10 and 1 star as 2
+CAUGHT  CX capture saves raw whole stars again
+          ✖ CX-call capture: 5 stars is stored as 10 and 1 star as 2, on all three columns
+CAUGHT  parseWholeStars accepts fractions (old clampStar rounded them)
+          ✖ peer review: anything outside 1..5 stars is still refused
+          ✖ CX-call capture: 5 stars is stored as 10 and 1 star as 2, on all three columns
+          ✖ anything that is not a whole star from 1 to 5 is refused, never rounded or clamped
+CAUGHT  testimonials/page.tsx:209 drops formatStars
+          ✖ admin testimonials: shows stars, not half-steps
+CAUGHT  testimonials/page.tsx:222 drops formatStars
+          ✖ admin testimonials: shows stars, not half-steps
+CAUGHT  testimonials/page.tsx:223 drops formatStars
+          ✖ admin testimonials: shows stars, not half-steps
+CAUGHT  testimonials/page.tsx:224 drops formatStars
+          ✖ admin testimonials: shows stars, not half-steps
+CAUGHT  testimonials/page.tsx:398 drops formatStars
+          ✖ admin testimonials: shows stars, not half-steps
+CAUGHT  [handle]/page.tsx:856 drops toStars
+          ✖ public profile: peer rating and testimonials show stars, not half-steps
+CAUGHT  [handle]/page.tsx:903 drops formatStars
+          ✖ public profile: peer rating and testimonials show stars, not half-steps
+CAUGHT  [handle]/page.tsx:930 drops toStars
+          ✖ public profile: peer rating and testimonials show stars, not half-steps
+CAUGHT  [token]/page.tsx:93 drops formatStars
+          ✖ capture confirmation page: shows the captured stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:190 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:202 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:203 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:204 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:206 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  peer-reviews/page.tsx:209 drops formatStars
+          ✖ admin peer reviews: shows stars, not half-steps
+CAUGHT  components/PeerReviewSection.tsx:141 drops formatStars
+          ✖ peer review section: the submitted stub shows stars, not half-steps
+CAUGHT  client patterns compares half-steps to the 3-star threshold
+          ✖ client patterns: a 3-star rating counts as low, a 3.5-star one does not
+CAUGHT  fixtures back on 1..5
+          ✖ client patterns: a 3-star rating counts as low, a 3.5-star one does not
+
+26 of 26 mutations caught; worktree restored (git diff -- src is empty).

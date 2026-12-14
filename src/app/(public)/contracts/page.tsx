@@ -18,6 +18,7 @@
  */
 import { PostListingButton } from "@/components/PostListingButton";
 import { getAllProjects } from "@/lib/readers/projects";
+import { publiclyListable } from "@/lib/public-visibility";
 import { milestoneCountsByProject, safely } from "@/lib/readers";
 import { MilestoneProgress } from "@/components/MilestoneProgress";
 import { INDUSTRY_LABELS } from "@/lib/types";
@@ -54,7 +55,10 @@ export default async function ContractsPage() {
         p.kind === "contract" &&
         p.isRfp &&
         p.status === "open" &&
-        p.rfpApprovedAt !== null,
+        p.rfpApprovedAt !== null &&
+        // drizzle/0069. This page is indexed and feeds Google Jobs, so
+        // it is the surface stealth exists for.
+        publiclyListable(p),
     )
     .sort((a, b) =>
       (b.rfpApprovedAt ?? "").localeCompare(a.rfpApprovedAt ?? ""),

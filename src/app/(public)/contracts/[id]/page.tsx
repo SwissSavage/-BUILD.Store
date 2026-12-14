@@ -12,6 +12,7 @@
  */
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { publiclyListable } from "@/lib/public-visibility";
 import { FileText, Send, Tags } from "lucide-react";
 import { getProjectById } from "@/lib/readers/projects";
 import { INDUSTRY_LABELS } from "@/lib/types";
@@ -74,7 +75,11 @@ export default async function ContractDetailPage({
     project.kind !== "contract" ||
     !project.isRfp ||
     project.status !== "open" ||
-    !project.rfpApprovedAt
+    !project.rfpApprovedAt ||
+    // A listing can come off the board and still be reachable by its
+    // URL, which is the half of stealth that matters: the link is
+    // already in somebody's history and in the index. drizzle/0069.
+    !publiclyListable(project)
   ) {
     notFound();
   }

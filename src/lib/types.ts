@@ -394,6 +394,15 @@ export interface Project {
   skillsRequired: string[];
   budget: string; // numeric(12,2)
   status: "open" | "awarded" | "in_progress" | "completed" | "cancelled";
+  /**
+   * Hidden from public, indexable surfaces. drizzle/0069.
+   *
+   * Publication, not permission: signed-in members see a stealth
+   * project exactly as before. Optional so rows read before the
+   * column existed still satisfy the type; publiclyListable treats
+   * undefined as not stealth, which matches the column default.
+   */
+  stealth?: boolean;
   clientId: string;
   /** The client as a record. Null while the backfill settles. */
   clientRefId: string | null;

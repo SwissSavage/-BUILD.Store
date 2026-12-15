@@ -47,6 +47,7 @@ import {
   type Order,
 } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { formatStars } from "@/lib/ratings";
 
 const CLIENT_LABELS: Record<string, string> = {
   client_url_media: "URL Media",
@@ -205,7 +206,7 @@ function PendingRow({ row, ctx }: { row: CustomerFeedback; ctx: Ctx }) {
         <div>
           <CardEyebrow>{contextLabel(row, ctx)}</CardEyebrow>
           <CardTitle className="mt-1 text-xl">
-            {row.customerName} · {row.overallStars}★
+            {row.customerName} · {formatStars(row.overallStars)}★
           </CardTitle>
         </div>
         <span className="text-xs text-ink-faint">
@@ -214,9 +215,13 @@ function PendingRow({ row, ctx }: { row: CustomerFeedback; ctx: Ctx }) {
       </div>
 
       <div className="mt-3 grid gap-2 text-xs text-ink-muted md:grid-cols-4">
-        <span>Overall: {row.overallStars}★</span>
-        <span>Met expectations: {row.metExpectations}★</span>
-        <span>Communication: {row.communication}★</span>
+        {/*
+          Half-steps since drizzle/0054. Read raw, a pre-0054 five-star
+          row (doubled by the migration) showed as "10★".
+        */}
+        <span>Overall: {formatStars(row.overallStars)}★</span>
+        <span>Met expectations: {formatStars(row.metExpectations)}★</span>
+        <span>Communication: {formatStars(row.communication)}★</span>
         <span>
           Re-engage: {row.wouldHireAgain ? "Yes" : "No"}
         </span>
@@ -390,7 +395,7 @@ function PublishedRow({ row, ctx }: { row: CustomerFeedback; ctx: Ctx }) {
       </p>
       <p className="mt-2 text-[11px] text-ink-faint">
         Original: {row.customerName} · {row.customerEmail} ·{" "}
-        {row.overallStars}★
+        {formatStars(row.overallStars)}★
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">

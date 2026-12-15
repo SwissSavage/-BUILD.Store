@@ -22,6 +22,7 @@ import {
   safely,
   testimonialsForUser,
 } from "@/lib/readers";
+import { formatStars, toStars } from "@/lib/ratings";
 import { championsCourtMembers } from "@/lib/mvp-score";
 import {
   getRecognitionsForUser,
@@ -848,7 +849,11 @@ export default async function PublicProfilePage({
               {aggregate ? (
                 <>
                   <CardTitle className="mt-2 text-3xl">
-                    {aggregate.mean.toFixed(1)}★
+                    {/*
+                      Half-steps since drizzle/0054. Read raw, a member
+                      with nothing but five-star reviews showed "10.0★".
+                    */}
+                    {toStars(aggregate.mean).toFixed(1)}★
                   </CardTitle>
                   <p className="mt-1 text-xs text-ink-muted">
                     {aggregate.count}{" "}
@@ -895,7 +900,7 @@ export default async function PublicProfilePage({
                     >
                       <p className="italic">&ldquo;{t.publishedQuote}&rdquo;</p>
                       <p className="mt-1 text-[11px] text-ink-faint">
-                        {t.customerName} · {t.overallStars}★
+                        {t.customerName} · {formatStars(t.overallStars)}★
                       </p>
                     </li>
                   ))}
@@ -914,13 +919,16 @@ export default async function PublicProfilePage({
   );
 }
 
+/** `value` is a mean of half-steps (2..10), shown in stars. */
 function Sub({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-lg bg-[var(--surface-inset)] py-2">
       <div className="text-[10px] uppercase tracking-wider text-ink-faint">
         {label}
       </div>
-      <div className="mt-0.5 font-display text-base">{value.toFixed(1)}★</div>
+      <div className="mt-0.5 font-display text-base">
+        {toStars(value).toFixed(1)}★
+      </div>
     </div>
   );
 }

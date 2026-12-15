@@ -95,6 +95,35 @@ export function parseHalfStep(raw: FormDataEntryValue | null): number | null {
 }
 
 /**
+ * A whole-star answer, as the half-step it is stored as.
+ *
+ * For the forms that still ask in whole stars: the peer review, both
+ * client questionnaires and the CX-call capture. They kept their
+ * questions and their 1-5 pickers when drizzle/0054 moved storage to
+ * half-steps, and went on saving the raw 1-5, so a five-star answer
+ * read back everywhere as 2.5 stars and a one-star answer broke the
+ * column's 2..10 CHECK.
+ *
+ * Converted on the server rather than by changing the pickers to post
+ * half-steps. The form stays the same question, and a page cached
+ * before a deploy still posts a value that means what it says: 4 here
+ * is always 4 stars, never 2.0.
+ *
+ * 1 star is 2, the floor, and 5 stars is 10, the same scale the PM
+ * rating and admin reviews post directly. Returns null for an empty
+ * value, a fraction or anything outside 1..5, the same as
+ * parseHalfStep: a silently rounded rating is worse than a refused
+ * one, and 10 must not be read as ten stars and stored as 20.
+ */
+export function parseWholeStars(raw: FormDataEntryValue | null): number | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 1 || n > 5) return null;
+  return toHalfSteps(n);
+}
+
+/**
  * The 0-99 sub-rating scale used by MVP_WEIGHTS.
  *
  * Was x19.8 against a 1-5 maximum. Half-steps make the maximum 10, so

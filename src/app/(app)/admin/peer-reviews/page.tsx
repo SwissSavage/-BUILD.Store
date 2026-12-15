@@ -38,6 +38,7 @@ import {
 } from "@/lib/peer-review-admin-actions";
 import { adminName } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { formatStars } from "@/lib/ratings";
 import { SubmitButton } from "@/components/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -182,7 +183,11 @@ export default async function AdminPeerReviewsPage({
                 </div>
                 <div className="shrink-0 text-right">
                   <p className="font-display text-2xl font-semibold">
-                    {r.stars}
+                    {/*
+                      Half-steps since drizzle/0054. Read raw, a
+                      pre-0054 five-star review showed as "10/5".
+                    */}
+                    {formatStars(r.stars)}
                     <span className="text-sm text-ink-faint">/5</span>
                   </p>
                   {r.voidedAt && (
@@ -194,14 +199,14 @@ export default async function AdminPeerReviewsPage({
               </div>
 
               <div className="mt-3 flex flex-wrap gap-3 text-xs text-ink-muted">
-                <span>Craft {r.craft}</span>
-                <span>Collaboration {r.collaboration}</span>
-                <span>Reliability {r.reliability}</span>
+                <span>Craft {formatStars(r.craft)}</span>
+                <span>Collaboration {formatStars(r.collaboration)}</span>
+                <span>Reliability {formatStars(r.reliability)}</span>
                 {r.professionalism != null && (
-                  <span>Professionalism {r.professionalism}</span>
+                  <span>Professionalism {formatStars(r.professionalism)}</span>
                 )}
                 {r.communication != null && (
-                  <span>Communication {r.communication}</span>
+                  <span>Communication {formatStars(r.communication)}</span>
                 )}
               </div>
 

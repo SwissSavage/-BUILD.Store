@@ -1,0 +1,27 @@
+Full suites on this branch, TEST_DATABASE_URL = fm_f7_fresh: a database created empty and migrated with scripts/migrate.mjs for this run (Postgres 17, a private cluster on port 54377 so it cannot collide with the f6 session's 54376).
+
+migrate (fresh database fm_f7_fresh)
+[migrate] done — applied=72, recorded-as-prior=0, skipped=0, total=72
+
+npm run test:integration
+ℹ tests 126
+ℹ pass 126
+ℹ fail 0
+exit 0
+
+npm test
+ℹ tests 47
+ℹ pass 47
+ℹ fail 0
+exit 0
+
+npm run typecheck
+✓ use-server exports clean (597 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (264 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1086 columns)
+exit 0

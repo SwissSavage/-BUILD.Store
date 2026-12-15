@@ -200,9 +200,18 @@ test("the report lists one-hour holds, refuses what it cannot compute, and leave
   await paidInvoice(c, [hours(40)], 40 * 59);
   await ledger(c, { amount: rc, direction: "credit", credit: "invoice_collection" });
   await ledger(c, { amount: -12, direction: "debit", debit: "bonus_release", recipient: builder.id as string });
-  // Peer coverage to someone else is not the Builder's money.
+  // Part of the margin went to peer coverage.
   await ledger(c, { amount: -3, direction: "debit", debit: "peer_coverage", recipient: admin.id as string });
   await ledger(c, { amount: -(rc - 15), direction: "debit", debit: "recovery_pool" });
+
+  // 3c. The whole margin went to peer coverage, none to the Builder.
+  // Jamar, 2026-12-15: peer coverage counts as the bonus going out, so
+  // this is released too and not listed.
+  const cp = await contract("Peer covered on one hour");
+  const rcp = await perHour(cp);
+  await paidInvoice(cp, [hours(40)], 40 * 59);
+  await ledger(cp, { amount: rcp, direction: "credit", credit: "invoice_collection" });
+  await ledger(cp, { amount: -rcp, direction: "debit", debit: "peer_coverage", recipient: admin.id as string });
 
   // 4. Credited per invoice: the new rule. Not listed.
   const d = await contract("Per invoice already");
@@ -260,7 +269,7 @@ test("the report lists one-hour holds, refuses what it cannot compute, and leave
   assert.match(text, /Read-only: nothing was written/);
   assert.match(text, /Held at one hour/);
   assert.match(text, /Cannot compute yet/);
-  assert.doesNotMatch(text, /Per invoice already|Fixed contract|Released on one hour|Decided on one hour/);
+  assert.doesNotMatch(text, /Per invoice already|Fixed contract|Released on one hour|Peer covered on one hour|Decided on one hour/);
   assert.doesNotMatch(text, /difference|owed/i, "a released bonus is finished; nothing frames it as owed");
   assert.doesNotMatch(text, /—/, "no em-dashes in copy Jamar reads");
 });

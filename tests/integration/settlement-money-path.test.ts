@@ -915,8 +915,9 @@ test("a contract still holding the one-hour credit stays refused for graduated r
 // 2..10 (7 is 3.5 stars). The graduated release read them straight
 // into computeTriangulatedComposite, whose scale is 0..5 stars, so a
 // 2.5-star rating (stored 5) released the whole margin and a 5-star
-// one (stored 10) made a composite of 10, which overflows
-// triangulated_composites.weighted_composite numeric(4,3) and threw.
+// one (stored 10) could not be written to the snapshot's
+// admin_rating numeric(3,2), so the release threw "numeric field
+// overflow".
 
 /** A paid 40-hour engagement with an issued sheet, ready to release. */
 async function readyToRelease(label: string): Promise<{ p: string; margin: number }> {

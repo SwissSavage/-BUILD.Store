@@ -26,9 +26,11 @@ import {
  * from hold integer half-steps 2..10 since drizzle/0054 (7 is 3.5
  * stars), so a caller converts with `toStars` before passing one in.
  * Handing a half-step straight through doubled the composite: 2.5
- * stars released the whole margin, and 5 stars made a composite of 10
- * that overflows triangulated_composites.weighted_composite
- * numeric(4,3), so the release threw.
+ * stars released the whole margin, and a 5-star rating (stored 10)
+ * could not be written to the snapshot: triangulated_composites keeps
+ * each rating in numeric(3,2), which holds at most 9.99, so the
+ * release threw "numeric field overflow". A composite of 10 would also
+ * overflow weighted_composite numeric(4,3).
  */
 export interface CompositeRatingsInput {
   /** PM / admin rating (0–5). Null if not captured. */

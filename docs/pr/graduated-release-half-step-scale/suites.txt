@@ -20,3 +20,14 @@ npm run typecheck
 ✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
 ✓ schema matches migrations (83 tables, 1086 columns)
 tsc --noEmit: exit 0
+
+== After the rebase onto main 83c1818 (branch at f1d2ad0), fresh database, 2026-12-15
+== f5 fix/graduated-release-half-step-scale f1d2ad0
+[migrate] done: applied=75, recorded-as-prior=0, skipped=0, total=75
+ℹ fail 0
+ℹ pass 144
+ℹ tests 144
+ℹ fail 0
+ℹ pass 55
+ℹ tests 55
+typecheck: clean

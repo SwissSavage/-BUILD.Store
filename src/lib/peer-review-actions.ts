@@ -28,6 +28,8 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import type { Notification, PeerReview, ReviewContextKind } from "@/lib/types";
 import { notify } from "@/lib/writers/notifications";
 import { recomputeMvpScore } from "@/lib/writers/mvp-score";
+import { checkReasons, parseHalfStep, pruneReasons } from "@/lib/ratings";
+import { reviewGateState as gateState } from "@/lib/readers/review-rounds";
 
 async function pushNotification(
   partial: Omit<Notification, "id" | "createdAt" | "readAt">,
@@ -38,13 +40,21 @@ async function pushNotification(
   await notify(partial);
 }
 
-function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1 || n > 5) {
-    throw new Error(`${field} must be 1–5`);
-  }
-  return Math.round(n);
-}
+/**
+ * The six axes a peer answers, in the order they are asked.
+ *
+ * Named here so the action and the form cannot disagree about what a
+ * submission contains. Each one posts its score as `axis` and its
+ * reason as `axis__reason`, which is HalfStarField's contract.
+ */
+const PEER_AXES = [
+  { axis: "stars", label: "Overall" },
+  { axis: "collaboration", label: "Collaboration" },
+  { axis: "craft", label: "Craft" },
+  { axis: "reliability", label: "Reliability" },
+  { axis: "professionalism", label: "Professionalism" },
+  { axis: "communication", label: "Communication" },
+] as const;
 
 export async function submitPeerReview(formData: FormData) {
   const reviewer = await getCurrentUser();
@@ -118,9 +128,21 @@ export async function submitPeerReview(formData: FormData) {
       "That person did not deliver on this engagement. Rate how they ran it instead.",
     );
   }
-  // One review per reviewer/reviewee/project. Checked here for a
-  // clean error message; the unique index in migration 0014 is what
-  // actually guarantees it under concurrency.
+  // ── One row, revisable while the round is open ──────────────
+  //
+  // Still one review per reviewer/reviewee/project — the unique index
+  // from 0014 guarantees that — but submitting again now revises the
+  // row instead of being refused.
+  //
+  // From the dev call: ratings stay editable until engagement
+  // closeout. The gate above already refuses once the round is
+  // closed, so the window is exactly "while the round is open" and
+  // there is nothing extra to check here.
+  //
+  // Why revision rather than a second row: the blend averages within
+  // each slot, so two rows from one reviewer would weight that person
+  // twice. And a reviewer who revises is correcting themselves, not
+  // adding a second opinion.
   const [already] = await db
     .select({ id: peerReviews.id })
     .from(peerReviews)
@@ -132,25 +154,55 @@ export async function submitPeerReview(formData: FormData) {
       ),
     )
     .limit(1);
-  if (already) {
-    throw new Error("You've already reviewed this teammate on this project");
+
+  // ── The scale ───────────────────────────────────────────────
+  //
+  // Half-steps 2..10, parsed by the same function the admin and
+  // client forms use. This action had its own clampStar that
+  // validated 1-5 and rounded, which is the scale these columns
+  // stopped being in at drizzle/0054. A peer picking five stars wrote
+  // 5, and 5 on a half-step scale is 2.5 — half the rating they meant,
+  // on the number that decides a Bonus Margin.
+  //
+  // ratings.ts said this would happen: "three rating forms ... three
+  // places to change a scale and three places for them to disagree."
+  // Two were converted. This is the third.
+  const scored = PEER_AXES.map((a) => ({
+    axis: a.axis,
+    label: a.label,
+    halfSteps: parseHalfStep(formData.get(a.axis)),
+    reason: String(formData.get(`${a.axis}__reason`) ?? "").trim() || null,
+  }));
+
+  // Four of the six are NOT NULL in the schema and have been since
+  // 0006, so they are required here rather than skippable. Only
+  // professionalism and communication, added later as nullable, can be
+  // left blank by somebody with no view on them — and null stays
+  // different from a low score all the way through the aggregate.
+  const REQUIRED = ["stars", "collaboration", "craft", "reliability"];
+  const unanswered = scored.filter(
+    (e) => REQUIRED.includes(e.axis) && e.halfSteps === null,
+  );
+  if (unanswered.length > 0) {
+    throw new Error(
+      `Rate ${unanswered.map((e) => e.label.toLowerCase()).join(", ")} before submitting.`,
+    );
   }
 
-  const stars = clampStar(formData.get("stars"), "Overall stars");
-  const collaboration = clampStar(
-    formData.get("collaboration"),
-    "Collaboration",
-  );
-  const craft = clampStar(formData.get("craft"), "Craft");
-  const reliability = clampStar(formData.get("reliability"), "Reliability");
-  const professionalism = clampStar(
-    formData.get("professionalism"),
-    "Professionalism",
-  );
-  const communication = clampStar(
-    formData.get("communication"),
-    "Communication",
-  );
+  // Sub-maximum owes a reason, checked here and not only in the form.
+  // A server action is a public endpoint and a hidden field is not a
+  // validation.
+  const reasons = checkReasons(scored);
+  if (!reasons.ok) throw new Error(reasons.message);
+
+  const value = (axis: string) =>
+    scored.find((e) => e.axis === axis)?.halfSteps ?? null;
+  const stars = value("stars") as number;
+  const collaboration = value("collaboration") as number;
+  const craft = value("craft") as number;
+  const reliability = value("reliability") as number;
+  const professionalism = value("professionalism");
+  const communication = value("communication");
   const prose = String(formData.get("prose") ?? "").trim();
   if (prose.length < 20) {
     throw new Error("Prose must be at least 20 characters — say something real");
@@ -183,21 +235,48 @@ export async function submitPeerReview(formData: FormData) {
   };
   // Writer swap 2026-08-28: was an in-memory push, so peer reviews
   // never reached the MVP score aggregation that depends on them.
-  await db.insert(peerReviews).values({
-    id: review.id,
-    contextKind: review.contextKind,
-    contextId: review.contextId,
-    reviewerId: review.reviewerId,
-    revieweeId: review.revieweeId,
-    stars: review.stars,
-    collaboration: review.collaboration,
-    craft: review.craft,
-    reliability: review.reliability,
-    professionalism: review.professionalism,
-    communication: review.communication,
-    prose: review.prose,
-    createdAt: review.createdAt,
-  });
+  const axisReasons = pruneReasons(scored);
+  if (already) {
+    // A revision. createdAt stays as it was: the review is the same
+    // act of reviewing, corrected, and moving the timestamp would
+    // make an early reviewer look like a late one on every surface
+    // that orders by it.
+    //
+    // Every scored column is written, including the two nullable
+    // ones, so clearing an answer actually clears it rather than
+    // leaving the previous value behind.
+    await db
+      .update(peerReviews)
+      .set({
+        stars: review.stars,
+        collaboration: review.collaboration,
+        craft: review.craft,
+        reliability: review.reliability,
+        professionalism: review.professionalism,
+        communication: review.communication,
+        axisReasons,
+        prose: review.prose,
+      })
+      .where(eq(peerReviews.id, already.id));
+    review.id = already.id;
+  } else {
+    await db.insert(peerReviews).values({
+      id: review.id,
+      contextKind: review.contextKind,
+      contextId: review.contextId,
+      reviewerId: review.reviewerId,
+      revieweeId: review.revieweeId,
+      stars: review.stars,
+      collaboration: review.collaboration,
+      craft: review.craft,
+      reliability: review.reliability,
+      professionalism: review.professionalism,
+      communication: review.communication,
+      axisReasons,
+      prose: review.prose,
+      createdAt: review.createdAt,
+    });
+  }
 
   // Recompute the reviewee's MVP snapshot now that a new review
   // exists. This is the link that was missing: reviews were stored

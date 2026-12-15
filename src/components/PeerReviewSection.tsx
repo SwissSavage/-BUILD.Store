@@ -8,8 +8,9 @@ import { Button } from "@/components/Button";
  *   - project.assignedMemberIds.length >= 2 (skip solo)
  *
  * For each teammate (≠ self) the section shows EITHER:
- *   - A "submitted ✓" stub (if currentUser has already reviewed them)
- *   - An inline form posting to `submitPeerReview`
+ *   - An inline form posting to `submitPeerReview`, prefilled when
+ *     they have already reviewed that person. Editable until the
+ *     round closes.
  *
  * Anonymity posture: this surface is rendered to the REVIEWER only.
  * Reviewees see aggregate stars on /u/[handle], never reviewer identity.
@@ -19,6 +20,9 @@ import { getReviewsBy, safely } from "@/lib/readers";
 import { submitPeerReview } from "@/lib/peer-review-actions";
 import { publicName, type Project, type User } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { HalfStarField } from "@/components/HalfStarField";
+import { formatStars, isHalfStep } from "@/lib/ratings";
+import type { PeerReview } from "@/lib/types";
 
 /**
  * Reader swap 2026-09-03.
@@ -82,7 +86,6 @@ export async function PeerReviewSection({
   if (teammates.length === 0) return null;
 
   const myReviews = myReviewsAll.filter((r) => r.contextId === project.id);
-  const reviewed = new Set(myReviews.map((r) => r.revieweeId));
 
   return (
     <Card className="border-[#5070F0]/40">
@@ -99,57 +102,36 @@ export async function PeerReviewSection({
       </p>
 
       <div className="mt-5 space-y-4">
-        {teammates.map((teammate) => {
-          const already = reviewed.has(teammate.id);
-          if (already) {
-            const mine = myReviews.find((r) => r.revieweeId === teammate.id);
-            return (
-              <ReviewedStub
-                key={teammate.id}
-                teammate={teammate}
-                stars={mine?.stars ?? 0}
-              />
-            );
-          }
-          return (
-            <ReviewForm
-              key={teammate.id}
-              teammate={teammate}
-              projectId={project.id}
-            />
-          );
-        })}
+        {/*
+          A submitted review renders as the same form, filled in.
+          Ratings stay editable until the round closes, and the
+          read-only stub this used to show made a correction look
+          impossible when it is only unsaved.
+        */}
+        {teammates.map((teammate) => (
+          <ReviewForm
+            key={teammate.id}
+            teammate={teammate}
+            projectId={project.id}
+            existing={myReviews.find((r) => r.revieweeId === teammate.id)}
+          />
+        ))}
       </div>
     </Card>
-  );
-}
-
-function ReviewedStub({
-  teammate,
-  stars,
-}: {
-  teammate: User;
-  stars: number;
-}) {
-  return (
-    <div className="rounded-lg border border-[#007048]/40 bg-[#007048]/5 px-4 py-3">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">{publicName(teammate)}</span>
-        <span className="text-xs uppercase tracking-wider text-[#007048]">
-          Submitted · {stars}★
-        </span>
-      </div>
-    </div>
   );
 }
 
 function ReviewForm({
   teammate,
   projectId,
+  existing,
 }: {
   teammate: User;
   projectId: string;
+  /** Their current review of this person, when there is one. */
+  existing?: PeerReview;
 }) {
+  const reasons = existing?.axisReasons ?? {};
   return (
     <form
       action={submitPeerReview}
@@ -165,17 +147,57 @@ function ReviewForm({
         </span>
       </div>
 
+      {/*
+        HalfStarField, the same component the admin and client forms
+        use. This section had its own 1-5 <select>, which is the scale
+        these columns stopped being in at drizzle/0054 — a five wrote
+        a 5, and 5 in half-steps is 2.5 stars.
+      */}
       <div className="grid gap-3 md:grid-cols-2">
-        <StarSelect
+        <HalfStarField
           name="stars"
           label="Overall"
-          autoFocus
+          question="How did working with them go, on the whole?"
+          defaultValue={existing?.stars ?? null}
+          defaultReason={reasons.stars ?? ""}
         />
-        <StarSelect name="collaboration" label="Collaboration" />
-        <StarSelect name="craft" label="Craft" />
-        <StarSelect name="reliability" label="Reliability" />
-        <StarSelect name="professionalism" label="Professionalism" />
-        <StarSelect name="communication" label="Communication" />
+        <HalfStarField
+          name="collaboration"
+          label="Collaboration"
+          question="Were they easy to work alongside?"
+          defaultValue={existing?.collaboration ?? null}
+          defaultReason={reasons.collaboration ?? ""}
+        />
+        <HalfStarField
+          name="craft"
+          label="Craft"
+          question="Was the work itself good?"
+          defaultValue={existing?.craft ?? null}
+          defaultReason={reasons.craft ?? ""}
+        />
+        <HalfStarField
+          name="reliability"
+          label="Reliability"
+          question="Did what they said they would do actually land?"
+          defaultValue={existing?.reliability ?? null}
+          defaultReason={reasons.reliability ?? ""}
+        />
+        <HalfStarField
+          name="professionalism"
+          label="Professionalism"
+          question="Comms hygiene, boundaries, client-facing conduct."
+          example="Skip this if you never saw them with a client."
+          defaultValue={existing?.professionalism ?? null}
+          defaultReason={reasons.professionalism ?? ""}
+        />
+        <HalfStarField
+          name="communication"
+          label="Communication"
+          question="Did you find out what you needed in time to act on it?"
+          example="Skip this if you did not work closely enough to say."
+          defaultValue={existing?.communication ?? null}
+          defaultReason={reasons.communication ?? ""}
+        />
       </div>
       <p className="text-[10px] text-ink-faint">
         Professionalism: comms hygiene, boundary respect,

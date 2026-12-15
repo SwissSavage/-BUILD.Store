@@ -23,7 +23,7 @@
  * ─────────────────────────────────────────────────────────────
  */
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db/client";
 import {
@@ -346,4 +346,144 @@ export async function markReachedManually(
     .where(eq(engagementReviewRecipients.id, recipientId));
 
   return { ok: true, message: "Recorded." };
+}
+
+/**
+ * Close the round. The moment scores stop moving.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY THIS EXISTS (2026-12-14)
+ *
+ * engagement_review_rounds has carried `status: closed`,
+ * `closedByUserId` and `closedAt` since drizzle/0059, and
+ * reviewGateState has always answered `reason: "closed"` for it. No
+ * code ever wrote any of the three. Columns with a reader and no
+ * writer, which is the shape of a rule nobody can actually invoke.
+ *
+ * It matters now because reviews became editable while a round is
+ * open. "Editable until closeout" needs a closeout, and without one
+ * the honest reading is that a score can be revised forever —
+ * including after it has already moved somebody's pay.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * ONE WAY, AND NOT BACK
+ *
+ * open → closed only. A draft has collected nothing worth freezing,
+ * and reopening a closed round would let a blend that has already
+ * reconciled a Bonus Margin move underneath it. If a round was closed
+ * early the answer is a new round, which is a record of what
+ * happened, rather than quietly unlocking the old one.
+ *
+ * The guard is in the WHERE rather than a read-then-write, so two
+ * admins pressing it together produce one close and one no-op instead
+ * of two audit entries claiming the same event.
+ */
+export async function closeReviewRound(
+  formData: FormData,
+): Promise<RoundResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, message: "Sign in first." };
+  if (!user.isAdmin) {
+    return { ok: false, message: "Only a member admin closes a round." };
+  }
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  if (!projectId) return { ok: false, message: "Missing engagement." };
+
+  const [round] = await db
+    .select()
+    .from(engagementReviewRounds)
+    .where(eq(engagementReviewRounds.projectId, projectId))
+    .limit(1);
+  if (!round) return { ok: false, message: "No round on this engagement." };
+  if (round.status === "closed") {
+    return { ok: false, message: "This round is already closed." };
+  }
+  if (round.status !== "open") {
+    return {
+      ok: false,
+      message: "A round has to be open before it can be closed.",
+    };
+  }
+
+  const now = new Date().toISOString();
+  const [claimed] = await db
+    .update(engagementReviewRounds)
+    .set({ status: "closed", closedByUserId: user.id, closedAt: now })
+    .where(
+      and(
+        eq(engagementReviewRounds.id, round.id),
+        eq(engagementReviewRounds.status, "open"),
+      ),
+    )
+    .returning({ id: engagementReviewRounds.id });
+  if (!claimed) {
+    return { ok: false, message: "Somebody else closed it first." };
+  }
+
+  await logAuditEvent({
+    actorUserId: user.id,
+    actorRoleSnapshot: snapshotActorRole(user),
+    action: "contract.review_round_closed",
+    resourceKind: "project",
+    resourceId: projectId,
+    before: { status: round.status },
+    after: { status: "closed", closedAt: now },
+    reason: "Review round closed; scores are final from here.",
+  });
+
+  revalidatePath(`/admin/contracts/${projectId}/reviews`);
+  revalidatePath(`/projects/${projectId}/reviews`);
+  revalidatePath(`/projects/${projectId}`);
+  return {
+    ok: true,
+    message: "Closed. Scores are final and nobody can revise one now.",
+  };
+}
+
+/* ────────────────────────────────────────────────────────────────
+ * Form-shaped wrappers.
+ *
+ * The three actions above return a RoundResult so a caller can read
+ * the outcome. A <form action> wants void, so these adapt. The
+ * message is raised rather than dropped: these failures are narrow
+ * and specific — not an admin, no round yet, already closed, somebody
+ * else got there first — and silently doing nothing would leave an
+ * admin pressing a button that appears to work.
+ * ──────────────────────────────────────────────────────────────── */
+
+/**
+ * The check is written out in each wrapper rather than extracted.
+ *
+ * check-server-action-auth looks for the call in the body and will
+ * not take "the helper does it" for an answer, which is the right
+ * call: a module-level "use server" publishes every export as a POST
+ * endpoint, and authorisation one hop away is one refactor from
+ * having none. Three repeated lines are cheaper than that.
+ */
+
+export async function ensureReviewRoundForm(formData: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Sign in first.");
+  if (!user.isAdmin) throw new Error("Only a member admin manages a round.");
+
+  const r = await ensureReviewRound(formData);
+  if (!r.ok) throw new Error(r.message);
+}
+
+export async function openReviewRoundForm(formData: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Sign in first.");
+  if (!user.isAdmin) throw new Error("Only a member admin manages a round.");
+
+  const r = await openReviewRound(formData);
+  if (!r.ok) throw new Error(r.message);
+}
+
+export async function closeReviewRoundForm(formData: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Sign in first.");
+  if (!user.isAdmin) throw new Error("Only a member admin manages a round.");
+
+  const r = await closeReviewRound(formData);
+  if (!r.ok) throw new Error(r.message);
 }

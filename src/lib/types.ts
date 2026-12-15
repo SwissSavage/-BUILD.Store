@@ -2685,6 +2685,12 @@ export interface PeerReview {
    * Nullable on legacy rows.
    */
   communication: number | null;
+  /**
+   * axis -> what would have been better, for any axis scored below
+   * the maximum. drizzle/0054. Null when every answer was top marks
+   * or skipped.
+   */
+  axisReasons?: Record<string, string> | null;
   /** Free-text. Visible to reviewee + admin. */
   prose: string;
   createdAt: string;
@@ -4877,6 +4883,7 @@ export type AuditLogAction =
   | "contract.review_slot_set"
   | "contract.disposition_set"
   | "contract.review_round_opened"
+  | "contract.review_round_closed"
   | "contract.revenue_split_recorded"
   // Bookings + calendar (cross-tier)
   | "booking.request_created"
@@ -5063,6 +5070,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "contract.review_slot_set": "Review slot assigned",
   "contract.disposition_set": "Disposition set",
   "contract.review_round_opened": "Review round opened",
+  "contract.review_round_closed": "Review round closed",
   "contract.bonus_reclaimed": "Bonus reclaimed",
   "contract.revenue_split_recorded": "Revenue split recorded",
   "booking.request_created": "Booking requested",

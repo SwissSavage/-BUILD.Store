@@ -1,0 +1,49 @@
+Output of the report on the seeded local database fm_ev_f9 (see PR.md, Screenshots, for how it was seeded).
+Branch feat/one-hour-credits-list, 125b658.
+
+$ DATABASE_URL=postgres://postgres@localhost:54378/fm_ev_f9 npm run --silent report:one-hour-credits
+
+# Hourly contracts credited at one hour
+
+Generated 2026-12-15T15:49:15.576Z. Read-only: nothing was written.
+
+## Reserves still held at one hour (2)
+
+Bonus not released yet. A correction would credit each paid invoice for its own hours, keyed to that invoice, and reverse the one-hour credit, with an audit entry. Nothing below has been written.
+
+### Harbor Lane rebrand
+
+- Contract: `prj_372a887a-25c7-4a6a-bae5-32bd0e5793fe`
+- Builder: Ozy B.; margin $20.00 an hour
+- One-hour credit on record: $20.00 (rpl_ev_1)
+- Hours: paid client invoices 40, latest issued timesheet 40, Builder's logged billable 40
+
+| Invoice | Paid | Hours | Already credited | Would credit |
+|---|---|---|---|---|
+| FM-2026-0101 | $1475.00 | 25 | n/a | $500.00 |
+| FM-2026-0102 | $885.00 | 15 | n/a | $300.00 |
+
+Held now $20.00. Correct $800.00: credit the invoices above and reverse the one-hour credit of $20.00, a net $780.00.
+
+### Westside menu boards
+
+- Contract: `prj_1ff78744-b583-46e5-add1-b004569f7de6`
+- Builder: Mara Q.; margin $20.00 an hour
+- One-hour credit on record: $20.00 (rpl_ev_6)
+- Hours: paid client invoices n/a, latest issued timesheet none issued, Builder's logged billable 0
+
+| Invoice | Paid | Hours | Already credited | Would credit |
+|---|---|---|---|---|
+| FM-2026-0501 | $1950.00 | unreadable | n/a | n/a |
+
+**Cannot compute yet:** FM-2026-0501 line 1 ("Mara Design Services $65/hr") does not name the Builder whose hours it bills or how many hours, so it cannot be counted toward an hourly engagement. Record its hours, or that it bills none, on the contract ledger.
+
+Contracts whose bonus has already been released or decided are not listed. Nothing is paid on top of a released bonus.
+
+exit 0
+
+projects, reserve_pool_ledger, invoices, timesheets, audit_log_entries before the run: 179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+same tables after the run:                                                   179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+
+The fingerprint is count(*) and md5 over every row of those five tables, taken with psql just before
+and just after the run above.

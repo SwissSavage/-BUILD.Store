@@ -65,7 +65,7 @@ export default async function EditEngagementPage({
     .where(and(eq(engagementTerms.projectId, id), eq(engagementTerms.status, "pending")))
     .limit(1);
   const amendmentPending = project.engagementState === "accepted" && Boolean(pending);
-  const shown = pending ? termsOfRow(pending) : termsOfProject(project);
+  const shown = pending ? termsOfRow(pending, project.engagementRate) : termsOfProject(project);
 
   // Terms that name nobody are locked until an admin says who they were
   // offered to (attributeEngagementTerms). Only people on the

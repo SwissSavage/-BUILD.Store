@@ -16,13 +16,15 @@
  * contract, so the section does not render at all rather than
  * collecting data nobody can use.
  *
- * WHY THE BUILDER SEES NO MONEY
+ * WHY THERE IS NO MONEY HERE
  *
- * Hours and descriptions, and that is all. The client-facing rate is
- * documented on the schema as never shown to the Builder, and their
- * own net arrives through the remittance statement at settlement,
- * which is the one place it should come from. Showing a running total
- * in dollars here would be a second opinion about the same money.
+ * Hours and descriptions, and that is all. Not because the figures are
+ * hidden: since 2026-12-15 everyone on the engagement sees the client
+ * rate and the pay, on the engagement panel
+ * (docs/handoff-engagement-transparency.md). A Builder's own net
+ * arrives through the remittance statement at settlement, which is the
+ * one place it should come from. Showing a running total in dollars
+ * here would be a second opinion about the same money.
  *
  * Server component: the reads happen here and the only client piece
  * is the form, which takes the project id and nothing else.

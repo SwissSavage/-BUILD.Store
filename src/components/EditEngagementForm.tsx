@@ -65,9 +65,11 @@ export function EditEngagementForm(props: EditEngagementProps) {
 
   // Mirrors what the server treats as a term change, so the warning on
   // screen matches the consequence the save will actually have.
-  // The client rate is not among them: the Builder never sees it.
+  // The client rate is one of them: the Builder sees it and accepts it
+  // (docs/handoff-engagement-transparency.md, 2026-12-15).
   const termsTouched =
     basis !== props.basis ||
+    Number(rate) !== Number(props.clientRate) ||
     Number(payout) !== Number(props.payout) ||
     ceiling.trim() !== (props.ceilingHours ?? "") ||
     scope.trim() !== props.scope.trim();
@@ -165,7 +167,7 @@ export function EditEngagementForm(props: EditEngagementProps) {
               disabled={pending}
             />
             <span className="mt-1 block text-[10px] text-ink-faint">
-              Never shown to the Builder.
+              The Builder sees this. Changing it sends them amended terms.
             </span>
           </label>
           <label className="block">

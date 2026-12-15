@@ -54,6 +54,13 @@ export interface EngagementReviewProps {
    * than as the part they earned.
    */
   bonus?: string | null;
+  /**
+   * What the client pays: per hour when hourly, the total when fixed.
+   * A term the Builder sees and accepts since 2026-12-15
+   * (docs/handoff-engagement-transparency.md). Null where none was
+   * recorded.
+   */
+  clientRate?: string | null;
   ceilingHours: string | null;
   links: { label: string; url: string }[];
   files: { name: string; sizeBytes: number }[];
@@ -149,6 +156,17 @@ export function EngagementReviewCard(props: EngagementReviewProps) {
                 ).toLocaleString()}
                 {props.basis === "hourly" ? "/hr" : ""} in total
               </p>
+            </div>
+          )}
+          {props.clientRate != null && Number(props.clientRate) > 0 && (
+            <div>
+              <p className="text-2xl font-semibold">
+                ${Number(props.clientRate).toLocaleString()}
+                {props.basis === "hourly" && (
+                  <span className="text-sm font-normal text-ink-muted">/hr</span>
+                )}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-faint">What the client pays</p>
             </div>
           )}
           {props.basis === "hourly" && (

@@ -16,17 +16,18 @@
  * nobody could look at it, which is most of the way back to the text
  * message this was built to replace.
  *
- * WHO SEES WHICH NUMBER
+ * WHO SEES WHICH NUMBER (revised 2026-12-15)
  *
- * Admins see the chain: the client rate, the payout, the margin.
- * The Builder the terms are addressed to sees their payout and nothing
- * about what the client pays, the same rule the review screen follows.
- * Anyone else on the engagement is told the terms are with another
- * Builder and sees neither number; being on the roster does not make
- * somebody else's pay yours to read (engagementPanelView, decided by
- * the same check as the decision). Everyone else on the page sees
- * neither, because a contract's pricing is not cooperative-wide
- * reading.
+ * Everyone on the engagement sees the whole engagement: what the
+ * client pays, what the Builder is guaranteed and what they can earn
+ * on top. Jamar: "The price a person puts up is a factor in why they
+ * got the deal." Before, the client rate was admins only and the pay
+ * was only the addressed Builder's to read; both are reversed
+ * (docs/handoff-engagement-transparency.md). Who may accept terms is
+ * unchanged: only the Builder they name (engagementPanelView, decided
+ * by the same check as the decision). Somebody not on the engagement
+ * sees neither number, because a contract's pricing is not
+ * cooperative-wide reading.
  * ─────────────────────────────────────────────────────────────
  */
 import Link from "next/link";
@@ -111,7 +112,20 @@ export function EngagementTermsPanel({
                 <span className="text-sm font-normal text-ink-muted">/hr</span>
               )}
             </p>
-            <p className="mt-0.5 text-[11px] text-ink-faint">{view.payCaption}</p>
+            <p className="mt-0.5 text-[11px] text-ink-faint">
+              {Number(project.talentBonusAmount ?? 0) > 0 ? `${view.payCaption}, guaranteed` : view.payCaption}
+            </p>
+          </div>
+        )}
+        {view.payCaption && Number(project.talentBonusAmount ?? 0) > 0 && (
+          <div>
+            <p className="text-xl font-semibold">
+              +${Number(project.talentBonusAmount).toLocaleString()}
+              {hourly && (
+                <span className="text-sm font-normal text-ink-muted">/hr</span>
+              )}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-faint">Can be earned on top</p>
           </div>
         )}
         {hourly && (

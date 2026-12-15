@@ -260,7 +260,11 @@ export const projects = pgTable("projects", {
   engagementBasis: text("engagement_basis", {
     enum: ["hourly", "fixed"],
   }),
-  /** Client-facing. The Builder payout is this less the cooperative share. */
+  /**
+   * What the client pays. The Builder payout is this less the
+   * cooperative share. Shown to everyone on the engagement, the Builder
+   * included (docs/handoff-engagement-transparency.md, 2026-12-15).
+   */
   engagementRate: numeric("engagement_rate", { precision: 12, scale: 2 }),
   /** Not-to-exceed. Hours for hourly work; null means no cap agreed. */
   engagementCeilingHours: numeric("engagement_ceiling_hours", {
@@ -775,10 +779,11 @@ export const documensoInbox = pgTable("documenso_inbox", {
  * engagement is an amendment waiting on the Builder; the terms in force
  * do not move until they accept it.
  *
- * Only what the Builder is shown counts as a term. The client rate is
- * never on their screen, so it is not part of what they accept, but it
- * is kept on the row so it changes together with the basis it prices
- * (PR 354 review).
+ * Only what the Builder is shown counts as a term, and since 2026-12-15
+ * that includes the client rate: everyone on an engagement sees the
+ * whole engagement (docs/handoff-engagement-transparency.md). So a
+ * change to the rate is a change the Builder accepts, like any other
+ * term. It also travels with the basis it prices (PR 354 review).
  */
 export const engagementTerms = pgTable("engagement_terms", {
   id: text("id").primaryKey(),
@@ -797,7 +802,7 @@ export const engagementTerms = pgTable("engagement_terms", {
   title: text("title").notNull(),
   scope: text("scope").notNull(),
   basis: text("basis", { enum: ["hourly", "fixed"] }).notNull(),
-  /** What the client pays under these terms. Never shown to the Builder. */
+  /** What the client pays under these terms. A term the Builder sees and accepts. */
   clientRate: numeric("client_rate", { precision: 12, scale: 2 }),
   ceilingHours: numeric("ceiling_hours", { precision: 8, scale: 2 }),
   baseAmount: numeric("base_amount", { precision: 12, scale: 2 }).notNull(),

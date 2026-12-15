@@ -30,10 +30,13 @@
  * THE BUILDER NEVER TYPES A RATE
  *
  * Hours and a description, nothing else. The rate comes off
- * projects.engagementRate, which is already documented "Client-facing
- * rate or total. Never shown to the Builder." Letting a Builder enter
- * the figure the client is billed would invite exactly the confusion
- * the two PDFs represent.
+ * projects.engagementRate, the rate on the engagement, never off the
+ * form. That is not about secrecy: since 2026-12-15 the Builder sees
+ * the client rate (docs/handoff-engagement-transparency.md). It is
+ * that a rate is fixed once the terms are signed, and changing it is
+ * an account owner's decision that goes back to the Builder as amended
+ * terms. Letting a Builder enter the figure the client is billed would
+ * also invite exactly the confusion the two PDFs represent.
  *
  * ─────────────────────────────────────────────────────────────
  * ROUNDING IS HALF-TO-EVEN, AND THAT IS NOT A STYLE CHOICE

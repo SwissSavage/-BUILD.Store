@@ -54,6 +54,7 @@ import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { Avatar } from "@/components/Avatar";
 import { StatusPill } from "@/components/StatusPill";
 import { marginTotalsFor } from "@/lib/margin-totals";
+import { toStars } from "@/lib/ratings";
 
 export const dynamic = "force-dynamic";
 
@@ -329,7 +330,12 @@ async function ReserveCard({
       )}
 
       {bonusPending && project.talentBonusAmount && contribs.length > 0 && margin?.ok !== false && (() => {
-        const adminRating = project.pmEngagementRating ?? null;
+        // Half-steps on the row, stars on the chip, the same
+        // conversion the release makes.
+        const adminRating =
+          project.pmEngagementRating == null
+            ? null
+            : toStars(project.pmEngagementRating);
         const clientRating = extractClientRatingForProject({
           feedback: projectFeedback,
           projectId: project.id,

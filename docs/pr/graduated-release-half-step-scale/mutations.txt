@@ -1,0 +1,28 @@
+### PM rating not converted
+--- src/lib/reserve-actions.ts: ': toStars(project.pmEngagementRating);' -> ': project.pmEngagementRating;'
+✖ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (125.833ms)
+✖ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (29.602792ms)
+ℹ pass 0
+ℹ fail 2
+✖ failing tests:
+  error: numeric field overflow
+  AssertionError [ERR_ASSERTION]: composite on the star scale
+
+### peer aggregate not converted
+--- src/lib/triangulation.ts: 'round2(toStars(sum / applicable.length))' -> 'round2(sum / applicable.length)'
+✔ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (125.073875ms)
+✖ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (25.810709ms)
+ℹ pass 1
+ℹ fail 1
+✖ failing tests:
+  AssertionError [ERR_ASSERTION]: composite on the star scale
+
+### client rating not converted
+--- src/lib/triangulation.ts: 'return toStars(sorted[0].overallStars);' -> 'return sorted[0].overallStars;'
+✔ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (234.527458ms)
+✖ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (26.856583ms)
+ℹ pass 1
+ℹ fail 1
+✖ failing tests:
+  AssertionError [ERR_ASSERTION]: composite on the star scale
+

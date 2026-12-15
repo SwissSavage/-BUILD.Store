@@ -26,6 +26,7 @@ import {
   reservePoolLedger,
 } from "@/db/schema";
 import { getProjectById } from "@/lib/readers/projects";
+import { toStars } from "@/lib/ratings";
 import { marginTotalsFor, marginTotalsForInvoice } from "@/lib/margin-totals";
 import { getUserById } from "@/lib/readers/users";
 import {
@@ -260,6 +261,9 @@ async function snapshotComposite(input: {
  *   - Admin rating:  project.pmEngagementRating (captured on the
  *                    settle page via setPmEngagementRating)
  *
+ * All three are stored as integer half-steps 2..10 (drizzle/0054) and
+ * converted to stars before the composite, which is on a 0..5 scale.
+ *
  * Form contract per contributor is now MINIMAL:
  *   - contributorId (repeated)
  *   - internalInvoiceAmount_<contributorId> (for peer-coverage
@@ -313,7 +317,11 @@ export async function executeGraduatedBonusRelease(
   ]);
 
   // Read admin/PM rating from the project row (source of truth).
-  const adminRating = project.pmEngagementRating ?? null;
+  // Stored as half-steps 2..10; the composite works in stars.
+  const adminRating =
+    project.pmEngagementRating == null
+      ? null
+      : toStars(project.pmEngagementRating);
   // Read client rating from customer_feedback (most recent wins).
   const clientRating = extractClientRatingForProject({
     feedback: projectFeedback,

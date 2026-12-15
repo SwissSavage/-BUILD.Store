@@ -1,0 +1,13 @@
+(node:91067) ExperimentalWarning: Module mocking is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:91067) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.
+✔ graduated release: a 5-star PM rating (stored 10) releases instead of overflowing the composite (138.11975ms)
+✔ graduated release: 2.5 stars from every slot (stored 5) is a 2.5 composite, not a full release (24.318292ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 340.703541

@@ -41,7 +41,6 @@ The uncommitted figure is what $2,360 collected leaves after what is paid and it
 - **After** ([after.txt](after.txt)): 10/10 pass.
 - **Mutations** ([mutations.txt](mutations.txt)): 6 deliberate breaks, every one caught by at least one failing test. Four undo the conversion for one input each: client, peer slot, a review in the PM slot, and the settle-screen PM rating. Two leave the recorded blend or the recorded inputs in stars.
 - **Suites** ([suites.txt](suites.txt)): before the rebase, on a fresh database with 72 migrations: integration 124/124, unit 44/44, `npm run typecheck` clean. After the rebase onto `main`, on a fresh database with 75 migrations: integration 152/152, unit 55/55, typecheck clean (appended to the same file).
-- **After the rebase onto `main`** (`83c1818`, branch head `cfec1b0`): integration 152/152, unit 55/55, typecheck clean.
 
 ### Not verified
 

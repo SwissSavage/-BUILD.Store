@@ -9,14 +9,16 @@ Result: CAUGHT  Remove build()'s own read-only guard
   change: "if (ro.rows[0]?.transaction_read_only !== \"on\") {" -> "if (false) {"
   fail 1 pass 2: "the report refuses to run outside a read-only transaction"
 
-11 of 13 caught by the tests; the main() mutation now fails closed at run time. Two are not caught, and nothing in this evidence commit changes the tests:
+12 of 13 caught by the tests; the main() mutation fails closed at run time. One is not caught by a test:
 
 - Dropping READ ONLY from main(). The test file calls build() inside its own READ ONLY transaction
   and never runs main(), so main()'s BEGIN is not under test. readonly.txt shows main()'s
   transaction refusing a write when the script itself is run.
-- Counting only bonus_release, not peer_coverage, as a release. The test's released contract has
-  both a bonus_release and a peer_coverage debit, so either one alone keeps it off the list.
-  A contract whose only release debit is peer_coverage is not in the test.
+
+The peer_coverage mutation was not caught in the first run, because the test's released contract had
+both a bonus_release and a peer_coverage debit. Jamar confirmed on 2026-12-15 that peer coverage counts
+as the bonus going out, so the test now has a contract whose whole margin went to peer coverage, and
+the mutation is caught (rerun at the end of this file).
 
 ================================================================
 
@@ -159,3 +161,15 @@ CAUGHT  Remove build()'s own read-only guard
   fail 1 pass 2: "the report refuses to run outside a read-only transaction"
 
 11 of 13 caught by the tests; the main() mutation now fails closed at run time. Script restored to the original after every run: true
+
+================================================================
+Rerun 2026-12-15, after Jamar's answer, against a fresh database (fm_mut, 75 migrations):
+
+CAUGHT  Count only bonus_release as a release (drop peer_coverage)
+  change: "(r.debit_reason === \"bonus_release\" || r.debit_reason === \"peer_coverage\")"
+      ->  "(r.debit_reason === \"bonus_release\")"
+  fail 1 pass 2: "the report lists one-hour holds, ..."
+    actual list gained 'Peer covered on one hour [f28aefac]'
+  Script restored to the original afterwards.
+
+12 of 13 caught by the tests; the main() mutation fails closed at run time.

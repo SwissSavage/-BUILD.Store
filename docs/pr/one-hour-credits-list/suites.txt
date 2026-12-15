@@ -10,3 +10,8 @@ npm run typecheck          clean
 npm run test:integration   145/145 pass
 npm test                   55/55 pass
 npm run typecheck          clean (every guard)
+
+== Rerun 2026-12-15 after Jamar's answer on peer coverage (one new contract in the report test), fresh database, 75 migrations
+npm run test:integration   145/145 pass
+npm test                   55/55 pass
+npm run typecheck          clean (every guard)

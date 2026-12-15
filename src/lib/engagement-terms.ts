@@ -165,7 +165,7 @@ export function editedRateProblem(input: {
  * say.
  *
  * ─────────────────────────────────────────────────────────────
- * WHY (2026-12-11)
+ * WHY (2026-12-11, revised 2026-12-15)
  *
  * The decision used to be gated on being on the engagement's roster,
  * and the terms row did not say whose they were. A direct engagement
@@ -174,21 +174,29 @@ export function editedRateProblem(input: {
  * then on any of them could accept or decline terms composed for
  * somebody else, committing that person's hours at that person's rate.
  *
- * Rows written since drizzle/0068 name the Builder. A row from before
- * it that the migration could not attribute falls back to the same
- * rule the migration used: a roster of exactly one is that person.
- * Applied when it is read rather than only once, so the admin has a
- * way to resolve one: leave only the right Builder on the engagement.
- * Anything else has no addressee, and nobody may decide it.
+ * Rows written since drizzle/0068 name the Builder. Until 2026-12-15 a
+ * row that named nobody fell back to the roster: a roster of exactly
+ * one was taken to be that person. Bayu's review of PR 365 showed why
+ * that is wrong. A accepts, an old amendment names nobody, A is
+ * replaced by B, and once A is off the roster the rule hands B the
+ * amendment that was put to A, with A's pay on it. A roster says who
+ * is on the job now, not who an offer was made to.
+ *
+ * So the row's own talent_user_id is the only answer. drizzle/0070
+ * fills it from the record where the record can say (the compose
+ * audit entry, cross-checked against who accepted earlier versions),
+ * and an admin attributes the rest explicitly
+ * (attributeEngagementTerms), on the audit log, with a reason. A row
+ * that names nobody stays locked until then.
  * ─────────────────────────────────────────────────────────────
  */
-export function termsAddressee(
-  terms: { talentUserId: string | null },
-  assignedMemberIds: readonly string[],
-): string | null {
-  if (terms.talentUserId) return terms.talentUserId;
-  return assignedMemberIds.length === 1 ? assignedMemberIds[0] : null;
+export function termsAddressee(terms: { talentUserId: string | null }): string | null {
+  return terms.talentUserId ?? null;
 }
+
+/** Why an unattributed row cannot be decided, and what unlocks it. */
+export const UNATTRIBUTED_TERMS_REFUSAL =
+  "These terms do not name the Builder they are for, so nobody can accept or decline them yet. An admin has to say who they were offered to first.";
 
 /**
  * Why this person may not accept or decline these terms, or null when
@@ -206,10 +214,8 @@ export function termsDecisionRefusal(
   assignedMemberIds: readonly string[],
 ): string | null {
   if (!assignedMemberIds.includes(userId)) return "These terms are not addressed to you.";
-  const addressee = termsAddressee(terms, assignedMemberIds);
-  if (addressee === null) {
-    return "These terms do not name the Builder they are for, and more than one Builder is on this engagement, so nobody can accept them yet. An admin can fix it by leaving only that Builder on the engagement.";
-  }
+  const addressee = termsAddressee(terms);
+  if (addressee === null) return UNATTRIBUTED_TERMS_REFUSAL;
   if (addressee !== userId) return "These terms are not addressed to you.";
   return null;
 }
@@ -293,7 +299,7 @@ export function engagementPanelView(input: {
         : null,
     };
   }
-  const named = termsAddressee(terms, assignedMemberIds) !== null;
+  const named = termsAddressee(terms) !== null;
   return {
     viewer: "teammate",
     showClientRate: false,

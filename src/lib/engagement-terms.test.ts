@@ -4,7 +4,7 @@ import { engagementPanelView, termsAddressee, termsDecisionRefusal } from "./eng
 
 test("terms that name a Builder are theirs alone, whoever else is on the roster", () => {
   const terms = { talentUserId: "u_a" };
-  assert.equal(termsAddressee(terms, ["u_a", "u_b"]), "u_a");
+  assert.equal(termsAddressee(terms), "u_a");
   assert.equal(termsDecisionRefusal("u_a", terms, ["u_a", "u_b"]), null);
   assert.match(termsDecisionRefusal("u_b", terms, ["u_a", "u_b"]) ?? "", /not addressed to you/);
 });
@@ -15,22 +15,26 @@ test("the named Builder must still be on the engagement", () => {
   assert.match(termsDecisionRefusal("u_x", terms, []) ?? "", /not addressed to you/);
 });
 
-test("a row from before 0068 falls back to a roster of exactly one", () => {
+test("a row that names nobody is nobody's, even on a roster of one (Bayu, PR 365)", () => {
+  // A accepted, an old amendment names nobody, B replaced A. A roster
+  // of one says who is on the job now, not who the offer was made to.
   const legacy = { talentUserId: null };
-  assert.equal(termsAddressee(legacy, ["u_a"]), "u_a");
-  assert.equal(termsDecisionRefusal("u_a", legacy, ["u_a"]), null);
-  assert.match(termsDecisionRefusal("u_b", legacy, ["u_a"]) ?? "", /not addressed to you/);
+  assert.equal(termsAddressee(legacy), null);
+  const refusal = termsDecisionRefusal("u_b", legacy, ["u_b"]);
+  assert.match(refusal ?? "", /do not name the Builder/);
+  assert.match(refusal ?? "", /An admin has to say who they were offered to/);
 });
 
-test("a row from before 0068 on a shared roster fails closed for everyone, with what to do", () => {
+test("a row that names nobody fails closed for everyone, with what to do", () => {
   const legacy = { talentUserId: null };
-  assert.equal(termsAddressee(legacy, ["u_a", "u_b"]), null);
-  assert.equal(termsAddressee(legacy, []), null);
-  for (const who of ["u_a", "u_b"]) {
-    const refusal = termsDecisionRefusal(who, legacy, ["u_a", "u_b"]);
-    assert.match(refusal ?? "", /do not name the Builder/);
-    assert.match(refusal ?? "", /leaving only that Builder on the engagement/);
-    assert.doesNotMatch(refusal ?? "", /—/, "no em-dashes in shipped copy");
+  for (const roster of [["u_a"], ["u_a", "u_b"]]) {
+    for (const who of roster) {
+      const refusal = termsDecisionRefusal(who, legacy, roster);
+      assert.match(refusal ?? "", /do not name the Builder/);
+      assert.match(refusal ?? "", /An admin has to say who they were offered to/);
+      assert.doesNotMatch(refusal ?? "", /leaving only that Builder/, "the roster is no longer the way out");
+      assert.doesNotMatch(refusal ?? "", /\u2014/, "no em-dashes in shipped copy");
+    }
   }
 });
 
@@ -104,7 +108,8 @@ test("terms that name nobody on a shared roster show the pay to nobody on it", (
     assert.doesNotMatch(v.amendment?.text ?? "", /another Builder/);
     assert.match(v.amendment?.text ?? "", /do not say yet which Builder/);
   }
-  // An engagement with no terms row at all is read the same way.
+  // An engagement with no terms row at all names nobody either, so a
+  // roster of one does not make its pay anybody's.
   const none = engagementPanelView({
     userId: "u_a",
     isAdmin: false,
@@ -112,7 +117,8 @@ test("terms that name nobody on a shared roster show the pay to nobody on it", (
     terms: null,
     amendmentPending: false,
   });
-  assert.equal(none.viewer, "talent");
+  assert.equal(none.viewer, "teammate");
+  assert.equal(none.payCaption, null);
 });
 
 test("admins see the chain; somebody off the engagement sees no numbers", () => {

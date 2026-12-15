@@ -1,0 +1,7 @@
+Full suites on this branch, as reported by the rebase step today (rebased onto main, head 125b658).
+They were not re-run while producing this evidence; only the report's own test file was
+(before.txt, after.txt, mutations.txt).
+
+npm run test:integration   144/144 pass
+npm test                   55/55 pass
+npm run typecheck          clean

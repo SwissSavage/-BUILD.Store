@@ -9,7 +9,7 @@ Based on `main`. It was built on #364, and replayed onto `main` after #364 merge
 ### What changed
 
 - **`scripts/one-hour-credits-report.ts`**, run with `npm run report:one-hour-credits` (add `-- --json` for machine output). It runs from a checkout with `DATABASE_URL` set; the container image ships only `migrate.mjs`.
-- **Read-only, enforced by Postgres.** `main()` opens `BEGIN TRANSACTION READ ONLY`, builds the report and ends in `ROLLBACK`. A write inside it is refused by the database (shown in [readonly.txt](readonly.txt)).
+- **Read-only, enforced by Postgres.** `main()` opens `BEGIN TRANSACTION READ ONLY`, builds the report and ends in `ROLLBACK`. A write inside it is refused by the database (shown in [readonly.txt](readonly.txt)). `build()` also checks `transaction_read_only` itself and refuses to run without it, so the guarantee does not depend on every caller remembering it.
 - **What it lists:** contracts with `engagement_basis = 'hourly'` and a margin above zero that still carry a one-hour credit, meaning a reserve credit with reason `invoice_collection` and no `source_invoice_id`, and whose bonus has not gone out. For each one it shows:
   - the old credit and its ledger row ids;
   - the hours on every paid client invoice, read by `hoursBilledFor` in `src/lib/collection-math.ts`, the same rule the app now uses;
@@ -59,9 +59,9 @@ How the data was made:
   - Postgres refused it ("cannot execute UPDATE in a read-only transaction") and the script exited 1.
   - Control: with `READ ONLY` removed, the same write ran (4 rows changed inside the transaction). So the refusal comes from the READ ONLY transaction.
   - In both runs a count and md5 over every row of `projects`, `reserve_pool_ledger`, `invoices`, `timesheets` and `audit_log_entries` was the same before and after. It was also the same around the normal run in report-output.txt.
-- **Mutations** ([mutations.txt](mutations.txt)): 12 deliberate breaks of the script's rules, each reverted; 10 caught.
+- **Mutations** ([mutations.txt](mutations.txt)): 13 deliberate breaks of the script's rules, each reverted; 11 caught by the tests, and one more now fails closed at run time.
   - Caught: listing a released bonus; listing a bonus decided on the settle page; including non-hourly contracts; keeping the correct hold at one hour; counting only the first paid invoice; treating per-invoice credits as one-hour credits; hiding a timesheet short of the paid hours; computing a total where the invoice does not name the Builder; writing inside `build()`; framing a listed contract as owed.
-  - **Not caught: dropping `READ ONLY` from `main()`.** The tests run `build()` in their own read-only transaction and never call `main()`. readonly.txt covers it by hand.
+  - **Dropping `READ ONLY` from `main()`: not caught by a test, but no longer silent.** The tests never call `main()`. With the guard in `build()`, the mutated script exits 1 with "The one-hour report runs only inside a READ ONLY transaction." Removing that guard is caught by the test "the report refuses to run outside a read-only transaction".
   - **Not caught: counting only `bonus_release`, not `peer_coverage`, as a release.** The test's released contract has both debits.
 - **Suites** ([suites.txt](suites.txt)): rebased onto `main`, head `125b658`: integration 144/144, unit 55/55, `npm run typecheck` clean. These are the rebase run's numbers; they were not re-run for this evidence.
 
@@ -69,8 +69,9 @@ How the data was made:
 
 - **What it lists on production.** Nobody here can reach the production database. How many contracts it lists, how many say "Cannot compute yet", and whether any production row has a shape not covered here are unknown until Jamar runs it.
 - **The script against production itself**, from a checkout with Dokploy's `DATABASE_URL`, has not been run.
-- **`main()`'s read-only transaction is not covered by an automated test.** It was checked by hand (readonly.txt).
+- **`main()` itself is not run by an automated test.** Its read-only transaction was checked by hand (readonly.txt), and `build()` refuses to run without one.
 - **A contract whose only release is `peer_coverage`**, and the "not exactly one Builder" refusal, are in the code but not exercised by the test file or the seeded data.
+- **Question for Jamar: does peer coverage count as the bonus going out?** The script leaves a contract off the list if it has any `peer_coverage` debit, treating it as released, because the graduated release paid the margin out (to whoever did the work). A test comment calls peer coverage "not the Builder's money". If a contract whose margin went entirely to peer coverage should still appear, this rule changes.
 - **No correction is written by this PR.** The correcting entries, each with its audit entry, come after Jamar has read the list.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

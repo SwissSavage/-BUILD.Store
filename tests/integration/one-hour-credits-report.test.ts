@@ -265,6 +265,19 @@ test("the report lists one-hour holds, refuses what it cannot compute, and leave
   assert.doesNotMatch(text, /—/, "no em-dashes in copy Jamar reads");
 });
 
+test("the report refuses to run outside a read-only transaction", async () => {
+  const c = await pool.connect();
+  try {
+    await assert.rejects(report.build(c), /only inside a READ ONLY transaction/, "no transaction");
+    await c.query("BEGIN");
+    await assert.rejects(report.build(c), /only inside a READ ONLY transaction/, "a writable transaction");
+    await c.query("ROLLBACK");
+  } finally {
+    await c.query("ROLLBACK").catch(() => {});
+    c.release();
+  }
+});
+
 test("the report's transaction cannot write", async () => {
   const c = await pool.connect();
   try {

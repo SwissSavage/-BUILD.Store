@@ -5,7 +5,11 @@ against TEST_DATABASE_URL=postgres://postgres@localhost:54378/fm_ev_f9, records 
 the original file back before the next one. CAUGHT means the test file exited non-zero.
 After the last one the script was byte-for-byte the original and git diff was empty.
 
-Result: 10 of 12 caught. Two are not caught, and nothing in this evidence commit changes the tests:
+Result: CAUGHT  Remove build()'s own read-only guard
+  change: "if (ro.rows[0]?.transaction_read_only !== \"on\") {" -> "if (false) {"
+  fail 1 pass 2: "the report refuses to run outside a read-only transaction"
+
+11 of 13 caught by the tests; the main() mutation now fails closed at run time. Two are not caught, and nothing in this evidence commit changes the tests:
 
 - Dropping READ ONLY from main(). The test file calls build() inside its own READ ONLY transaction
   and never runs main(), so main()'s BEGIN is not under test. readonly.txt shows main()'s
@@ -135,10 +139,12 @@ CAUGHT      Frame a listed contract as owed money
         actual: '# Hourly contracts credited at one hour\n\nGenerated 2026-12-15T15:48:16.350Z. Read-only: nothing was written.\n\n## Reserves still held at one hour (2)\n\nBonus not released yet. A correction would credit each paid invoice for its own hours, keyed to that invoice, and reverse the one-hour credit, with an audit entry. Nothing below has been written.\n\n### Free text, one hour [cc9b490a]\n\n- Contract: `prj_fc16385a-99d2-43ce-96b7-582c3320264a`\n- Builder: Ozy B.; margin $20.00 an hour\n- One-hour credit on record: $20.00 (rpl_cc9b490a_7f8fd5)\n- Hours: paid client invoices n/a, latest issued timesheet none issued, Builder\'s logged billable 0\n\n| Invoice | Paid | Hours | Already credited | Would credit |\n|---|---|---|---|---|\n| FM-R-cc9b490a-fc09 | $2600.00 | unreadable | n/a | n/a |\n\n**Cannot compute yet:** FM-R-cc9b490a-fc09 line 1 ("Ozy Design Services $65/hr") does not name the Builder whose hours it bills or how many hours, so it cannot be counted toward an hourly engagement. Record its hours, or that it bills none, on the contract ledger.\n\n### Held at one hour [cc9b490a]\n\n- Contract: `prj_6f79991e-9ddd-4c77-8ae6-e4381ea5c42c`\n- Builder: Ozy B.; margin $20.00 an hour\n- One-hour credit on record: $20.00 (rpl_cc9b490a_d08f84)\n- Hours: paid client invoices 40, latest issued timesheet 40, Builder\'s logged billable 40\n\n| Invoice | Paid | Hours | Already credited | Would credit |\n|---|---|---|---|---|\n| FM-R-cc9b490a-263c | $885.00 | 15 | n/a | $300.00 |\n| FM-R-cc9b490a-829a | $1475.00 | 25 | n/a | $500.00 |\n\nOwed: held now $20.00. Correct $800.00: credit the invoices above and reverse the one-hour credit of $20.00, a net $780.00.\n\nContracts whose bonus has already been released or decided are not listed. Nothing is paid on top of a released bonus.\n\n',
         expected: /difference|owed/i,
 
-NOT CAUGHT  Drop READ ONLY from main()'s transaction
+NOT CAUGHT BY A TEST, FAILS CLOSED  Drop READ ONLY from main()'s transaction
   change: "await client.query(\"BEGIN TRANSACTION READ ONLY\");"
       ->  "await client.query(\"BEGIN\");"
-  test exit 0
+  test exit 0 (the tests never call main())
+  after build() gained its read-only guard: npm run report:one-hour-credits exits 1,
+  "The one-hour report runs only inside a READ ONLY transaction."
     
 
 NOT CAUGHT  Count only bonus_release as a release (drop peer_coverage)
@@ -148,4 +154,8 @@ NOT CAUGHT  Count only bonus_release as a release (drop peer_coverage)
 
 (run separately, same method)
 
-10 of 12 caught. Script restored to the original after every run: true
+CAUGHT  Remove build()'s own read-only guard
+  change: "if (ro.rows[0]?.transaction_read_only !== \"on\") {" -> "if (false) {"
+  fail 1 pass 2: "the report refuses to run outside a read-only transaction"
+
+11 of 13 caught by the tests; the main() mutation now fails closed at run time. Script restored to the original after every run: true

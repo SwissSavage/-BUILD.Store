@@ -108,6 +108,14 @@ async function main(): Promise<void> {
 }
 
 export async function build(db: PoolClient) {
+  // The guarantee that this writes nothing lives here, not only in
+  // main(): whoever calls build() gets a refusal unless Postgres is
+  // already enforcing read-only. A guard has to fail closed.
+  const ro = await db.query<{ transaction_read_only: string }>("SHOW transaction_read_only");
+  if (ro.rows[0]?.transaction_read_only !== "on") {
+    throw new Error("The one-hour report runs only inside a READ ONLY transaction.");
+  }
+
   const contracts = await db.query(`
     SELECT p.id, p.title, p.talent_bonus_amount, p.assigned_member_ids,
            p.bonus_decision

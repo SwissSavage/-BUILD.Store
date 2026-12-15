@@ -354,7 +354,7 @@ Full per-mutation output: `docs/pr/rating-writers-half-step/mutations.txt`.
 Full suites on this branch, TEST_DATABASE_URL = fm_f7_fresh: a database created empty and migrated with scripts/migrate.mjs for this run (Postgres 17, a private cluster on port 54377 so it cannot collide with the f6 session's 54376).
 
 migrate (fresh database fm_f7_fresh)
-[migrate] done — applied=72, recorded-as-prior=0, skipped=0, total=72
+[migrate] done - applied=72, recorded-as-prior=0, skipped=0, total=72
 
 npm run test:integration
 ℹ tests 126

@@ -2,7 +2,7 @@
 
 Since `drizzle/0054` every rating column holds integer half-steps 2..10 (7 is 3.5 stars). 0054 moved the readers that feed money (settle, the reviews page, mvp-score, rating-signals) and the PM and admin-review writers. It left four writers and six displays on the old 1..5 scale.
 
-**Stacked on #364** (`feat/settlement-money-path`). Until #364 merges, the diff against `main` includes it.
+Based on `main`. It was built on #364, and replayed onto `main` after #364 merged as `f1522a9`, with no conflicts.
 
 ### Writers: what was wrong
 
@@ -33,7 +33,7 @@ Client patterns reads **fixtures**, not `customer_feedback`. `db/seed.ts` also w
 
 ### Screenshots
 
-Local `next dev` against a migrated, seeded database, signed in as the seeded admin. Same data in both columns. Before is `cd02cf9` (the base); after is this branch.
+Local `next dev` against a migrated, seeded database, signed in as the seeded admin. Same data in both columns. Before is `cd02cf9`, #364's final head, which has the same tree as its squash merge `f1522a9`; after is this branch.
 
 | Page | Before | After |
 |---|---|---|

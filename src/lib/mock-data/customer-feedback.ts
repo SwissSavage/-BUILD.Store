@@ -11,6 +11,11 @@
  * stays null until an admin promotes a single quote (after PII scrub)
  * to the contributor / seller's public-to-members profile.
  *
+ * Ratings are integer half-steps 2..10 (8 is 4 stars), like the
+ * columns they seed since drizzle/0054. db/seed.ts writes these rows
+ * to the database as they are, and on the old 1-5 scale a five-star
+ * fixture landed as 2.5 stars.
+ *
  * REPLACE WITH: `customer_feedback` Drizzle table.
  */
 import type { CustomerFeedback } from "@/lib/types";
@@ -23,9 +28,9 @@ export const MOCK_CUSTOMER_FEEDBACK: CustomerFeedback[] = [
     contextId: "p_004",
     customerName: "Devon Patel",
     customerEmail: "devon@url-media.example",
-    overallStars: 5,
-    metExpectations: 5,
-    communication: 5,
+    overallStars: 10,
+    metExpectations: 10,
+    communication: 10,
     wouldHireAgain: true,
     prose:
       "Aliza turned what we expected to be a workmanlike artist series into the strongest editorial we've published this year. She found the throughline between the five subjects, defended the long-form structure when our marketing team pushed for shorter, and the photography pairing was inspired. Already plotting volume two.",
@@ -54,9 +59,9 @@ export const MOCK_CUSTOMER_FEEDBACK: CustomerFeedback[] = [
     contextId: "p_003",
     customerName: "Marisa Quinn",
     customerEmail: "marisa.quinn@dcg.example",
-    overallStars: 4,
-    metExpectations: 5,
-    communication: 4,
+    overallStars: 8,
+    metExpectations: 10,
+    communication: 8,
     wouldHireAgain: true,
     prose:
       "Memo + scorecard were exactly what we asked for; the regional benchmark appendix was a real bonus we hadn't scoped. One miss: midweek check-ins drifted toward async — fine for our team but I could see it not landing for a less-mature client. Solid work, would absolutely re-engage on the next vertical.",
@@ -84,9 +89,9 @@ export const MOCK_CUSTOMER_FEEDBACK: CustomerFeedback[] = [
     contextId: "ord_002",
     customerName: "Chibu",
     customerEmail: "chibu@example.com",
-    overallStars: 5,
-    metExpectations: 5,
-    communication: 5,
+    overallStars: 10,
+    metExpectations: 10,
+    communication: 10,
     wouldHireAgain: true,
     prose:
       "Zine arrived faster than the estimate and packaged with care — even the insert card felt considered. This is the kind of object I want more builders making.",

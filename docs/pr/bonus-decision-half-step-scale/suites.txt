@@ -1,0 +1,33 @@
+Full suites on this branch, TEST_DATABASE_URL = a fresh database migrated with scripts/migrate.mjs (72 migrations).
+
+npm run test:integration
+ℹ tests 124
+ℹ pass 124
+ℹ fail 0
+
+npm test
+ℹ tests 44
+ℹ pass 44
+ℹ fail 0
+
+npm run typecheck
+✓ use-server exports clean (596 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (264 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1086 columns)
+tsc --noEmit: exit 0
+
+== After the rebase onto main 83c1818 (branch at cfec1b0), fresh database, 2026-12-15
+== f6 fix/bonus-decision-half-step-scale cfec1b0
+[migrate] done: applied=75, recorded-as-prior=0, skipped=0, total=75
+ℹ fail 0
+ℹ pass 152
+ℹ tests 152
+ℹ fail 0
+ℹ pass 55
+ℹ tests 55
+typecheck: clean

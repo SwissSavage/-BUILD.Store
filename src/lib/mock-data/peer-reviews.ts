@@ -9,6 +9,11 @@
  * review per teammate. Sandbox seeds a partial state so the surface
  * has both completed and outstanding reviews to render.
  *
+ * Ratings are integer half-steps 2..10 (8 is 4 stars), like the
+ * columns they seed since drizzle/0054. db/seed.ts writes these rows
+ * to the database as they are, and on the old 1-5 scale a five-star
+ * fixture landed as 2.5 stars.
+ *
  * REPLACE WITH: `peer_reviews` Drizzle table. Unique
  * (contextKind, contextId, reviewerId, revieweeId) — no double rating.
  */
@@ -22,12 +27,12 @@ export const MOCK_PEER_REVIEWS: PeerReview[] = [
     contextId: "p_003",
     reviewerId: "u_rob",
     revieweeId: "u_michael",
-    stars: 5,
-    collaboration: 5,
-    craft: 5,
-    reliability: 5,
-    professionalism: 5,
-    communication: 5,
+    stars: 10,
+    collaboration: 10,
+    craft: 10,
+    reliability: 10,
+    professionalism: 10,
+    communication: 10,
     prose:
       "Michael ran the operational scorecard end-to-end and pulled in regional benchmarks I didn't know existed. Decisive on scope, never made me chase. Pair again, no hesitation.",
     createdAt: "2026-04-20T15:30:00Z",
@@ -41,12 +46,12 @@ export const MOCK_PEER_REVIEWS: PeerReview[] = [
     contextId: "p_003",
     reviewerId: "u_michael",
     revieweeId: "u_rob",
-    stars: 4,
-    collaboration: 5,
-    craft: 4,
-    reliability: 4,
-    professionalism: 4,
-    communication: 4,
+    stars: 8,
+    collaboration: 10,
+    craft: 8,
+    reliability: 8,
+    professionalism: 8,
+    communication: 8,
     prose:
       "Rob's market selection memo was the spine of the whole deliverable. Caught one timeline slip mid-week — owned it, recovered it, no drama. Strong builder.",
     createdAt: "2026-04-21T10:12:00Z",
@@ -64,12 +69,12 @@ export const MOCK_PEER_REVIEWS: PeerReview[] = [
     contextId: "p_103",
     reviewerId: "u_chibu",
     revieweeId: "u_trevor",
-    stars: 4,
-    collaboration: 4,
-    craft: 5,
-    reliability: 4,
-    professionalism: 4,
-    communication: 4,
+    stars: 8,
+    collaboration: 8,
+    craft: 10,
+    reliability: 8,
+    professionalism: 8,
+    communication: 8,
     prose:
       "Trevor's voting-weight prototype was tight — clean Solidity, sane gas profile. Comms on standups were lighter than I'd want for a longer engagement, but for a prototype sprint it landed.",
     createdAt: "2026-04-23T19:45:00Z",

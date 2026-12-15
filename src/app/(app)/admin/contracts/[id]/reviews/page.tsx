@@ -53,7 +53,7 @@ import { ContributorRolePicker } from "@/components/ContributorRolePicker";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { blendRating } from "@/lib/bonus-reconciliation";
 import { buildRatingSignals } from "@/lib/readers/rating-signals";
-import { formatStars, isHalfStep } from "@/lib/ratings";
+import { formatStarValue, isHalfStep } from "@/lib/ratings";
 import { describeRoles } from "@/lib/engagement-roles";
 import { reviewInviteEmail, reviewNudgeEmail } from "@/lib/review-emails";
 import { undeliveredRequests } from "@/lib/writers/feedback-dispatch";
@@ -173,7 +173,7 @@ export default async function ContractReviewsPage({
         <CardTitle className="mt-1 text-2xl">
           {blend.value === null
             ? "Nothing back yet"
-            : `Blended ${formatStars(blend.value)} of 5`}
+            : `Blended ${formatStarValue(blend.value)} of 5`}
         </CardTitle>
         <div className="mt-4 grid gap-3 text-xs sm:grid-cols-3">
           {(
@@ -192,7 +192,7 @@ export default async function ContractReviewsPage({
               </div>
               <div className="mt-1 text-lg tabular-nums">
                 {values.length > 0
-                  ? `${formatStars(values.reduce((a, b) => a + b, 0) / values.length)}★`
+                  ? `${formatStarValue(values.reduce((a, b) => a + b, 0) / values.length)}★`
                   : "—"}
               </div>
               <div className="text-[11px] text-ink-faint">

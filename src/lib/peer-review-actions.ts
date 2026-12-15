@@ -28,6 +28,7 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import type { Notification, PeerReview, ReviewContextKind } from "@/lib/types";
 import { notify } from "@/lib/writers/notifications";
 import { recomputeMvpScore } from "@/lib/writers/mvp-score";
+import { formatStars, parseWholeStars } from "@/lib/ratings";
 
 async function pushNotification(
   partial: Omit<Notification, "id" | "createdAt" | "readAt">,
@@ -38,12 +39,18 @@ async function pushNotification(
   await notify(partial);
 }
 
+/**
+ * The form asks in whole stars; the column stores half-steps 2..10
+ * since drizzle/0054. Saving the raw 1-5 recorded half the rating
+ * somebody meant, and a one-star review broke the CHECK and threw.
+ * See parseWholeStars.
+ */
 function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1 || n > 5) {
-    throw new Error(`${field} must be 1–5`);
+  const halfSteps = parseWholeStars(raw);
+  if (halfSteps === null) {
+    throw new Error(`${field} must be a whole number of stars, 1–5`);
   }
-  return Math.round(n);
+  return halfSteps;
 }
 
 export async function submitPeerReview(formData: FormData) {
@@ -219,7 +226,7 @@ export async function submitPeerReview(formData: FormData) {
     userId: revieweeId,
     kind: "peer_review_requested",
     title: `New peer review on ${project.title}`,
-    body: `A teammate left a ${stars}-star review on your work. Open your profile to see it.`,
+    body: `A teammate left a ${formatStars(stars)}-star review on your work. Open your profile to see it.`,
     href: `/profile`,
   });
 

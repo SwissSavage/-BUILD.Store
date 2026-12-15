@@ -37,7 +37,7 @@ import { creditRecoveryPool } from "@/lib/writers/reserve-pool";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { reconcileBonusMargin } from "@/lib/bonus-reconciliation";
 import { marginTotalsFor } from "@/lib/margin-totals";
-import { isHalfStep, parseHalfStep } from "@/lib/ratings";
+import { isHalfStep, parseHalfStep, toHalfSteps } from "@/lib/ratings";
 import { buildRatingSignals } from "@/lib/readers/rating-signals";
 import { writeStandardSettlementSplits } from "@/lib/settlement-splits";
 import { hasValidPayoutDocument } from "@/lib/payout-gate";
@@ -193,7 +193,8 @@ export async function executeBonusDecision(formData: FormData) {
   // is why this pays an amount rather than returning a verdict.
   // The same builder the reviews surface uses. Two code paths
   // computing one blend by different rules is how the display ended
-  // up showing a PM's review in the peer slot.
+  // up showing a PM's review in the peer slot. It returns stars,
+  // converted from the stored half-steps where they are read.
   const signals = await buildRatingSignals(project);
 
   // Whole-contract cents. talentBaseAmount and talentBonusAmount are
@@ -248,12 +249,22 @@ export async function executeBonusDecision(formData: FormData) {
   // ────────────────────────────────────────────────────────────
   const earnedAmount = (recon.earnedMarginCents / 100).toFixed(2);
   const uncommittedAmount = (recon.uncommittedCents / 100).toFixed(2);
+  // The signals and the blend are in stars; the record is in the
+  // storage unit, half-steps, like every rating column since 0054.
+  // bonus_blend_half_steps carries a 2..10 CHECK, so a blend written in
+  // stars would also be refused below 2.0. Not rounded: a blend of
+  // 3.25 stars is recorded as 6.50.
+  const blendHalfSteps =
+    recon.blend.value === null ? null : (recon.blend.value * 2).toFixed(2);
   await recordBonusDecision(projectId, "reconciled", {
     earnedAmount,
     uncommittedAmount,
-    blendHalfSteps:
-      recon.blend.value === null ? null : recon.blend.value.toFixed(2),
-    blendInputs: signals,
+    blendHalfSteps,
+    blendInputs: {
+      client: signals.client.map(toHalfSteps),
+      peer: signals.peer.map(toHalfSteps),
+      pm: signals.pm.map(toHalfSteps),
+    },
   });
   project.bonusDecision = "reconciled";
 
@@ -373,8 +384,7 @@ export async function executeBonusDecision(formData: FormData) {
       billedHours: totals.hours,
       bonusEarnedAmount: earnedAmount,
       bonusUncommittedAmount: uncommittedAmount,
-      bonusBlendHalfSteps:
-        recon.blend.value === null ? null : recon.blend.value.toFixed(2),
+      bonusBlendHalfSteps: blendHalfSteps,
       bonusDecidedAt: project.bonusDecidedAt,
     },
     reason: recon.explanation,

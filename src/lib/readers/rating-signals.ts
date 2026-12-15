@@ -21,13 +21,21 @@
  *
  * So every surface calls this. If the slot rules change, they change
  * here, and nothing can quietly disagree.
+ *
+ * Every value it returns is in STARS, 1.0 to 5.0, which is what
+ * RatingSignals and the 2.0-to-4.0 ramp in bonus-reconciliation work
+ * in. The columns hold integer half-steps 2..10 since drizzle/0054 (7
+ * is 3.5 stars), so each reading is converted here, where it is read.
+ * Passing half-steps through put a 2-star rating (stored 4) on the
+ * ramp's "full" breakpoint, and every rating of 2 stars or more earned
+ * the whole Bonus Margin.
  * ─────────────────────────────────────────────────────────────
  */
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { customerFeedback } from "@/db/schema";
 import { getReviewsForProject, getReviewSlots, safely } from "@/lib/readers";
-import { isHalfStep } from "@/lib/ratings";
+import { isHalfStep, toStars } from "@/lib/ratings";
 import { resolveSlot } from "@/lib/review-slots";
 import type { RatingSignals } from "@/lib/bonus-reconciliation";
 
@@ -60,17 +68,22 @@ export async function buildRatingSignals(project: {
       assigned: slots.get(r.reviewerId) ?? null,
       isContributor: contributorIds.has(r.reviewerId),
     });
-    if (slot === "peer") peer.push(r.stars);
-    else if (slot === "pm") pm.push(r.stars);
+    if (slot === "peer") peer.push(toStars(r.stars));
+    else if (slot === "pm") pm.push(toStars(r.stars));
   }
 
   // The settle-screen rating belongs to the PM slot whoever gave it:
   // it is captured as the engagement's own reading rather than as a
   // particular person's.
-  if (isHalfStep(project.pmEngagementRating)) pm.push(project.pmEngagementRating);
+  if (isHalfStep(project.pmEngagementRating)) {
+    pm.push(toStars(project.pmEngagementRating));
+  }
 
   return {
-    client: feedback.map((f) => f.overallStars).filter(isHalfStep),
+    client: feedback
+      .map((f) => f.overallStars)
+      .filter(isHalfStep)
+      .map(toStars),
     peer,
     pm,
   };

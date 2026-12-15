@@ -80,7 +80,13 @@ import {
   reviewGate,
   type RatingSignals,
 } from "@/lib/bonus-reconciliation";
-import { HALF_STEPS, formatStars, isHalfStep } from "@/lib/ratings";
+import {
+  HALF_STEPS,
+  formatStarValue,
+  formatStars,
+  isHalfStep,
+  toStars,
+} from "@/lib/ratings";
 import {
   executeBonusDecision,
   setPmEngagementRating,
@@ -869,10 +875,18 @@ async function BonusReleasePanel({
   // The three slots, each averaging within itself before carrying
   // 0.4 / 0.4 / 0.2. Absent slots renormalize away rather than
   // scoring as the floor — see bonus-reconciliation.
+  //
+  // In stars, converted here where they are read: the columns hold
+  // half-steps 2..10 since drizzle/0054, and the ramp runs 2.0 to 4.0
+  // stars. Unconverted, this preview showed the full margin earned on
+  // any rating of 2 stars or more.
   const signals: RatingSignals = {
-    client: feedbackRows.map((f) => f.overallStars).filter(isHalfStep),
-    peer: peerReviews.map((r) => r.stars).filter(isHalfStep),
-    pm: [project.pmEngagementRating].filter(isHalfStep),
+    client: feedbackRows
+      .map((f) => f.overallStars)
+      .filter(isHalfStep)
+      .map(toStars),
+    peer: peerReviews.map((r) => r.stars).filter(isHalfStep).map(toStars),
+    pm: [project.pmEngagementRating].filter(isHalfStep).map(toStars),
   };
   const contractCents = Math.round(
     Number(project.collectedRevenue ?? project.budget ?? 0) * 100,
@@ -990,7 +1004,7 @@ async function BonusReleasePanel({
           label={`Client · 0.4 (${signals.client.length})`}
           value={
             signals.client.length > 0
-              ? `${formatStars(signals.client.reduce((a, b) => a + b, 0) / signals.client.length)}★`
+              ? `${formatStarValue(signals.client.reduce((a, b) => a + b, 0) / signals.client.length)}★`
               : "Not collected"
           }
         />
@@ -998,7 +1012,7 @@ async function BonusReleasePanel({
           label={`Peer · 0.4 (${signals.peer.length})`}
           value={
             signals.peer.length > 0
-              ? `${formatStars(signals.peer.reduce((a, b) => a + b, 0) / signals.peer.length)}★`
+              ? `${formatStarValue(signals.peer.reduce((a, b) => a + b, 0) / signals.peer.length)}★`
               : "—"
           }
         />
@@ -1006,7 +1020,7 @@ async function BonusReleasePanel({
           label={`PM · 0.2 (${signals.pm.length})`}
           value={
             signals.pm.length > 0
-              ? `${formatStars(signals.pm[0])}★`
+              ? `${formatStarValue(signals.pm[0])}★`
               : "Not captured"
           }
         />
@@ -1040,7 +1054,7 @@ async function BonusReleasePanel({
           Bonus Margin ·{" "}
           {recon.blend.value === null
             ? "no rating collected"
-            : `blended ${formatStars(recon.blend.value)} of 5`}
+            : `blended ${formatStarValue(recon.blend.value)} of 5`}
         </span>
         <p className="mt-1 text-ink">{recon.explanation}</p>
         {recon.uncommittedCents > 0 && (

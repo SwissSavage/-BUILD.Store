@@ -544,12 +544,14 @@ test("saving without a change to any term, the client rate included, writes no v
   assert.deepEqual((await termsRows(projectId)).map((r) => r.status), ["accepted"]);
 
   // A row from the 0063 backfill carries no client_rate. Its rate is
-  // the project's, so a rename is still not a change to what the
-  // client pays.
-  await pool.query(`UPDATE engagement_terms SET client_rate = NULL WHERE project_id = $1`, [projectId]);
-  const again = await save(projectId, { title: `Launch site renamed again [${run}]` });
+  // the project's, so a rename of an offer still waiting on the Builder
+  // is not a change to what the client pays, and sends nothing.
+  const waiting = await compose({ ceiling: 40 });
+  await pool.query(`UPDATE engagement_terms SET client_rate = NULL WHERE project_id = $1`, [waiting]);
+  const again = await save(waiting, { title: `Launch site renamed again [${run}]` });
   assert.equal(again.ok, true, JSON.stringify(again));
-  assert.deepEqual((await termsRows(projectId)).map((r) => r.status), ["accepted"]);
+  assert.equal((again as { message: string }).message, "Saved.");
+  assert.deepEqual((await termsRows(waiting)).map((r) => r.status), ["pending"]);
 });
 
 // ── the SOW closes the deal ──────────────────────────────────────

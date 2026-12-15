@@ -63,7 +63,7 @@ How the data was made:
   - Caught: listing a released bonus; listing a bonus decided on the settle page; including non-hourly contracts; keeping the correct hold at one hour; counting only the first paid invoice; treating per-invoice credits as one-hour credits; hiding a timesheet short of the paid hours; computing a total where the invoice does not name the Builder; writing inside `build()`; framing a listed contract as owed.
   - **Dropping `READ ONLY` from `main()`: not caught by a test, but no longer silent.** The tests never call `main()`. With the guard in `build()`, the mutated script exits 1 with "The one-hour report runs only inside a READ ONLY transaction." Removing that guard is caught by the test "the report refuses to run outside a read-only transaction".
   - **Not caught: counting only `bonus_release`, not `peer_coverage`, as a release.** The test's released contract has both debits.
-- **Suites** ([suites.txt](suites.txt)): rebased onto `main`, head `125b658`: integration 144/144, unit 55/55, `npm run typecheck` clean. These are the rebase run's numbers; they were not re-run for this evidence.
+- **Suites** ([suites.txt](suites.txt)): on `main` with the read-only guard (head `09c462f`), fresh database with 75 migrations: integration 145/145, unit 55/55, `npm run typecheck` clean.
 
 ### Not verified
 

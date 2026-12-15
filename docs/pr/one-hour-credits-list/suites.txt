@@ -5,3 +5,8 @@ They were not re-run while producing this evidence; only the report's own test f
 npm run test:integration   144/144 pass
 npm test                   55/55 pass
 npm run typecheck          clean
+
+== Rerun 2026-12-15 at 09c462f (build() refuses outside a read-only transaction; one new test), fresh database, 75 migrations
+npm run test:integration   145/145 pass
+npm test                   55/55 pass
+npm run typecheck          clean (every guard)

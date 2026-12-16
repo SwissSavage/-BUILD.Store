@@ -1,0 +1,16 @@
+tests/integration/one-hour-credits-report.test.ts on this branch (feat/one-hour-credits-list, 125b658).
+TEST_DATABASE_URL = postgres://postgres@localhost:54378/fm_ev_f9 (the same database as before.txt).
+
+$ TEST_DATABASE_URL=... node --import tsx --experimental-test-module-mocks --test tests/integration/one-hour-credits-report.test.ts
+
+✔ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (155.640542ms)
+✔ the report's transaction cannot write (0.900042ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 333.231542
+exit 0

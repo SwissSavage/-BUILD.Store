@@ -19,14 +19,19 @@
  * WHO SEES WHICH NUMBER
  *
  * Admins see the chain: the client rate, the payout, the margin.
- * The assigned Builder sees their payout and nothing about what the
- * client pays, the same rule the review screen follows. Everyone else
- * on the page sees neither, because a contract's pricing is not
- * cooperative-wide reading.
+ * The Builder the terms are addressed to sees their payout and nothing
+ * about what the client pays, the same rule the review screen follows.
+ * Anyone else on the engagement is told the terms are with another
+ * Builder and sees neither number; being on the roster does not make
+ * somebody else's pay yours to read (engagementPanelView, decided by
+ * the same check as the decision). Everyone else on the page sees
+ * neither, because a contract's pricing is not cooperative-wide
+ * reading.
  * ─────────────────────────────────────────────────────────────
  */
 import Link from "next/link";
 import { formatFileSize } from "@/lib/engagement-reference-limits";
+import type { EngagementPanelView } from "@/lib/engagement-terms";
 import type { Project } from "@/lib/types";
 
 const STATE_LABEL: Record<string, string> = {
@@ -44,17 +49,15 @@ const STATE_ACCENT: Record<string, string> = {
 export function EngagementTermsPanel({
   project,
   clientDisplayName,
-  viewer,
-  amendmentPending = false,
+  view,
 }: {
   project: Project;
   clientDisplayName: string;
-  /** Decides which side of the rate the reader is shown. */
-  viewer: "admin" | "talent" | "other";
-  /** An amendment to the accepted terms is waiting on the Builder. */
-  amendmentPending?: boolean;
+  /** What this reader is shown: from engagementPanelView. */
+  view: EngagementPanelView;
 }) {
   if (!project.engagementState) return null;
+  const viewer = view.viewer;
 
   const state = project.engagementState;
   const hourly = project.engagementBasis === "hourly";
@@ -89,7 +92,7 @@ export function EngagementTermsPanel({
 
       {/* ── terms ──────────────────────────────────────────── */}
       <div className="mt-5 flex flex-wrap gap-x-10 gap-y-4">
-        {viewer === "admin" && (
+        {view.showClientRate && (
           <div>
             <p className="text-xl font-semibold">
               ${clientRate.toLocaleString()}
@@ -100,7 +103,7 @@ export function EngagementTermsPanel({
             <p className="mt-0.5 text-[11px] text-ink-faint">Client pays</p>
           </div>
         )}
-        {(viewer === "admin" || viewer === "talent") && (
+        {view.payCaption && (
           <div>
             <p className="text-xl font-semibold">
               ${Number(project.talentBaseAmount ?? 0).toLocaleString()}
@@ -108,9 +111,7 @@ export function EngagementTermsPanel({
                 <span className="text-sm font-normal text-ink-muted">/hr</span>
               )}
             </p>
-            <p className="mt-0.5 text-[11px] text-ink-faint">
-              {viewer === "talent" ? "Paid to you" : "Builder is paid"}
-            </p>
+            <p className="mt-0.5 text-[11px] text-ink-faint">{view.payCaption}</p>
           </div>
         )}
         {hourly && (
@@ -135,14 +136,21 @@ export function EngagementTermsPanel({
         </p>
       )}
 
-      {amendmentPending && viewer !== "other" && (
+      {view.teammateNote && (
+        <p className="mt-4 text-xs text-ink-muted">{view.teammateNote}</p>
+      )}
+
+      {view.amendment && (
         <p className="mt-4 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] px-3 py-2 text-xs text-ink">
-          {viewer === "talent"
-            ? "Amended terms are waiting on you. These are the terms in force until you accept them."
-            : "An amendment is waiting on the Builder. These are the terms in force until they accept it."}{" "}
-          <Link href={`/projects/${project.id}/review`} className="text-brand-magentaText hover:underline">
-            {viewer === "talent" ? "Review the change" : "See what the Builder sees"}
-          </Link>
+          {view.amendment.text}
+          {view.amendment.linkLabel && (
+            <>
+              {" "}
+              <Link href={`/projects/${project.id}/review`} className="text-brand-magentaText hover:underline">
+                {view.amendment.linkLabel}
+              </Link>
+            </>
+          )}
         </p>
       )}
 

@@ -1,0 +1,30 @@
+The report's own transaction refuses writes. Branch feat/one-hour-credits-list, 125b658, seeded fm_ev_f9.
+Both runs are the real script through npm run, with one temporary line added to the top of build().
+The line was removed after each run; git diff was empty afterwards.
+Table fingerprint: count(*) and md5 over every row of projects, reserve_pool_ledger, invoices,
+timesheets and audit_log_entries.
+
+1. A write injected into build(), the script's own READ ONLY transaction as shipped:
+
+   injected at the top of build():
+   UPDATE reserve_pool_ledger SET amount = amount * 40 WHERE credit_reason = 'invoice_collection' AND source_invoice_id IS NULL
+
+   tables before: 179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+   $ DATABASE_URL=postgres://postgres@localhost:54378/fm_ev_f9 npm run --silent report:one-hour-credits
+   cannot execute UPDATE in a read-only transaction
+   exit 1
+   tables after:  179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+
+2. Control: the same injected write with READ ONLY removed from main() (BEGIN only):
+
+   tables before: 179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+   [injected write] UPDATE reserve_pool_ledger ... ran, 4 rows changed inside the transaction
+   # Hourly contracts credited at one hour
+   (the rest of the report follows as normal; omitted)
+   exit 0
+   tables after:  179 rows, md5 d654a311a662c78b3e7c6e6f4892384e
+
+   Without READ ONLY the write runs, so the refusal in run 1 comes from the READ ONLY
+   transaction. The data is unchanged here only because main() ends in ROLLBACK.
+   Neither run is reachable from the test file: the tests call build() inside their own
+   READ ONLY transaction and never run main(). See mutations.txt.

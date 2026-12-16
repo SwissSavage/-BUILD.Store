@@ -51,14 +51,17 @@ import { getAllUsers } from "@/lib/readers/users";
 import { secureToken } from "@/lib/secure-token";
 import {
   invoiceLineTotals,
-  PAYMENT_RAILS,
   type InvoiceLineItem,
-  type PaymentRail,
 } from "@/lib/types";
 import { contractRatesForProject } from "@/lib/invoice-contract-rates";
 import { InvoiceLineBuilder } from "@/components/InvoiceLineBuilder";
 import { RESERVE_RECIPIENTS } from "@/lib/mock-data/splits";
-import { creditReserveOnInvoiceCollection } from "@/lib/reserve-actions";
+import {
+  bringCollectionUpToDate,
+  markLedgerInvoiceReceived,
+  recordInvoiceLineHours,
+} from "@/lib/invoice-actions";
+import { collectionGaps, needsCollection } from "@/lib/collected-revenue";
 import {
   INVOICE_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -153,101 +156,6 @@ async function issueInvoice(formData: FormData) {
     .where(eq(invoicesTable.id, id));
 
   revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
-}
-
-async function markReceived(formData: FormData) {
-  "use server";
-  const admin = await getCurrentUser();
-  if (!admin || !admin.isAdmin) throw new Error("Admin only");
-
-  const id = String(formData.get("invoiceId") ?? "");
-  const amount = Number(formData.get("amount") ?? 0);
-  const reference = String(formData.get("reference") ?? "").trim();
-  // Validated against the enum rather than trusted: this is a POST
-  // endpoint, and an unrecognised rail would fail at the database
-  // instead of here, after the paid amount had already been computed.
-  const railRaw = String(formData.get("paymentRail") ?? "").trim();
-  const rail = (PAYMENT_RAILS as readonly string[]).includes(railRaw)
-    ? (railRaw as PaymentRail)
-    : null;
-  const inv = await invoiceReader.byId(id);
-  if (!inv) throw new Error("Invoice not found");
-  if (amount <= 0) throw new Error("Amount must be > 0");
-
-  // Writer swap 2026-08-29: recording that a client paid was an
-  // in-memory mutation. AR never moved, and the reserve-pool credit
-  // below fired against state that did not persist.
-  const now = new Date().toISOString();
-  const newPaid = Number(inv.paidAmount) + amount;
-  const nextStatus =
-    newPaid + 0.005 >= Number(inv.total) ? "received" : "partially_received";
-
-  await db
-    .update(invoicesTable)
-    .set({
-      paidAmount: newPaid.toFixed(2),
-      paidAt: now,
-      // 2026-10-29. This used to read:
-      //
-      //   reference || inv.mercuryReference || `merc_${randomUUID()}`
-      //
-      // so leaving the field blank minted a Mercury-shaped transaction
-      // id that pointed at nothing, and nothing on screen said which
-      // references were real. The one field whose job is to point at
-      // the actual payment could hold a fiction.
-      //
-      // Blank now stays blank, and the rail is named, because the real
-      // invoices come out of Found rather than Mercury and the app had
-      // never heard of it. An unreferenced payment should look
-      // unreferenced.
-      externalReference: reference || inv.externalReference || null,
-      paymentRail: rail ?? inv.paymentRail ?? null,
-      // Kept in sync only while it holds a real Mercury reference, so
-      // the legacy column stops being the thing anybody reads.
-      mercuryReference:
-        rail === "mercury" && reference ? reference : inv.mercuryReference,
-      status: nextStatus,
-      updatedAt: now,
-    })
-    .where(eq(invoicesTable.id, id));
-
-  inv.status = nextStatus;
-
-  // Sync the contract's collectedRevenue so the settle page picks it up
-  // when the AR is fully received.
-  const project = inv.contractId ? await getProjectById(inv.contractId) : null;
-  if (project && nextStatus === "received") {
-    // Sum every received invoice on this contract and put it on the
-    // project so the settle page has a real collected figure.
-    const contractInvoices = await invoiceReader.where(
-      eq(invoicesTable.contractId, project.id),
-    );
-    const totalReceived = contractInvoices
-      .filter((i) => i.status === "received")
-      .reduce((acc, i) => acc + Number(i.subtotal), 0);
-
-    await db
-      .update(projectsTable)
-      .set({
-        collectedRevenue: totalReceived.toFixed(2),
-        collectedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(projectsTable.id, project.id));
-
-    // Fund the Contract Reserve Pool with the top − bottom delta
-    // now that the invoice is fully paid. Idempotent — refuses to
-    // credit twice per project.
-    if (inv.contractId) {
-      await creditReserveOnInvoiceCollection({
-        projectId: inv.contractId,
-        actorUserId: admin.id,
-      });
-    }
-  }
-
-  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
-  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
 }
 
 async function toggleCardOptIn(formData: FormData) {
@@ -496,6 +404,12 @@ export default async function ContractLedgerPage({
       safely(() => getTimesheetsForProject(id), []),
     ]);
   const userById = new Map(roster.map((u) => [u.id, u]));
+  const assignedIds = ((project.assignedMemberIds ?? []) as string[]).filter(Boolean);
+  // What the collection step still owes this contract, counted from the
+  // rows. Same function bringCollectionUpToDate checks, so the button
+  // shows exactly when the action would do something.
+  const gaps = await collectionGaps(id);
+  const canBringUpToDate = needsCollection(gaps);
 
   // AR roll-ups.
   const totalIssued = invoices
@@ -606,6 +520,54 @@ export default async function ContractLedgerPage({
             </p>
           </div>
         </div>
+
+        {gaps && !gaps.settled && (canBringUpToDate || gaps.blocked.length > 0) && (
+          <Card className="mt-4">
+            <CardEyebrow>Collection not up to date</CardEyebrow>
+            {gaps.revenueStale && (
+              <p className="mt-2 text-sm text-ink-muted">
+                Collected revenue on record is{" "}
+                <strong>
+                  {gaps.storedRevenue
+                    ? `$${Number(gaps.storedRevenue).toLocaleString()}`
+                    : "nothing"}
+                </strong>
+                . The client payments fully received come to{" "}
+                <strong>
+                  {gaps.currentRevenue
+                    ? `$${Number(gaps.currentRevenue).toLocaleString()}`
+                    : "nothing"}
+                </strong>
+                . Settling and the bonus decision already use the second
+                figure.
+              </p>
+            )}
+            {gaps.uncredited.length > 0 && (
+              <p className="mt-2 text-sm text-ink-muted">
+                The reserve was not credited when{" "}
+                {gaps.uncredited.map((i) => i.number).join(", ")}{" "}
+                {gaps.uncredited.length === 1 ? "was" : "were"} paid.
+              </p>
+            )}
+            {gaps.blocked.map((b) => (
+              <p key={b.invoiceId} className="mt-2 text-sm text-ink-muted">
+                <strong>{b.number}:</strong> {b.reason}
+              </p>
+            ))}
+            {canBringUpToDate && (
+              <form action={bringCollectionUpToDate} className="mt-3">
+                <input type="hidden" name="contractId" value={id} />
+                <Button type="submit" size="compact">
+                  Bring collection up to date
+                </Button>
+                <p className="mt-2 text-xs text-ink-muted">
+                  Does what recording the payment would have done. Safe to
+                  run more than once.
+                </p>
+              </form>
+            )}
+          </Card>
+        )}
 
         {invoices.length === 0 && (
           <Card className="mt-4">
@@ -1011,6 +973,15 @@ export default async function ContractLedgerPage({
     const isClosed =
       invoice.status === "received" || invoice.status === "void";
     const remaining = Number(invoice.total) - Number(invoice.paidAmount);
+    // A paid client line that names no Builder blocks the hourly
+    // margin; recordInvoiceLineHours is how an admin fixes that.
+    const canRecordHours =
+      project!.engagementBasis === "hourly" &&
+      (invoice.direction === "coop_to_client" ||
+        invoice.direction === "retroactive_receipt") &&
+      (invoice.status === "received" ||
+        invoice.status === "partially_received") &&
+      assignedIds.length > 0;
 
     return (
       <div
@@ -1056,6 +1027,69 @@ export default async function ContractLedgerPage({
                     <span className="ml-2 rounded bg-[var(--surface-inset)] px-1.5 py-0.5 text-[10px] uppercase tracking-wider">
                       Auto · gross-up
                     </span>
+                  )}
+                  {li.builderUserId && li.unitLabel && li.units && (
+                    <span className="ml-2 text-xs text-ink-faint">
+                      {li.units} {li.unitLabel} · {adminName(userById.get(li.builderUserId))}
+                    </span>
+                  )}
+                  {li.notHours && (
+                    <span className="ml-2 text-xs text-ink-faint">Bills no hours</span>
+                  )}
+                  {li.hoursAttributedAt && (
+                    <span className="mt-1 block text-[11px] text-ink-faint">
+                      Recorded after payment by{" "}
+                      {adminName(userById.get(li.hoursAttributedBy ?? ""))} on{" "}
+                      {shortDate(li.hoursAttributedAt.slice(0, 10))}
+                    </span>
+                  )}
+                  {canRecordHours && !li.isProcessingFee && !li.builderUserId && !li.notHours && (
+                    <div className="mt-2 rounded-lg bg-[var(--surface-inset)] p-3 text-xs">
+                      <p className="text-ink-muted">
+                        This paid line does not say whose hours it bills, so the
+                        hourly margin cannot be counted. Record what it was for.
+                        The amount does not change.
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-end gap-2">
+                        <form action={recordInvoiceLineHours} className="flex flex-wrap items-end gap-2">
+                          <input type="hidden" name="invoiceId" value={invoice.id} />
+                          <input type="hidden" name="lineId" value={li.id} />
+                          <input type="hidden" name="mode" value="hours" />
+                          <label className="flex flex-col gap-1">
+                            <span className="text-[10px] uppercase tracking-wider text-ink-faint">Builder</span>
+                            <select
+                              name="builderUserId"
+                              required
+                              className="rounded border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-2 py-1"
+                            >
+                              {assignedIds.map((uid) => (
+                                <option key={uid} value={uid}>
+                                  {adminName(userById.get(uid))}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex flex-col gap-1">
+                            <span className="text-[10px] uppercase tracking-wider text-ink-faint">Hours</span>
+                            <input
+                              name="hours"
+                              type="number"
+                              step="0.25"
+                              min="0.25"
+                              required
+                              className="w-20 rounded border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-2 py-1"
+                            />
+                          </label>
+                          <Button type="submit" size="compact">Record hours</Button>
+                        </form>
+                        <form action={recordInvoiceLineHours}>
+                          <input type="hidden" name="invoiceId" value={invoice.id} />
+                          <input type="hidden" name="lineId" value={li.id} />
+                          <input type="hidden" name="mode" value="not_hours" />
+                          <Button type="submit" size="compact" variant="secondary">Bills no hours</Button>
+                        </form>
+                      </div>
+                    </div>
                   )}
                 </td>
                 <td className="py-2 text-right font-mono text-xs">
@@ -1156,7 +1190,7 @@ export default async function ContractLedgerPage({
 
           {!isDraft && !isClosed && (
             <form
-              action={markReceived}
+              action={markLedgerInvoiceReceived}
               className="flex flex-wrap items-center gap-2"
             >
               <input type="hidden" name="invoiceId" value={invoice.id} />

@@ -34,6 +34,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import {
+  collectionGaps,
+  needsCollection,
+  recordClientCollection,
+  recordCollectedRevenue,
+} from "@/lib/collected-revenue";
+import { creditReserveOnInvoiceCollection } from "@/lib/reserve-actions";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { secureToken } from "@/lib/secure-token";
@@ -42,9 +49,11 @@ import { getCurrentUser, requireAdmin } from "@/lib/auth-stub";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import {
   COOP_RECIPIENT_ID,
+  PAYMENT_RAILS,
   publicName,
   type Invoice,
   type InvoiceLineItem,
+  type PaymentRail,
 } from "@/lib/types";
 import {
   DOCUMENSO_TEMPLATES,
@@ -429,6 +438,310 @@ function railFor(
 }
 
 /**
+ * "Mark received" on the contract ledger: log a payment against one
+ * invoice, top it up to received when the total is met, and take the
+ * shared client-collection step.
+ *
+ * Moved out of the ledger page (2026-12-11) so it can be imported and
+ * tested; it was an inline action, which is how it came to sum every
+ * received invoice on the contract with nothing able to check it.
+ */
+export async function markLedgerInvoiceReceived(
+  formData: FormData,
+): Promise<void> {
+  await requireAdmin();
+
+  const id = String(formData.get("invoiceId") ?? "");
+  const amount = Number(formData.get("amount") ?? 0);
+  const reference = String(formData.get("reference") ?? "").trim();
+  // Validated against the enum rather than trusted: this is a POST
+  // endpoint, and an unrecognised rail would fail at the database
+  // instead of here, after the paid amount had already been computed.
+  const railRaw = String(formData.get("paymentRail") ?? "").trim();
+  const rail = (PAYMENT_RAILS as readonly string[]).includes(railRaw)
+    ? (railRaw as PaymentRail)
+    : null;
+  const [inv] = await db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.id, id))
+    .limit(1);
+  if (!inv) throw new Error("Invoice not found");
+  if (amount <= 0) throw new Error("Amount must be > 0");
+  // Same refusals as /admin/invoices. A payment logged against a void
+  // invoice, or a second one against a paid invoice, would count money
+  // the contract never received once collectedRevenue is recomputed.
+  if (inv.status === "void") {
+    throw new Error("Invoice is void; cannot log payment against it.");
+  }
+  if (inv.status === "received") {
+    throw new Error("Invoice already fully received.");
+  }
+  // And the same ceiling. Revenue is summed at paidAmount, so an amount
+  // typed past the balance would be settled as money the client paid.
+  const remaining = Math.max(0, Number(inv.total) - Number(inv.paidAmount));
+  if (amount > remaining + 0.01) {
+    throw new Error(
+      `Payment amount ${amount.toFixed(2)} exceeds remaining balance ${remaining.toFixed(2)}.`,
+    );
+  }
+
+  // Writer swap 2026-08-29: recording that a client paid was an
+  // in-memory mutation. AR never moved, and the reserve-pool credit
+  // below fired against state that did not persist.
+  const now = new Date().toISOString();
+  const newPaid = Number(inv.paidAmount) + amount;
+  const nextStatus =
+    newPaid + 0.005 >= Number(inv.total) ? "received" : "partially_received";
+
+  await db
+    .update(invoices)
+    .set({
+      paidAmount: newPaid.toFixed(2),
+      paidAt: now,
+      // 2026-10-29. This used to read:
+      //
+      //   reference || inv.mercuryReference || `merc_${randomUUID()}`
+      //
+      // so leaving the field blank minted a Mercury-shaped transaction
+      // id that pointed at nothing, and nothing on screen said which
+      // references were real. The one field whose job is to point at
+      // the actual payment could hold a fiction.
+      //
+      // Blank now stays blank, and the rail is named, because the real
+      // invoices come out of Found rather than Mercury and the app had
+      // never heard of it. An unreferenced payment should look
+      // unreferenced.
+      externalReference: reference || inv.externalReference || null,
+      paymentRail: rail ?? inv.paymentRail ?? null,
+      // Kept in sync only while it holds a real Mercury reference, so
+      // the legacy column stops being the thing anybody reads.
+      mercuryReference:
+        rail === "mercury" && reference ? reference : inv.mercuryReference,
+      status: nextStatus,
+      updatedAt: now,
+    })
+    .where(eq(invoices.id, id));
+
+  // The step every client-payment writer shares (collected-revenue):
+  // recompute collectedRevenue from the contract's fully received
+  // client payments and fund the reserve. A Builder invoice marked
+  // received here moves neither. This block used to sum every received
+  // invoice on the contract, Builder invoices included.
+  await recordClientCollection({
+    id: inv.id,
+    direction: inv.direction,
+    status: nextStatus,
+    contractId: inv.contractId ?? null,
+    saved: `The payment on ${inv.number} was recorded`,
+  });
+
+  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
+}
+
+/**
+ * Record, after payment, whose hours a client invoice line billed, or
+ * that it bills none.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-13, docs/handoff-settlement-money.md, decision 3)
+ *
+ * An hourly engagement's margin is counted from the paid client lines
+ * that name the Builder and their hours. A line that names nobody (a
+ * free-text line, the generator's "Contributor billing" line, a
+ * retroactive receipt) refuses the margin, and a received invoice's
+ * lines are locked, so that refusal had no fix. Jamar: "a refusal is a
+ * row an admin can see and fix", and "an edited line should be visible
+ * as edited".
+ *
+ * So this records two facts on one line and nothing else: whose hours
+ * and how many, or "not hours". The amount the client paid is never
+ * touched. The line keeps who recorded it and when, the ledger shows
+ * that, and the audit entry holds the line before and after. A line
+ * already carrying a Builder, or already recorded, is refused: a
+ * second change to money already counted is a correction, not this.
+ *
+ * Once recorded on a fully paid invoice, the reserve credit that could
+ * not be made at payment is made now (idempotent per invoice, 0066).
+ * The hours still have to be backed by the issued timesheet before any
+ * margin is paid out (margin-totals).
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function recordInvoiceLineHours(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+
+  const invoiceId = String(formData.get("invoiceId") ?? "").trim();
+  const lineId = String(formData.get("lineId") ?? "").trim();
+  const mode = String(formData.get("mode") ?? "").trim();
+  if (!invoiceId || !lineId) throw new Error("Invoice and line are required.");
+  if (mode !== "hours" && mode !== "not_hours") {
+    throw new Error("Say whether the line bills hours or not.");
+  }
+
+  const [inv] = await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1);
+  if (!inv) throw new Error("Invoice not found.");
+  if (inv.direction !== "coop_to_client" && inv.direction !== "retroactive_receipt") {
+    throw new Error("Only a client invoice or receipt carries billed hours.");
+  }
+  if (inv.status !== "received" && inv.status !== "partially_received") {
+    throw new Error(
+      "Hours are recorded here only on a paid invoice. An unpaid one can still be edited directly.",
+    );
+  }
+  if (!inv.contractId) throw new Error("This invoice is not on a contract.");
+
+  const lines = (inv.lineItems ?? []) as InvoiceLineItem[];
+  const index = lines.findIndex((l) => l.id === lineId);
+  if (index < 0) throw new Error("Line not found on this invoice.");
+  const line = lines[index];
+  if (line.isProcessingFee) throw new Error("The processing fee line bills no hours.");
+  if (line.builderUserId || line.notHours || line.hoursAttributedAt) {
+    throw new Error(
+      "This line already says whose hours it bills. Changing that on a paid invoice is a correction, not a recording.",
+    );
+  }
+
+  const now = new Date().toISOString();
+  let next: InvoiceLineItem;
+  if (mode === "not_hours") {
+    next = { ...line, notHours: true, hoursAttributedAt: now, hoursAttributedBy: admin.id };
+  } else {
+    const builderUserId = String(formData.get("builderUserId") ?? "").trim();
+    const hours = Number(String(formData.get("hours") ?? "").trim());
+    if (!Number.isFinite(hours) || hours <= 0 || hours > 10000) {
+      throw new Error("Enter the number of hours this line billed.");
+    }
+    const [project] = await db
+      .select({ assignedMemberIds: projects.assignedMemberIds })
+      .from(projects)
+      .where(eq(projects.id, inv.contractId))
+      .limit(1);
+    const members = ((project?.assignedMemberIds ?? []) as string[]).filter(Boolean);
+    if (!builderUserId || !members.includes(builderUserId)) {
+      throw new Error("Choose a Builder assigned to this contract.");
+    }
+    next = {
+      ...line,
+      builderUserId,
+      units: (Math.round(hours * 100) / 100).toFixed(2),
+      unitLabel: "hours",
+      hoursAttributedAt: now,
+      hoursAttributedBy: admin.id,
+    };
+  }
+
+  const updated = lines.map((l, i) => (i === index ? next : l));
+  // Guarded on the line still being unrecorded, so two admins recording
+  // the same line together cannot both land.
+  const written = await db
+    .update(invoices)
+    .set({ lineItems: updated, updatedAt: now })
+    .where(
+      and(
+        eq(invoices.id, inv.id),
+        eq(invoices.updatedAt, inv.updatedAt),
+      ),
+    )
+    .returning({ id: invoices.id });
+  if (written.length === 0) {
+    throw new Error("This invoice changed while you were recording. Reload and try again.");
+  }
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "invoice.hours_recorded",
+    resourceKind: "invoice",
+    resourceId: inv.id,
+    before: { line },
+    after: { line: next },
+    reason:
+      mode === "not_hours"
+        ? `Line ${index + 1} of ${inv.number} recorded as billing no hours.`
+        : `Line ${index + 1} of ${inv.number} recorded as ${next.units} hours.`,
+  });
+
+  // The credit skipped at payment, if this invoice is fully paid.
+  await recordClientCollection({
+    id: inv.id,
+    direction: inv.direction,
+    status: inv.status,
+    contractId: inv.contractId,
+    saved: `The hours on ${inv.number} were recorded`,
+  });
+
+  revalidatePath(`/admin/contracts/${inv.contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${inv.contractId}/settle`);
+  revalidatePath("/admin/reserve");
+}
+
+
+/**
+ * Re-run the collection step on a contract whose payment is recorded
+ * but whose collected revenue or reserve credit is not.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-13, Bayu's review of #364)
+ *
+ * The invoice row commits before the collection step runs. If that
+ * step fails, retrying the payment is refused as already received, so
+ * nothing could finish the job. Bayu: "provide a durable, idempotent
+ * retry that can process an already-received invoice."
+ *
+ * This does what the payment would have done, for whatever
+ * collectionGaps says is missing: recompute collectedRevenue under the
+ * project lock, and make each reserve credit that can be made. Both are
+ * idempotent, so a second run changes nothing. It never touches a
+ * settled contract, and never sweeps credits onto one still holding the
+ * one-hour credit; collectionGaps leaves those out with the reason.
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function bringCollectionUpToDate(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const contractId = String(formData.get("contractId") ?? "").trim();
+  const before = await collectionGaps(contractId);
+  if (!before) throw new Error("Contract not found.");
+  if (before.settled) {
+    throw new Error(
+      "This contract is settled. It keeps the revenue it was settled on, so nothing is recomputed here.",
+    );
+  }
+  if (!needsCollection(before)) {
+    throw new Error("Collection is already up to date on this contract.");
+  }
+
+  await recordCollectedRevenue(contractId);
+  for (const inv of before.uncredited) {
+    await creditReserveOnInvoiceCollection({ projectId: contractId, invoiceId: inv.invoiceId });
+  }
+  const after = await collectionGaps(contractId);
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "contract.collection_reconciled",
+    resourceKind: "project",
+    resourceId: contractId,
+    before: {
+      collectedRevenue: before.storedRevenue,
+      uncredited: before.uncredited.map((i) => i.number),
+    },
+    after: {
+      collectedRevenue: after?.storedRevenue ?? null,
+      uncredited: after?.uncredited.map((i) => i.number) ?? [],
+    },
+    reason: `Collection brought up to date: revenue ${before.storedRevenue ?? "none"} to ${after?.storedRevenue ?? "none"}${before.uncredited.length ? `, reserve credited for ${before.uncredited.map((i) => i.number).join(", ")}` : ""}.`,
+  });
+
+  revalidatePath(`/admin/contracts/${contractId}/ledger`);
+  revalidatePath(`/admin/contracts/${contractId}/settle`);
+  revalidatePath(`/admin/contracts/${contractId}`);
+  revalidatePath("/admin/contracts");
+  revalidatePath("/admin/reserve");
+}
+
+/**
  * Admin logs payment received on an external (coop_to_client) invoice.
  * This is the moment the payout gate opens for settlement to fire —
  * once a coop_to_client invoice is `received`, hasValidPayoutDocument()
@@ -543,6 +856,20 @@ export async function markExternalInvoicePaid(
       externalRef,
     },
     reason: `Admin logged payment ${paymentAmount.toFixed(2)} on external invoice ${row.number}${nowFullyPaid ? " (fully received; payout gate now open)" : " (partial receipt)"}`,
+  });
+
+  // This used to stop at the invoice row, so a contract paid here never
+  // got a collectedRevenue and the settle page refused it, whatever the
+  // comment above said about the payout gate opening. Same step as the
+  // ledger's "Mark received" now. A partial receipt records nothing:
+  // settlement is one-shot per contract (contract flow review, Jamar's
+  // decisions on the settlement money path).
+  await recordClientCollection({
+    id: row.id,
+    direction: row.direction,
+    status: newStatus,
+    contractId: row.contractId,
+    saved: `The payment on ${row.number} was recorded`,
   });
 
   revalidatePath("/admin/invoices");
@@ -724,6 +1051,18 @@ export async function createRetroactiveReceipt(
       recipientId,
     },
     reason: `Retroactive receipt: ${rationale}`,
+  });
+
+  // A retroactive receipt is a client payment and authorizes settlement
+  // (payout-gate), so it is collected revenue too. It used to be born
+  // "received" without writing collectedRevenue, which left the settle
+  // page refusing the one contract it exists to close.
+  await recordClientCollection({
+    id: row.id,
+    direction: row.direction,
+    status: row.status,
+    contractId: row.contractId,
+    saved: `The retroactive receipt ${row.number} was recorded`,
   });
 
   revalidatePath("/admin/invoices");

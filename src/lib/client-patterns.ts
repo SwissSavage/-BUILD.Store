@@ -20,9 +20,19 @@ import type {
   CustomerFeedback,
   ReservePoolLedgerEntry,
 } from "@/lib/types";
+import { toStars } from "@/lib/ratings";
 
-/** Low-rating threshold — client rated the engagement at or below this. */
+/**
+ * Low-rating threshold, in STARS: the client rated the engagement at
+ * or below this. overallStars holds half-steps since drizzle/0054, so
+ * it is compared through toStars. Compared raw, 3 half-steps is 1.5
+ * stars, and a three-star rating (6) stopped counting as low.
+ */
 export const LOW_RATING_THRESHOLD = 3;
+
+function isLowRating(f: CustomerFeedback): boolean {
+  return toStars(f.overallStars) <= LOW_RATING_THRESHOLD;
+}
 
 /** Pattern-flag thresholds — hits in rolling 12mo trigger the flag. */
 export const PATTERN_FLAG_REBATES = 3;
@@ -39,7 +49,7 @@ export interface ClientPatternSummary {
   customerName: string;
   /** Total feedback entries on file across all engagements. */
   totalFeedback: number;
-  /** Feedback with overallStars ≤ LOW_RATING_THRESHOLD. */
+  /** Feedback at or below LOW_RATING_THRESHOLD stars. */
   lowRatingsAllTime: number;
   lowRatingsRolling: number;
   /** Feedback with clientConfirmationStatus === "disputed". */
@@ -115,12 +125,10 @@ export function computeClientPatterns(): ClientPatternSummary[] {
 
   const summaries: ClientPatternSummary[] = [];
   for (const [email, group] of byEmail.entries()) {
-    const lowRatingsAllTime = group.feedback.filter(
-      (f) => f.overallStars <= LOW_RATING_THRESHOLD,
-    ).length;
+    const lowRatingsAllTime = group.feedback.filter(isLowRating).length;
     const lowRatingsRolling = group.feedback.filter(
       (f) =>
-        f.overallStars <= LOW_RATING_THRESHOLD &&
+        isLowRating(f) &&
         isWithinWindow(f.createdAt, nowMs),
     ).length;
     const disputesAllTime = group.feedback.filter(

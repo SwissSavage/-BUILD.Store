@@ -46,6 +46,8 @@ export interface AppendReserveEntryInput {
   recipientId: string | null;
   actorUserId: string | null;
   rationale: string | null;
+  /** Hourly invoice_collection credits only: the invoice collected on. */
+  sourceInvoiceId?: string | null;
 }
 
 /**
@@ -86,6 +88,7 @@ export async function appendReserveEntry(
     recipientId: row.recipientId,
     actorUserId: row.actorUserId,
     rationale: row.rationale,
+    sourceInvoiceId: input.sourceInvoiceId ?? null,
     createdAt: row.createdAt,
   });
 

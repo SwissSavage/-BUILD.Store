@@ -786,6 +786,14 @@ export const engagementTerms = pgTable("engagement_terms", {
     .notNull()
     .references(() => projects.id),
   version: integer("version").notNull(),
+  /**
+   * The Builder these terms are addressed to, and the only person who
+   * may accept or decline them. See drizzle/0068 and termsAddressee.
+   * Null only on a row from before 0068 the backfill could not
+   * attribute. No ON DELETE: what somebody was offered stops a delete
+   * of their account rather than vanishing or losing its addressee.
+   */
+  talentUserId: text("talent_user_id").references(() => users.id),
   title: text("title").notNull(),
   scope: text("scope").notNull(),
   basis: text("basis", { enum: ["hourly", "fixed"] }).notNull(),
@@ -2296,6 +2304,12 @@ export const reservePoolLedger = pgTable("reserve_pool_ledger", {
     onDelete: "set null",
   }),
   rationale: text("rationale"),
+  /**
+   * The paid invoice an hourly invoice_collection credit was collected
+   * on (0066). Null for every other entry, and for fixed or legacy
+   * contracts, which are credited once per project.
+   */
+  sourceInvoiceId: text("source_invoice_id"),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
 });
 

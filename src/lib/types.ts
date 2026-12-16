@@ -733,6 +733,8 @@ export interface ReservePoolLedgerEntry {
    * anti-abuse policy). Optional for other reasons but recommended.
    */
   rationale: string | null;
+  /** Hourly invoice_collection credits: the paid invoice (0066). */
+  sourceInvoiceId?: string | null;
   createdAt: string;
 }
 
@@ -1510,6 +1512,30 @@ export interface InvoiceLineItem {
    * look identical once they are both just a smaller total.
    */
   discountReason?: string | null;
+
+  /* ── Hours recorded after payment ──────────────────────────────
+   *
+   * WHY (2026-12-13, docs/handoff-settlement-money.md, decision 3)
+   *
+   * A paid client line that names no Builder (a free-text line, the
+   * "Contributor billing" line the generator writes, a retroactive
+   * receipt) refuses the hourly margin, and a received invoice's lines
+   * cannot be edited, so the refusal had no fix. Jamar: "a refusal is
+   * a row an admin can see and fix", and "an edited line should be
+   * visible as edited".
+   *
+   * So an admin can record, after payment, whose hours a line billed
+   * or that it bills none. `amount` is never touched; only the fields
+   * that say what the amount was for. These two say who did it and
+   * when, and the ledger shows them.
+   * ───────────────────────────────────────────────────────────── */
+
+  /** When an admin recorded this line's hours (or none) after payment. */
+  hoursAttributedAt?: string | null;
+  /** Who did. */
+  hoursAttributedBy?: string | null;
+  /** True for a line that bills no hours (a fee, materials). Not counted as hours. */
+  notHours?: boolean;
 }
 
 /**
@@ -2665,20 +2691,23 @@ export interface PeerReview {
   contextId: string;
   reviewerId: string;
   revieweeId: string;
-  /** Overall 1–5. */
+  /**
+   * Overall, in integer half-steps 2..10 (7 is 3.5 stars) since
+   * drizzle/0054. Display with formatStars / toStars.
+   */
   stars: number;
-  /** Sub-dimensions, all 1–5. */
+  /** Sub-dimensions, all half-steps 2..10. */
   collaboration: number;
   craft: number;
   reliability: number;
   /**
-   * Professionalism sub-rating (task #28). 1–5 peer-graded sentiment
+   * Professionalism sub-rating (task #28). Half-step (2..10) peer-graded sentiment
    * for client-facing conduct. Nullable on legacy rows that predate
    * the rubric addition; new submissions always populate.
    */
   professionalism: number | null;
   /**
-   * Communication sub-rating (Aug 2026). 1–5 peer-graded assessment
+   * Communication sub-rating (Aug 2026). Half-step (2..10) peer-graded assessment
    * of how the reviewee kept the room informed — clarity, cadence,
    * proactive check-ins. Distinct from Collaboration (how they work
    * WITH people) — Communication scores how they SIGNAL.
@@ -2783,9 +2812,12 @@ export interface CustomerFeedback {
   contextId: string;
   customerName: string;
   customerEmail: string;
-  /** Overall 1–5. */
+  /**
+   * Overall, in integer half-steps 2..10 (7 is 3.5 stars) since
+   * drizzle/0054, despite the name. Display with formatStars / toStars.
+   */
   overallStars: number;
-  /** Sub-dimensions, all 1–5. */
+  /** Sub-dimensions, all half-steps 2..10. */
   metExpectations: number;
   communication: number;
   /** Honest "would you hire/buy again?" boolean. */
@@ -4989,7 +5021,21 @@ export type AuditLogAction =
    * Financial subset: this is the record of who was billed, when, and
    * which account they were told to pay into.
    */
-  | "invoice.sent_to_client";
+  | "invoice.sent_to_client"
+  /**
+   * An admin recorded, after payment, whose hours a client line billed
+   * or that it bills none (2026-12-13, settlement decision 3). The
+   * line's amount is unchanged; before/after hold the whole line.
+   * Financial subset: it decides how much margin a Builder is paid.
+   */
+  | "invoice.hours_recorded"
+  /**
+   * An admin re-ran the collection step on a contract whose payment
+   * was recorded but whose collected revenue or reserve credit was not
+   * (2026-12-13, Bayu's review of #364). Before/after hold the figure
+   * and the invoices credited. Financial subset.
+   */
+  | "contract.collection_reconciled";
 
 export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "user.signed_in": "User signed in",
@@ -5140,6 +5186,8 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "remittance.disputed": "Payout statement disputed by recipient",
   "invoice.source_document_attached": "Real invoice attached to the record",
   "invoice.sent_to_client": "Invoice emailed to the client",
+  "invoice.hours_recorded": "Hours recorded on a paid invoice line",
+  "contract.collection_reconciled": "Collected revenue and reserve brought up to date",
 };
 
 /** Coarse resource kinds referenced from audit entries. Keep aligned

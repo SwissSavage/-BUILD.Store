@@ -1,0 +1,161 @@
+Mutation check for scripts/one-hour-credits-report.ts.
+
+Each mutation changes one rule in the script, runs tests/integration/one-hour-credits-report.test.ts
+against TEST_DATABASE_URL=postgres://postgres@localhost:54378/fm_ev_f9, records the result, and writes
+the original file back before the next one. CAUGHT means the test file exited non-zero.
+After the last one the script was byte-for-byte the original and git diff was empty.
+
+Result: CAUGHT  Remove build()'s own read-only guard
+  change: "if (ro.rows[0]?.transaction_read_only !== \"on\") {" -> "if (false) {"
+  fail 1 pass 2: "the report refuses to run outside a read-only transaction"
+
+11 of 13 caught by the tests; the main() mutation now fails closed at run time. Two are not caught, and nothing in this evidence commit changes the tests:
+
+- Dropping READ ONLY from main(). The test file calls build() inside its own READ ONLY transaction
+  and never runs main(), so main()'s BEGIN is not under test. readonly.txt shows main()'s
+  transaction refusing a write when the script itself is run.
+- Counting only bonus_release, not peer_coverage, as a release. The test's released contract has
+  both a bonus_release and a peer_coverage debit, so either one alone keeps it off the list.
+  A contract whose only release debit is peer_coverage is not in the test.
+
+================================================================
+
+CAUGHT      List a released bonus (drop the released check)
+  change: "if (legacy.length === 0 || released) continue;"
+      ->  "if (legacy.length === 0) continue;"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (184.9355ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (184.9355ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+      + actual - expected
+      +   'Decided on one hour [9fa29e86]',
+      +   'Released on one hour [9fa29e86]'
+        actual: [ 'Decided on one hour [9fa29e86]', 'Free text, one hour [9fa29e86]', 'Held at one hour [9fa29e86]', 'Released on one hour [9fa29e86]' ],
+
+CAUGHT      List a bonus decided on the settle page (ignore bonus_decision)
+  change: "|| (p.bonus_decision && p.bonus_decision !== \"pending\")"
+      ->  ""
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (173.087417ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (173.087417ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+      + actual - expected
+      +   'Decided on one hour [b252f079]',
+        actual: [ 'Decided on one hour [b252f079]', 'Free text, one hour [b252f079]', 'Held at one hour [b252f079]' ],
+        expected: [ 'Free text, one hour [b252f079]', 'Held at one hour [b252f079]' ],
+
+CAUGHT      Include non-hourly contracts (drop the hourly filter)
+  change: "WHERE p.engagement_basis = 'hourly'\n       AND"
+      ->  "WHERE"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (170.955125ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (170.955125ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+      + actual - expected
+      +   'Fixed contract [062d295f]',
+        actual: [ 'Fixed contract [062d295f]', 'Free text, one hour [062d295f]', 'Held at one hour [062d295f]' ],
+        expected: [ 'Free text, one hour [062d295f]', 'Held at one hour [062d295f]' ],
+
+CAUGHT      Miscount hours: correct hold stays at one hour
+  change: "const correct = blocked ? null : Math.round(perHour * (paidHours ?? 0));"
+      ->  "const correct = blocked ? null : Math.round(perHour * 1);"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.275625ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.275625ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+        actual: 2000,
+        expected: 80000,
+
+CAUGHT      Miscount hours: count only the first paid invoice
+  change: "hoursBilledFor(invRows.map(asBilled), builder)"
+      ->  "hoursBilledFor(invRows.slice(0, 1).map(asBilled), builder)"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.988916ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.988916ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+        actual: 15,
+        expected: 40,
+
+CAUGHT      Treat per-invoice credits as one-hour credits (drop the source_invoice_id test)
+  change: "r.credit_reason === \"invoice_collection\" && !r.source_invoice_id,"
+      ->  "r.credit_reason === \"invoice_collection\","
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.910208ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.910208ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+      + actual - expected
+      +   'Per invoice already [9c424014]'
+        actual: [ 'Free text, one hour [9c424014]', 'Held at one hour [9c424014]', 'Per invoice already [9c424014]' ],
+        expected: [ 'Free text, one hour [9c424014]', 'Held at one hour [9c424014]' ],
+
+CAUGHT      Hide a timesheet short of the paid hours
+  change: "timesheetNote: check && !check.ok ? check.reason : null,"
+      ->  "timesheetNote: null,"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (186.270875ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (186.270875ms)
+      AssertionError [ERR_ASSERTION]: The input did not match the regular expression /bill 40 hours, but the latest issued timesheet records 32/. Input:
+        actual: '',
+        expected: /bill 40 hours, but the latest issued timesheet records 32/,
+
+CAUGHT      Compute a total where the Builder is not named (drop the refusal)
+  change: "const blocked = wholeReason ?? invoices.find((i) => i.reason)?.reason ?? null;"
+      ->  "const blocked = null as string | null;"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.950708ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (172.950708ms)
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+        actual: 0,
+        expected: null,
+
+CAUGHT      Write inside build() (an audit row as it lists)
+  change: "const holds: HoldCorrection[] = [];"
+      ->  "const holds: HoldCorrection[] = [];\n  await db.query(`UPDATE projects SET updated_at = updated_at WHERE false`);"
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (169.784167ms)
+    ✖ the report's transaction cannot write (2.681542ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (169.784167ms)
+      error: cannot execute UPDATE in a read-only transaction
+    ✖ the report's transaction cannot write (2.681542ms)
+      error: current transaction is aborted, commands ignored until end of transaction block
+
+CAUGHT      Frame a listed contract as owed money
+  change: "`Held now ${usd(h.currentBalanceCents)}."
+      ->  "`Owed: held now ${usd(h.currentBalanceCents)}."
+  test exit 1
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (178.7765ms)
+    ✖ failing tests:
+    ✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest (178.7765ms)
+      AssertionError [ERR_ASSERTION]: a released bonus is finished; nothing frames it as owed
+        actual: '# Hourly contracts credited at one hour\n\nGenerated 2026-12-15T15:48:16.350Z. Read-only: nothing was written.\n\n## Reserves still held at one hour (2)\n\nBonus not released yet. A correction would credit each paid invoice for its own hours, keyed to that invoice, and reverse the one-hour credit, with an audit entry. Nothing below has been written.\n\n### Free text, one hour [cc9b490a]\n\n- Contract: `prj_fc16385a-99d2-43ce-96b7-582c3320264a`\n- Builder: Ozy B.; margin $20.00 an hour\n- One-hour credit on record: $20.00 (rpl_cc9b490a_7f8fd5)\n- Hours: paid client invoices n/a, latest issued timesheet none issued, Builder\'s logged billable 0\n\n| Invoice | Paid | Hours | Already credited | Would credit |\n|---|---|---|---|---|\n| FM-R-cc9b490a-fc09 | $2600.00 | unreadable | n/a | n/a |\n\n**Cannot compute yet:** FM-R-cc9b490a-fc09 line 1 ("Ozy Design Services $65/hr") does not name the Builder whose hours it bills or how many hours, so it cannot be counted toward an hourly engagement. Record its hours, or that it bills none, on the contract ledger.\n\n### Held at one hour [cc9b490a]\n\n- Contract: `prj_6f79991e-9ddd-4c77-8ae6-e4381ea5c42c`\n- Builder: Ozy B.; margin $20.00 an hour\n- One-hour credit on record: $20.00 (rpl_cc9b490a_d08f84)\n- Hours: paid client invoices 40, latest issued timesheet 40, Builder\'s logged billable 40\n\n| Invoice | Paid | Hours | Already credited | Would credit |\n|---|---|---|---|---|\n| FM-R-cc9b490a-263c | $885.00 | 15 | n/a | $300.00 |\n| FM-R-cc9b490a-829a | $1475.00 | 25 | n/a | $500.00 |\n\nOwed: held now $20.00. Correct $800.00: credit the invoices above and reverse the one-hour credit of $20.00, a net $780.00.\n\nContracts whose bonus has already been released or decided are not listed. Nothing is paid on top of a released bonus.\n\n',
+        expected: /difference|owed/i,
+
+NOT CAUGHT BY A TEST, FAILS CLOSED  Drop READ ONLY from main()'s transaction
+  change: "await client.query(\"BEGIN TRANSACTION READ ONLY\");"
+      ->  "await client.query(\"BEGIN\");"
+  test exit 0 (the tests never call main())
+  after build() gained its read-only guard: npm run report:one-hour-credits exits 1,
+  "The one-hour report runs only inside a READ ONLY transaction."
+    
+
+NOT CAUGHT  Count only bonus_release as a release (drop peer_coverage)
+  change: "(r.debit_reason === \"bonus_release\" || r.debit_reason === \"peer_coverage\")"
+      ->  "r.debit_reason === \"bonus_release\""
+  test exit 0
+
+(run separately, same method)
+
+CAUGHT  Remove build()'s own read-only guard
+  change: "if (ro.rows[0]?.transaction_read_only !== \"on\") {" -> "if (false) {"
+  fail 1 pass 2: "the report refuses to run outside a read-only transaction"
+
+11 of 13 caught by the tests; the main() mutation now fails closed at run time. Script restored to the original after every run: true

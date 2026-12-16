@@ -1,0 +1,17 @@
+tests/integration/rating-half-steps.test.ts on this branch
+
+✔ peer review: 5 stars is stored as 10, 1 star as 2, and the notification still says stars
+✔ peer review: anything outside 1..5 stars is still refused
+✔ contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too
+✔ contract questionnaire: 1 star is stored as 2 instead of breaking the CHECK
+✔ marketplace questionnaire: 5 stars is stored as 10 and 1 star as 2
+✔ CX-call capture: 5 stars is stored as 10 and 1 star as 2, on all three columns
+✔ admin testimonials: shows stars, not half-steps
+✔ public profile: peer rating and testimonials show stars, not half-steps
+✔ capture confirmation page: shows the captured stars, not half-steps
+✔ admin peer reviews: shows stars, not half-steps
+✔ peer review section: the submitted stub shows stars, not half-steps
+✔ client patterns: a 3-star rating counts as low, a 3.5-star one does not
+ℹ tests 12
+ℹ pass 12
+ℹ fail 0

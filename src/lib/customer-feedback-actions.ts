@@ -41,6 +41,7 @@ import {
   resolveFeedbackToken,
 } from "@/lib/feedback-link-tokens";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
+import { formatStars, parseWholeStars } from "@/lib/ratings";
 import type {
   AttributionConsent,
   CustomerFeedback,
@@ -175,12 +176,18 @@ async function fanOutReviewOptIn(
   );
 }
 
+/**
+ * Both questionnaires ask in whole stars; customer_feedback stores
+ * half-steps 2..10 since drizzle/0054. Saving the raw 1-5 recorded a
+ * five-star client as 2.5 stars in the blend that moves the bonus, and
+ * a one-star answer broke the CHECK and threw. See parseWholeStars.
+ */
 function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1 || n > 5) {
-    throw new Error(`${field} must be 1–5`);
+  const halfSteps = parseWholeStars(raw);
+  if (halfSteps === null) {
+    throw new Error(`${field} must be a whole number of stars, 1–5`);
   }
-  return Math.round(n);
+  return halfSteps;
 }
 
 const ATTRIBUTION_CONSENT_VALUES: ReadonlyArray<AttributionConsent> = [
@@ -274,12 +281,17 @@ function parseSubmissionFields(formData: FormData) {
  * resolveFeedbackToken the page uses, and spent before the row is
  * written.
  */
-/** 1..5 from the management block, or null when skipped. */
+/**
+ * A whole-star answer from the management block, as half-steps, or
+ * null when skipped.
+ *
+ * admin_reviews is half-steps 2..10 since drizzle/0054. This saved the
+ * raw 1-5, and because the block is best-effort a one-star answer's
+ * CHECK violation was caught and logged, so the whole block was lost
+ * without the client or an admin seeing an error.
+ */
 function clientStar(v: FormDataEntryValue | null): number | null {
-  const raw = String(v ?? "").trim();
-  if (!raw) return null;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+  return parseWholeStars(v);
 }
 
 export async function submitCustomerFeedbackByLink(formData: FormData) {
@@ -398,7 +410,7 @@ export async function submitCustomerFeedbackByLink(formData: FormData) {
 
   await fanOutToAdmins(
     `Customer feedback on ${project.title}`,
-    `${parsed.customerName} left a ${parsed.overallStars}★ review. Open the queue to triage and decide whether to publish a quote.`,
+    `${parsed.customerName} left a ${formatStars(parsed.overallStars)}★ review. Open the queue to triage and decide whether to publish a quote.`,
     "/admin/testimonials",
   );
 
@@ -497,7 +509,7 @@ export async function submitBuyerFeedback(formData: FormData) {
 
   await fanOutToAdmins(
     `Buyer feedback on ${order.number}`,
-    `${row.customerName} left a ${overallStars}★ review on the marketplace order. Open the queue to triage.`,
+    `${row.customerName} left a ${formatStars(overallStars)}★ review on the marketplace order. Open the queue to triage.`,
     "/admin/testimonials",
   );
 

@@ -121,3 +121,19 @@ export function versionStatusFor(next: SignatureStatus): VersionSignatureStatus 
       return "voided";
   }
 }
+
+/**
+ * When a document was completed, for a row's signedAt: the completion
+ * time the payload carries, or `now` when it carries none or one that
+ * does not parse. Documenso retries deliveries, so stamping the time
+ * the webhook ran would date a signature to whichever retry got
+ * through. A value that does not parse falls back rather than reaching
+ * Postgres, where it would fail the write and set off another retry.
+ */
+export function completionTime(
+  reported: string | null | undefined,
+  now: string,
+): string {
+  const t = reported ? Date.parse(reported) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : now;
+}

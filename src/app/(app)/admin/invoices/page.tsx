@@ -33,6 +33,8 @@ import {
   type Invoice,
 } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
+import { CollectionGapsNotice } from "@/components/CollectionGapsNotice";
+import { contractsNeedingCollection } from "@/lib/collected-revenue";
 import { Avatar } from "@/components/Avatar";
 
 const USD_FMT = new Intl.NumberFormat("en-US", {
@@ -115,6 +117,8 @@ export default async function AdminInvoicesPage() {
     )
     .sort(byIssuedAtDesc);
 
+  const unfinished = await contractsNeedingCollection();
+
   return (
     <div className="mx-auto max-w-5xl px-6 py-12">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -137,6 +141,8 @@ export default async function AdminInvoicesPage() {
           Document audit trail →
         </Link>
       </div>
+
+      <CollectionGapsNotice contracts={unfinished} />
 
       {/* Awaiting approval */}
       <section className="mt-10">

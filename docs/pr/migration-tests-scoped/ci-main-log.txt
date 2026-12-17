@@ -1,0 +1,14 @@
+main e54ed2e, CI run 50148479286, job integration (gh run view --log-failed):
+
+not ok 48 - the migration gives an existing engagement version 1 of its terms, once
+  ---
+  duration_ms: 15.962114
+  type: 'test'
+  location: '/home/runner/work/-BUILD.Store/-BUILD.Store/tests/integration/engagement-terms.test.ts:6:14792'
+  failureType: 'testCodeFailure'
+  error: 'insert or update on table "engagement_terms" violates foreign key constraint "engagement_terms_project_id_fkey"'
+...
+# pass 176
+# fail 1
+
+#370's CI run 50148451154 on 574ce04, the same tree (25afb53) as main e54ed2e: integration success.

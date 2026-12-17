@@ -1,0 +1,127 @@
+/**
+ * Stress check for test 48's backfill against neighbours that clean up
+ * the way the integration files do. Not a test file (no .test.ts), so
+ * the suite never runs it.
+ *
+ *   cp docs/pr/migration-tests-scoped/stress.ts.txt tests/integration/zz-stress-scope.ts
+ *   TEST_DATABASE_URL=... node --import tsx tests/integration/zz-stress-scope.ts <main|scoped> <iterations>
+ *
+ * "main" runs the backfill as engagement-terms.test.ts on main does:
+ * pool.query(insert) over the whole database. "scoped" runs it through
+ * withMigrationScopedTo, the helper the tests use on this branch.
+ *
+ * Four neighbour workers loop meanwhile, each doing what a file's
+ * fixture and after() hook do: compose an accepted engagement and its
+ * version-1 terms in one transaction (as composeEngagement does), then
+ * delete the terms, then the project.
+ */
+import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { Pool } from "pg";
+import { withMigrationScopedTo } from "./migration-scope";
+
+const [mode, iterArg] = process.argv.slice(2);
+if (mode !== "main" && mode !== "scoped") throw new Error("mode: main | scoped");
+const iterations = Number(iterArg ?? 200);
+const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 12 });
+const run = randomBytes(4).toString("hex");
+const sql = readFileSync("drizzle/0063_engagement_terms.sql", "utf8");
+const insert = sql.slice(sql.indexOf("INSERT INTO"));
+
+async function project(prefix: string) {
+  const id = `${prefix}_${run}_${randomBytes(4).toString("hex")}`;
+  await pool.query(
+    `INSERT INTO projects (id, title, description, industry, budget, status, client_id, kind,
+                           is_rfp, engagement_state, engagement_basis, engagement_rate,
+                           engagement_ceiling_hours, talent_base_amount, created_at, updated_at)
+     VALUES ($1, $1, 'stress', 'creative-media', 0, 'in_progress', 'Northwind', 'contract',
+             false, 'accepted', 'hourly', 70, 30, 50, now(), now())`,
+    [id],
+  );
+  return id;
+}
+
+let stop = false;
+const neighbour = { cycles: 0, deleteRefused: 0, other: [] as string[] };
+async function neighbourLoop() {
+  while (!stop) {
+    // As composeEngagement does: the project and its version-1 terms in
+    // one transaction, so no reader ever sees one without the other.
+    const id = `nb_${run}_${randomBytes(4).toString("hex")}`;
+    const c = await pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query(
+        `INSERT INTO projects (id, title, description, industry, budget, status, client_id, kind,
+                               is_rfp, engagement_state, engagement_basis, engagement_rate,
+                               engagement_ceiling_hours, talent_base_amount, created_at, updated_at)
+         VALUES ($1, $1, 'stress', 'creative-media', 0, 'in_progress', 'Northwind', 'contract',
+                 false, 'accepted', 'hourly', 70, 30, 50, now(), now())`,
+        [id],
+      );
+      await c.query(
+        `INSERT INTO engagement_terms (id, project_id, version, title, scope, basis, base_amount, status, proposed_at)
+         VALUES ($1, $2, 1, 'x', 'x', 'hourly', 50, 'accepted', now())`,
+        [`et_${id}`, id],
+      );
+      await c.query("COMMIT");
+    } finally {
+      c.release();
+    }
+    // As every file's after() does: the terms first, then the project.
+    // Each refusal is counted; the cleanup is then retried until it
+    // goes through, so the run can finish and report.
+    for (let attempt = 0; ; attempt++) {
+      await pool.query(`DELETE FROM engagement_terms WHERE project_id = $1`, [id]);
+      try {
+        await pool.query(`DELETE FROM projects WHERE id = $1`, [id]);
+        break;
+      } catch (e) {
+        const err = e as { code?: string; message: string };
+        if (err.code !== "23503" || attempt > 50) throw err;
+        neighbour.deleteRefused++;
+      }
+    }
+    neighbour.cycles++;
+  }
+}
+
+const backfill = { runs: 0, fkFailed: 0, other: [] as string[] };
+async function backfillLoop() {
+  for (let i = 0; i < iterations; i++) {
+    const mine = await project("t48");
+    try {
+      if (mode === "main") {
+        await pool.query(insert);
+        await pool.query(insert);
+      } else {
+        await withMigrationScopedTo(pool, { projects: [mine] }, async (c) => {
+          await c.query(insert);
+          await c.query(insert);
+        });
+      }
+    } catch (e) {
+      const err = e as { code?: string; message: string };
+      if (err.code === "23503") backfill.fkFailed++;
+      else backfill.other.push(err.message);
+    }
+    backfill.runs++;
+    await pool.query(`DELETE FROM engagement_terms WHERE project_id = $1`, [mine]);
+    await pool.query(`DELETE FROM projects WHERE id = $1`, [mine]);
+  }
+}
+
+async function main() {
+  const neighbours = Array.from({ length: 4 }, neighbourLoop);
+  await backfillLoop();
+  stop = true;
+  await Promise.all(neighbours);
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n FROM projects WHERE id LIKE $1`,
+    [`%_${run}_%`],
+  );
+  console.log(JSON.stringify({ mode, iterations, backfill: { ...backfill, other: backfill.other.slice(0, 3) },
+    neighbour: { ...neighbour, other: neighbour.other.slice(0, 3) }, leftoverProjects: rows[0].n }));
+  await pool.end();
+}
+main().catch((e) => { console.error(e); process.exit(1); });

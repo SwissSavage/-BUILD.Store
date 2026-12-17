@@ -1,0 +1,22 @@
+Eight mutations, one at a time, each run against the test file that should catch it, then restored.
+Branch fix/migration-tests-scoped, local Postgres 14.21, fresh migrated database.
+
+M1 helper creates no view: caught (migration-scope.test.ts)
+    ✖ 0063 run through the helper gives terms to its own project and not to another file's (55.428333ms)
+    ✖ 0065 run through the helper waives its own contract and not another file's (17.438ms)
+M2 helper view lets every row through: caught (migration-scope.test.ts)
+    ✖ 0063 run through the helper gives terms to its own project and not to another file's (86.155417ms)
+    ✖ 0065 run through the helper waives its own contract and not another file's (30.381875ms)
+M3 helper guard removed: caught (migration-scope.test.ts)
+    ✖ the helper refuses to run the SQL when its view is not what the SQL would read (30.952375ms)
+M4 helper accepts an empty id list: caught (migration-scope.test.ts)
+    ✖ the helper refuses an empty scope rather than scoping to nothing or everything (11.442792ms)
+M5 0063 backfills accepted as pending: caught (engagement-terms.test.ts)
+    ✖ the migration gives an existing engagement version 1 of its terms, once (29.376333ms)
+M6 0064 prices terms at rate + 1: caught (engagement-terms.test.ts)
+    ✖ the migration gives an existing engagement version 1 of its terms, once (37.5955ms)
+M7 0065 stops waiving in_progress contracts: caught (sow-gate.test.ts)
+    ✖ 0065 lets running contracts keep going and leaves awarded ones waiting (247.540542ms)
+M8 0067 dates to the latest completion entry: caught (ncnda-completion.test.ts)
+    ✖ backfill 0067 files envelopes the audit log proves complete, and only those (53.352916ms)
+restored, drizzle clean: True

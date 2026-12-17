@@ -18,6 +18,7 @@ import { after, before, beforeEach, mock, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import { withMigrationScopedTo } from "./migration-scope";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url) {
@@ -721,8 +722,12 @@ test("the migration gives an existing engagement version 1 of its terms, once", 
   );
   const sql = readFileSync("drizzle/0063_engagement_terms.sql", "utf8");
   const insert = sql.slice(sql.indexOf("INSERT INTO"));
-  await pool.query(insert);
-  await pool.query(insert); // idempotent
+  // Over this project only: other files run at the same time, and a
+  // backfill over the whole database raced their cleanup (migration-scope.ts).
+  await withMigrationScopedTo(pool, { projects: [projectId] }, async (client) => {
+    await client.query(insert);
+    await client.query(insert); // idempotent
+  });
 
   const rows = await termsRows(projectId);
   assert.equal(rows.length, 1);
@@ -734,7 +739,9 @@ test("the migration gives an existing engagement version 1 of its terms, once", 
   // 0064 gives the row the client rate that prices it.
   const sql64 = readFileSync("drizzle/0064_engagement_rate_and_deal_sync.sql", "utf8");
   const update = sql64.slice(sql64.indexOf("UPDATE"), sql64.indexOf(";", sql64.indexOf("UPDATE")) + 1);
-  await pool.query(update);
-  await pool.query(update); // idempotent
+  await withMigrationScopedTo(pool, { projects: [projectId] }, async (client) => {
+    await client.query(update);
+    await client.query(update); // idempotent
+  });
   assert.equal(Number((await termsRows(projectId))[0].client_rate), 70);
 });

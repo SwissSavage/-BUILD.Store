@@ -1,0 +1,4 @@
+{"mode":"main","iterations":200,"backfill":{"runs":200,"fkFailed":145,"other":[]},"neighbour":{"cycles":2626,"deleteRefused":58,"other":[]},"leftoverProjects":0}
+{"mode":"scoped","iterations":200,"backfill":{"runs":200,"fkFailed":0,"other":[]},"neighbour":{"cycles":1567,"deleteRefused":0,"other":[]},"leftoverProjects":0}
+{"mode":"main","iterations":200,"backfill":{"runs":200,"fkFailed":141,"other":[]},"neighbour":{"cycles":2524,"deleteRefused":77,"other":[]},"leftoverProjects":0}
+{"mode":"scoped","iterations":200,"backfill":{"runs":200,"fkFailed":0,"other":[]},"neighbour":{"cycles":1578,"deleteRefused":0,"other":[]},"leftoverProjects":0}

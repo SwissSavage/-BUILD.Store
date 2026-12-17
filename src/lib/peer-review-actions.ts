@@ -125,9 +125,9 @@ export async function submitPeerReview(formData: FormData) {
       "That person did not deliver on this engagement. Rate how they ran it instead.",
     );
   }
-  // One review per reviewer/reviewee/project. Checked here for a
-  // clean error message; the unique index in migration 0014 is what
-  // actually guarantees it under concurrency.
+  // One row per reviewer/reviewee/project, guaranteed by the unique
+  // index in migration 0014. Read here to decide between revising
+  // that row and writing a new one.
   const [already] = await db
     .select({ id: peerReviews.id })
     .from(peerReviews)
@@ -139,9 +139,17 @@ export async function submitPeerReview(formData: FormData) {
       ),
     )
     .limit(1);
-  if (already) {
-    throw new Error("You've already reviewed this teammate on this project");
-  }
+  // Submitting again revises that row rather than being refused.
+  //
+  // From the dev call: ratings stay editable until engagement
+  // closeout. The round gate above already refuses once the round is
+  // closed, so the window is exactly "while the round is open" and
+  // there is nothing extra to check here.
+  //
+  // A revision and not a second row, because the blend averages
+  // within each slot: two rows from one reviewer would weight that
+  // person twice. Somebody correcting themselves is not a second
+  // opinion.
 
   const stars = clampStar(formData.get("stars"), "Overall stars");
   const collaboration = clampStar(
@@ -190,21 +198,41 @@ export async function submitPeerReview(formData: FormData) {
   };
   // Writer swap 2026-08-28: was an in-memory push, so peer reviews
   // never reached the MVP score aggregation that depends on them.
-  await db.insert(peerReviews).values({
-    id: review.id,
-    contextKind: review.contextKind,
-    contextId: review.contextId,
-    reviewerId: review.reviewerId,
-    revieweeId: review.revieweeId,
-    stars: review.stars,
-    collaboration: review.collaboration,
-    craft: review.craft,
-    reliability: review.reliability,
-    professionalism: review.professionalism,
-    communication: review.communication,
-    prose: review.prose,
-    createdAt: review.createdAt,
-  });
+  if (already) {
+    // createdAt stays where it was. The review is the same act of
+    // reviewing, corrected — moving the timestamp would make an early
+    // reviewer look like a late one on every surface that orders by
+    // it.
+    await db
+      .update(peerReviews)
+      .set({
+        stars: review.stars,
+        collaboration: review.collaboration,
+        craft: review.craft,
+        reliability: review.reliability,
+        professionalism: review.professionalism,
+        communication: review.communication,
+        prose: review.prose,
+      })
+      .where(eq(peerReviews.id, already.id));
+    review.id = already.id;
+  } else {
+    await db.insert(peerReviews).values({
+      id: review.id,
+      contextKind: review.contextKind,
+      contextId: review.contextId,
+      reviewerId: review.reviewerId,
+      revieweeId: review.revieweeId,
+      stars: review.stars,
+      collaboration: review.collaboration,
+      craft: review.craft,
+      reliability: review.reliability,
+      professionalism: review.professionalism,
+      communication: review.communication,
+      prose: review.prose,
+      createdAt: review.createdAt,
+    });
+  }
 
   // Recompute the reviewee's MVP snapshot now that a new review
   // exists. This is the link that was missing: reviews were stored

@@ -8,17 +8,23 @@ import { Button } from "@/components/Button";
  *   - project.assignedMemberIds.length >= 2 (skip solo)
  *
  * For each teammate (≠ self) the section shows EITHER:
- *   - A "submitted ✓" stub (if currentUser has already reviewed them)
- *   - An inline form posting to `submitPeerReview`
+ *   - An inline form posting to `submitPeerReview`, prefilled when
+ *     they have already reviewed that person. Editable until the
+ *     round closes.
  *
  * Anonymity posture: this surface is rendered to the REVIEWER only.
  * Reviewees see aggregate stars on /u/[handle], never reviewer identity.
  */
 import { getAllUsers } from "@/lib/readers/users";
 import { getReviewsBy, safely } from "@/lib/readers";
-import { formatStars } from "@/lib/ratings";
+
 import { submitPeerReview } from "@/lib/peer-review-actions";
-import { publicName, type Project, type User } from "@/lib/types";
+import {
+  publicName,
+  type PeerReview,
+  type Project,
+  type User,
+} from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
 /**
@@ -83,7 +89,6 @@ export async function PeerReviewSection({
   if (teammates.length === 0) return null;
 
   const myReviews = myReviewsAll.filter((r) => r.contextId === project.id);
-  const reviewed = new Set(myReviews.map((r) => r.revieweeId));
 
   return (
     <Card className="border-[#5070F0]/40">
@@ -100,57 +105,34 @@ export async function PeerReviewSection({
       </p>
 
       <div className="mt-5 space-y-4">
-        {teammates.map((teammate) => {
-          const already = reviewed.has(teammate.id);
-          if (already) {
-            const mine = myReviews.find((r) => r.revieweeId === teammate.id);
-            return (
-              <ReviewedStub
-                key={teammate.id}
-                teammate={teammate}
-                stars={mine?.stars ?? 0}
-              />
-            );
-          }
-          return (
-            <ReviewForm
-              key={teammate.id}
-              teammate={teammate}
-              projectId={project.id}
-            />
-          );
-        })}
+        {/*
+          A submitted review renders as the same form, filled in.
+          Ratings stay editable until the round closes, and the
+          read-only stub made a correction look impossible when it is
+          only unsaved.
+        */}
+        {teammates.map((teammate) => (
+          <ReviewForm
+            key={teammate.id}
+            teammate={teammate}
+            projectId={project.id}
+            existing={myReviews.find((r) => r.revieweeId === teammate.id)}
+          />
+        ))}
       </div>
     </Card>
-  );
-}
-
-function ReviewedStub({
-  teammate,
-  stars,
-}: {
-  teammate: User;
-  stars: number;
-}) {
-  return (
-    <div className="rounded-lg border border-[#007048]/40 bg-[#007048]/5 px-4 py-3">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">{publicName(teammate)}</span>
-        <span className="text-xs uppercase tracking-wider text-[#007048]">
-          {/* Half-steps since drizzle/0054. */}
-          Submitted · {formatStars(stars)}★
-        </span>
-      </div>
-    </div>
   );
 }
 
 function ReviewForm({
   teammate,
   projectId,
+  existing,
 }: {
   teammate: User;
   projectId: string;
+  /** Their current review of this person, when there is one. */
+  existing?: PeerReview;
 }) {
   return (
     <form
@@ -171,13 +153,14 @@ function ReviewForm({
         <StarSelect
           name="stars"
           label="Overall"
+          defaultValue={existing?.stars}
           autoFocus
         />
-        <StarSelect name="collaboration" label="Collaboration" />
-        <StarSelect name="craft" label="Craft" />
-        <StarSelect name="reliability" label="Reliability" />
-        <StarSelect name="professionalism" label="Professionalism" />
-        <StarSelect name="communication" label="Communication" />
+        <StarSelect defaultValue={existing?.collaboration} name="collaboration" label="Collaboration" />
+        <StarSelect defaultValue={existing?.craft} name="craft" label="Craft" />
+        <StarSelect defaultValue={existing?.reliability} name="reliability" label="Reliability" />
+        <StarSelect defaultValue={existing?.professionalism} name="professionalism" label="Professionalism" />
+        <StarSelect defaultValue={existing?.communication} name="communication" label="Communication" />
       </div>
       <p className="text-[10px] text-ink-faint">
         Professionalism: comms hygiene, boundary respect,
@@ -198,6 +181,7 @@ function ReviewForm({
           required
           rows={3}
           minLength={20}
+          defaultValue={existing?.prose ?? ""}
           placeholder="Be specific. Admin will use this to calibrate, and the aggregate rolls up to their profile."
           className="mt-1 w-full rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-2 text-sm"
         />
@@ -218,11 +202,23 @@ function StarSelect({
   name,
   label,
   autoFocus,
+  defaultValue,
 }: {
   name: string;
   label: string;
   autoFocus?: boolean;
+  /**
+   * The stored half-steps, when this is a revision. The options are
+   * whole stars, so it halves back to pick the right one. A stored
+   * half-star has no option to select and leaves the field empty,
+   * which is honest: this form cannot express it.
+   */
+  defaultValue?: number | null;
 }) {
+  const selected =
+    defaultValue != null && defaultValue % 2 === 0
+      ? String(defaultValue / 2)
+      : "";
   return (
     <div>
       <label
@@ -235,7 +231,7 @@ function StarSelect({
         id={`${name}-star`}
         name={name}
         required
-        defaultValue=""
+        defaultValue={selected}
         autoFocus={autoFocus}
         className="mt-1 w-full rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-1.5 text-sm"
       >

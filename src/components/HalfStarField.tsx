@@ -49,6 +49,7 @@ export function HalfStarField({
   question,
   example,
   defaultValue = null,
+  defaultReason = "",
 }: {
   /** Form field name. The reason posts as `${name}__reason`. */
   name: string;
@@ -57,9 +58,16 @@ export function HalfStarField({
   /** What a top and a middling score actually look like. */
   example?: string;
   defaultValue?: number | null;
+  /**
+   * The reason already on record, when this field is being revised
+   * rather than answered for the first time. Without it a reviewer
+   * correcting a score would see their own explanation disappear and
+   * have to retype it to get past the sub-maximum rule.
+   */
+  defaultReason?: string;
 }) {
   const [value, setValue] = useState<number | null>(defaultValue);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(defaultReason);
 
   const owesReason = value !== null && value < HALF_STEP_MAX;
   const short = owesReason && reason.trim().length < REASON_MIN_LENGTH;

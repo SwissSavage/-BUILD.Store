@@ -58,6 +58,7 @@ import { describeRoles } from "@/lib/engagement-roles";
 import { reviewInviteEmail, reviewNudgeEmail } from "@/lib/review-emails";
 import { undeliveredRequests } from "@/lib/writers/feedback-dispatch";
 import { ReviewSlotPicker } from "@/components/ReviewSlotPicker";
+import { ReviewRoundPanel } from "@/components/ReviewRoundPanel";
 import { DispositionPanel } from "@/components/DispositionPanel";
 import { getReviewSlots } from "@/lib/readers";
 import { slotAssignment } from "@/lib/review-slots";
@@ -260,6 +261,14 @@ export default async function ContractReviewsPage({
           </ul>
         </Card>
       )}
+
+      {/*
+        The round's own controls. Until this landed, ensureReviewRound
+        and openReviewRound had no caller anywhere in the app, so a
+        round could never start and every peer submission was refused
+        by a gate that could not be satisfied.
+      */}
+      <ReviewRoundPanel project={project} />
 
       {/* ── Who still owes an answer ────────────────────────────── */}
       <section className="mt-8">

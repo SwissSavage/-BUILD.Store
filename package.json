@@ -19,6 +19,7 @@
     "test": "node scripts/run-tests.mjs unit",
     "test:integration": "node scripts/run-tests.mjs integration",
     "report:one-hour-credits": "tsx scripts/one-hour-credits-report.ts",
+    "report:double-paid-bonus": "tsx scripts/double-paid-bonus-report.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",

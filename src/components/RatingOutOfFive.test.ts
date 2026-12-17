@@ -43,7 +43,7 @@ const snap = (value: number | string | null) =>
 test("a chip shows stars out of 5 through the shared formatter", () => {
   assert.equal(chip(4), "Admin (PM) 4 / 5 source: project.pmEngagementRating");
   assert.equal(chip(3.5), "Admin (PM) 3.5 / 5 source: project.pmEngagementRating");
-  assert.equal(chip(null), "Admin (PM) — source: project.pmEngagementRating");
+  assert.equal(chip(null), "Admin (PM) not rated source: project.pmEngagementRating");
 });
 
 test("a chip handed an unconverted half-step says off scale, never 8.0 / 5", () => {
@@ -55,7 +55,7 @@ test("a chip handed an unconverted half-step says off scale, never 8.0 / 5", () 
 test("a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored", () => {
   assert.equal(snap("4.00"), "4 / 5");
   assert.equal(snap("3.733"), "3.7 / 5");
-  assert.equal(snap(null), "—");
+  assert.equal(snap(null), "not rated");
   for (const legacy of ["8.00", "8.000", 10]) {
     const shown = snap(legacy);
     assert.doesNotMatch(shown, /\/ 5/, String(legacy));

@@ -1,10 +1,10 @@
 ## Reserve page ratings read as stars out of 5, and a half-step is never shown as one
 
-Jamar on #371: "the PM chip reading '8.0 / 5' is a half-step leaking through as stars. #374 missed that surface." Ratings are stored as integer half-steps 2..10 since `drizzle/0054` (8 is 4.0 stars) and must display as stars out of 5.
+SwissSavage on #371: "the PM chip reading '8.0 / 5' is a half-step leaking through as stars. #374 missed that surface." Ratings are stored as integer half-steps 2..10 since `drizzle/0054` (8 is 4.0 stars) and must display as stars out of 5.
 
 What the real app on `main` shows, against one seeded database:
 
-- **The PM chip already reads "4.0 / 5" on `main`.** #372 converted it with `toStars` and merged on 2026-12-15 17:29 UTC. #371's screenshots were captured from its own branch (head `6dd01cd`), whose base predates #372, so they still showed "8.0 / 5". The chip did format with its own `toFixed(1)` rather than the shared formatter #374 settled on.
+- **The PM chip already reads "4.0 / 5" on `main`.** #372 converted it with `toStars` and merged on 2026-12-15 17:29 UTC. #371's screenshots were captured from its own branch (head `6dd01cd`), whose base predates #372, so they still showed "8.0 / 5". The chip did format with its own `toFixed(1)` rather than `formatStarValue`, the shared formatter behind `formatStars` (#373, #374).
 - **The leak still on `main` is the Composites list on the same page.** Before #372 the graduated release saved the unconverted PM rating into `triangulated_composites`, so a 4-star rating was kept as `admin 8.00` and `composite 8.000` (release 100.0%). The page prints those rows exactly as stored, with stars implied. This is the "composite 8/5" #371 listed under Not verified.
 
 Based on `main` (`f38f7f2`). No migration, no row changed.
@@ -48,7 +48,7 @@ Local `next dev` against one seeded database (`fm_f13_scene`, [scene.txt](scene.
 | Brand refresh: released by the pre-#372 code (`6dd01cd`), snapshot `admin 8.00`, `composite 8.000` | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/pm-chip-half-step/docs/pr/pm-chip-half-step/released-before-372-before.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/pm-chip-half-step/docs/pr/pm-chip-half-step/released-before-372-after.png) |
 | Docs site: released by `main`'s code, snapshot `admin 4.00`, `composite 4.000` | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/pm-chip-half-step/docs/pr/pm-chip-half-step/released-after-372-before.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/pm-chip-half-step/docs/pr/pm-chip-half-step/released-after-372-after.png) |
 
-The "8.0 / 5" Jamar saw is #371's own screenshot, on `main` at [docs/pr/graduated-release-claim-first/reserve-start-before.png](../graduated-release-claim-first/reserve-start-before.png), taken on code from before #372.
+The "8.0 / 5" SwissSavage saw is #371's own screenshot, on `main` at [docs/pr/graduated-release-claim-first/reserve-start-before.png](../graduated-release-claim-first/reserve-start-before.png), taken on code from before #372.
 
 How the data was made:
 
@@ -79,9 +79,9 @@ How the data was made:
 - **Production data.** Nobody here can reach the production database. Whether any `triangulated_composites` row was written by the release before #372 deployed is unknown. A read-only check would be rows with any of `admin_rating`, `peer_rating`, `client_rating` or `weighted_composite` above 5.
 - **Pre-#372 snapshots at or below 5 are not caught.** A PM rating of 4 half-steps (2.0 stars) saved before #372 reads as "4 / 5" here, the same as a real 4. Only values above 5 can be told apart from the value alone. The page does not guess.
 - **The stored ledger rationale** ("Composite 8/5 → released 100.0% ...") on releases before #372 is left as written. It is a record of what that release did.
-- **No row is changed.** Whether to correct or annotate pre-#372 snapshots is a decision, not made here. Jamar has also said the graduated release should not exist; this PR changes only how the page displays ratings.
+- **No row is changed.** Whether to correct or annotate pre-#372 snapshots is a decision, not made here. In the same review SwissSavage wrote that the graduated release should not exist; this PR changes only how the page displays ratings.
 - **Seen in both columns and not changed here:** the browser console on `/admin/reserve` logs "In HTML, <form> cannot be a descendant of <form>" and "<form> cannot contain a nested <form>". The chase list's nudge forms sit inside the release form.
-- **The missing-value glyph** on the chips and composite rows is still the page's existing dash character.
+- **A missing rating now reads "not rated"** on the chips and composite rows, instead of the page's dash glyph (an em-dash, which shipped copy may not use). This changed after the screenshots were taken, so the after shots still show the glyph where a slot is empty; the unit and integration tests assert the new text.
 - **`next build`** cannot run in the sandbox; CI proves the build.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

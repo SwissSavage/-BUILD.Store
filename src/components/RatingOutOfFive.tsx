@@ -76,7 +76,7 @@ export function RatingChip({
             missing ? "text-brand-magentaText" : "text-ink"
           }`}
         >
-          {missing ? "—" : (shown ?? <OffScale value={value} />)}
+          {missing ? "not rated" : (shown ?? <OffScale value={value} />)}
         </span>
       </div>
       <p className="mt-0.5 text-[10px] text-ink-faint">source: {source}</p>
@@ -85,12 +85,12 @@ export function RatingChip({
 }
 
 /**
- * One value from a composite snapshot: "4 / 5", "—" when the slot was
+ * One value from a composite snapshot: "4 / 5", "not rated" when the slot was
  * empty, or flagged off scale. The numeric columns arrive from
  * node-postgres as strings, so it takes either.
  */
 export function SnapshotStars({ value }: { value: number | string | null }) {
-  if (value === null || value === undefined) return <>—</>;
+  if (value === null || value === undefined) return <>not rated</>;
   const n = Number(value);
   return <>{formatStarsOutOfFive(n) ?? <OffScale value={n} />}</>;
 }

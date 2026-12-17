@@ -395,7 +395,7 @@ test("a composite snapshotted in half-steps before #372 is flagged, not printed 
 
 test("a composite snapshotted in stars reads as stars out of 5", async () => {
   const text = card(await renderReserve(), "Chips released after 372");
-  assert.match(text, /admin 4 \/ 5 · peer — · client —/);
+  assert.match(text, /admin 4 \/ 5 · peer not rated · client not rated/);
   assert.match(text, /composite 4 \/ 5 → release 80\.0%/);
   assert.doesNotMatch(text, /Off scale|earlier version of this release/);
 });

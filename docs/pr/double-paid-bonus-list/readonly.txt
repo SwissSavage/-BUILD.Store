@@ -4,7 +4,6 @@ cannot execute UPDATE in a read-only transaction
 exit 1
 
 ## main() with BEGIN TRANSACTION READ ONLY changed to plain BEGIN (no other change)
-1
 The double-paid bonus report runs only inside a READ ONLY transaction.
 exit 1
 

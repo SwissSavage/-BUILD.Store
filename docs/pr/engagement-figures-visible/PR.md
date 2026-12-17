@@ -2,7 +2,7 @@
 
 Follow-up to #365, from the merge comment and `docs/handoff-engagement-transparency.md`. Jamar changed the rule that was written nine times as "Never shown to the Builder." Everyone on an engagement sees the whole engagement: what the client pays, what the Builder is guaranteed, and what they can earn on top. A signed rate is fixed unless the scope changes, and that is an account owner's call.
 
-**Stacked on the addressee fix (`fix/legacy-terms-addressee`).** Until that merges, this diff includes its two commits. Review from `0758346` on.
+**Stacked on the addressee fix (`fix/legacy-terms-addressee`).** Until that merges, this diff includes its commits. Review from `9cc0588` on.
 
 ### What changed (the four items in the handoff)
 
@@ -53,8 +53,17 @@ Local `next dev` against a migrated database. The data was made with the real co
   - an accepted amendment leaves the old rate in force;
   - the edit snapshot drops the typed rate.
 
+### Review of 2026-12-17: what changed
+
+1. **The client's tracker, proven rather than stated.** `/contracts/[id]/tracker` gets its invoices from one reader, `clientInvoicesFor` in `src/lib/readers/client-timeline.ts`, which restricts the direction in its WHERE (`inArray(invoices.direction, ["coop_to_client", "retroactive_receipt"])`) and drops drafts. There was no test for it. `tests/integration/client-tracker-invoices.test.ts` now puts every kind of invoice on one engagement (two `talent_to_coop`, one `coop_to_client`, one `retroactive_receipt`, one draft) and checks that only the two the client was sent come back, carrying only `id, number, status, total, paidAmount, issuedAt, dueAt, paidAt`, with no direction, issuer, recipient or line items. Letting `talent_to_coop` through the WHERE fails it ([review/tracker.txt](review/tracker.txt)).
+2. **A rate increase waits on the Builder too.** Raising the client rate only helps the margin, and it is still an amendment the Builder accepts. That is deliberate, not a missed fast path. `builderTermChanges` and the `updateEngagement` header now say so, and the integration test that raises the rate is named for it: "changing only the client rate on running terms, even raising it, is an amendment the Builder accepts".
+3. **Fixed-price is written down as untested** in `docs/handoff-engagement-transparency.md`, under "Untested", so it outlives this PR. The handoff doc also records points 1 and 2.
+4. **Restacked onto the #369 review fix.** Terms that could not be read are their own case there. Under this PR's rule the figures are the project's, so that case still shows them, with a note that who the terms are with could not be read.
+
+- [review/suites.txt](review/suites.txt): integration 167/167 (the new tracker test included), unit 61/61, `npm run typecheck` clean (every guard), on a fresh database migrated with all 76 migrations.
+
 ### Not verified
 
-The panel and review screen were checked on hourly engagements only. Fixed-price engagements go through the same code with the `/hr` suffix dropped, and are covered by typecheck, not by a screenshot.
+Fixed-price engagements on the panel and review screen, recorded under "Untested" in `docs/handoff-engagement-transparency.md`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

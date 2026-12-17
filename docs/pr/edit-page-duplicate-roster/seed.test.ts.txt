@@ -1,0 +1,95 @@
+/**
+ * Seed for the duplicate-roster fix screenshots. Not a test: it uses the test
+ * harness only to call the real actions with a stubbed session, and it
+ * leaves everything in place. Writes the project ids to SHOTS_OUT.
+ */
+import assert from "node:assert/strict";
+import { before, mock, test } from "node:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { Pool } from "pg";
+
+const url = process.env.TEST_DATABASE_URL!;
+process.env.DATABASE_URL = url;
+const pool = new Pool({ connectionString: url });
+
+let actor: Record<string, unknown>;
+const admin = { id: "u_ada", isAdmin: true, firstName: "Ada", lastName: "Admin", membershipTier: "member" };
+const ozy = { id: "u_ozy", isAdmin: false, firstName: "Ozy", lastName: "Builder", membershipTier: "member" };
+const bea = { id: "u_bea", isAdmin: false, firstName: "Bea", lastName: "Other", membershipTier: "member" };
+let eng: typeof import("@/lib/engagement-actions");
+
+before(async () => {
+  mock.module("next/headers", {
+    namedExports: {
+      headers: async () => new Headers({ "x-forwarded-for": "203.0.113.7" }),
+      cookies: async () => ({ get: () => undefined, set: () => {}, delete: () => {} }),
+    },
+  });
+  mock.module("next/cache", { namedExports: { revalidatePath: () => {}, revalidateTag: () => {} } });
+  const realAuth = await import("@/lib/auth-stub");
+  mock.module("@/lib/auth-stub", {
+    namedExports: { ...realAuth, getCurrentUser: async () => actor, requireAdmin: async () => actor },
+  });
+  const realEmail = await import("@/lib/email");
+  mock.module("@/lib/email", { namedExports: { ...realEmail, sendTransactionalEmail: async () => ({ id: "x" }) } });
+  const realCrm = await import("@/lib/crm-stub");
+  let deals = 0;
+  mock.module("@/lib/crm-stub", {
+    namedExports: {
+      ...realCrm,
+      createHubspotEngagementDeal: async () => ({ dealId: `deal_${++deals}` }),
+      updateHubspotDealStage: async () => true,
+    },
+  });
+  eng = await import("@/lib/engagement-actions");
+  for (const u of [admin, ozy, bea]) {
+    await pool.query(
+      `INSERT INTO users (id, email, handle, first_name, last_name, is_admin) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [u.id, `${u.id}@shots.example`, u.id.slice(2), u.firstName, u.lastName, u.isAdmin],
+    );
+    await pool.query(
+      `INSERT INTO sessions (session_token, user_id, expires) VALUES ($1, $2, now() + interval '30 days')`,
+      [`tok_${u.id}`, u.id],
+    );
+  }
+});
+
+const form = (fields: Record<string, string | number | undefined>) => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined) f.set(k, String(v));
+  return f;
+};
+async function compose(title: string, client: string) {
+  actor = admin;
+  const res = await eng.composeEngagement(
+    null,
+    form({
+      title,
+      engagementScope: "Build and ship the work described in the brief.",
+      talentUserId: ozy.id,
+      industry: "creative-media",
+      engagementBasis: "hourly",
+      builderPayoutRate: 50,
+      engagementRate: "",
+      engagementCeilingHours: 40,
+      clientDisplayName: client,
+    }),
+  );
+  assert.equal(res.ok, true, JSON.stringify(res));
+  return (res as { projectId: string }).projectId;
+}
+
+test("seed", async () => {
+  // Terms that name nobody, on a roster of two: the edit page must offer
+  // the attribution panel, which is what the duplicated block feeds.
+  const projectId = await compose("Launch site", "Northwind");
+  await pool.query(`UPDATE projects SET assigned_member_ids = $2::jsonb WHERE id = $1`, [
+    projectId,
+    JSON.stringify([ozy.id, bea.id]),
+  ]);
+  await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [projectId]);
+  writeFileSync(process.env.SHOTS_OUT!, JSON.stringify({ projectId }));
+  await pool.end();
+  const { pool: appPool } = (await import("@/db/client")) as unknown as { pool?: { end: () => Promise<void> } };
+  await appPool?.end?.();
+});

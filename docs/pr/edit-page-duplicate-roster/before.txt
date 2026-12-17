@@ -1,0 +1,44 @@
+main at e54ed2e (the squash of #370; same tree as its merge commit 574ce04, 25afb53).
+
+1. CI on main, run 50148479286, job typecheck:
+
+src/app/(app)/admin/engagements/[id]/edit/page.tsx(73,9): error TS2451: Cannot redeclare block-scoped variable 'unattributed'.
+src/app/(app)/admin/engagements/[id]/edit/page.tsx(74,9): error TS2451: Cannot redeclare block-scoped variable 'roster'.
+src/app/(app)/admin/engagements/[id]/edit/page.tsx(88,9): error TS2451: Cannot redeclare block-scoped variable 'unattributed'.
+src/app/(app)/admin/engagements/[id]/edit/page.tsx(89,9): error TS2451: Cannot redeclare block-scoped variable 'roster'.
+
+build-and-push needs [typecheck, integration] (.github/workflows/ci.yml:155), so it was skipped.
+Last main commit that built and pushed an image: d8cd37f (#369).
+
+2. Where the second copy came from: `git show --cc 574ce04` (Merge branch 'main' into
+fix/engagement-figures-visible). The edit page is the only file with a hand resolution, and it
+keeps both sides' copy of the block:
+
+ -  const shown = pending ? termsOfRow(pending) : termsOfProject(project);
+ +  const shown = pending ? termsOfRow(pending, project.engagementRate) : termsOfProject(project);
+ +
+ +  // Terms that name nobody are locked until an admin says who they were
+ +  // offered to (attributeEngagementTerms). Only people on the
+ +  // engagement now are offered: nobody else could decide them.
+ +  const unattributed = pending && !pending.talentUserId ? pending : null;
+ ++  const roster = unattributed
+ ...
+ +   // Terms that name nobody are locked until an admin says who they were
+ +   // offered to (attributeEngagementTerms). Only people on the
+ +   // engagement now are offered: nobody else could decide them.
+ +   const unattributed = pending && !pending.talentUserId ? pending : null;
+     const roster = unattributed
+
+3. Local `next dev` on main, against the seeded database, signed in as the seeded admin:
+
+GET /admin/engagements/<id>/edit -> 500
+ ⨯ ./src/app/(app)/admin/engagements/[id]/edit/page.tsx
+Module parse failed: Identifier 'unattributed' has already been declared (54:10)
+|     // offered to (attributeEngagementTerms). Only people on the
+|     // engagement now are offered: nobody else could decide them.
+>     const unattributed = pending && !pending.talentUserId ? pending : null;
+|     const roster = unattributed ? (await Promise.all((project.assignedMemberIds ?? []).map(async (memberId)=>{
+|         const member = await getUserById(memberId);
+
+While that build error stood, the dev server also answered GET / with 500. That is dev-server
+behaviour; in CI the same file stops `tsc`, which is what keeps the image from being built.

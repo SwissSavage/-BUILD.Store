@@ -34,3 +34,7 @@ integration run 2 exit 0
 ℹ pass 181
 ℹ fail 0
 integration run 3 exit 0
+
+Rebased onto main 2d43159 (after #385), 2026-12-18, Postgres 14.21 local, fresh database, 76 migrations:
+  integration run 1: tests 182, pass 182, fail 0
+  integration run 2: tests 182, pass 182, fail 0

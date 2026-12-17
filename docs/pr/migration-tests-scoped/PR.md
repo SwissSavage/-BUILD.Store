@@ -2,7 +2,7 @@
 
 `main`'s integration run failed once on "the migration gives an existing engagement version 1 of its terms, once" (`tests/integration/engagement-terms.test.ts`), with `engagement_terms_project_id_fkey` ([ci-main-log.txt](ci-main-log.txt)). The same tree passed integration on #370, so it is intermittent. This PR removes the cause, in that test and in the two others built the same way.
 
-**Stacked on #382**, which makes `main` build again. Its one commit (`3e5140c`) is the first commit here. Merge #382 first; this PR then shows only its own change.
+**Follows #382**, which made `main` build again and is merged (`e3fb79b`). This branch is rebased onto current `main` (`2d43159`, after #385) and carries only its own change.
 
 ### The cause
 
@@ -33,11 +33,13 @@ No application code changes. No migration changes.
 
 ### Screenshots
 
-**Before.** `main` at `e54ed2e`: integration red, and `build-and-push` skipped. The test name and error are in the job log, which GitHub shows only when signed in: [ci-main-log.txt](ci-main-log.txt). The typecheck errors are the ones #382 fixes.
+**CI, before and after.** The failing test's name and error are in the job log, which GitHub shows only when signed in: [ci-main-log.txt](ci-main-log.txt). The typecheck errors on `main` are the ones #382 fixed.
 
-| `main` `e54ed2e`: integration failed | #370 at `574ce04`, the same tree: integration passed |
+| Before: `main` `e54ed2e`, integration failed, `build-and-push` skipped | After: this branch `960a402`, typecheck and integration passed |
 |---|---|
-| ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/migration-tests-scoped/docs/pr/migration-tests-scoped/ci-main.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/migration-tests-scoped/docs/pr/migration-tests-scoped/ci-370-same-tree.png) |
+| ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/migration-tests-scoped/docs/pr/migration-tests-scoped/ci-main.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/migration-tests-scoped/docs/pr/migration-tests-scoped/ci-branch.png) |
+
+The same tree as `main` passed integration on #370 (`574ce04`), which is what makes it intermittent: [ci-370-same-tree.png](https://github.com/SwissSavage/-BUILD.Store/raw/fix/migration-tests-scoped/docs/pr/migration-tests-scoped/ci-370-same-tree.png).
 
 **Before and after, under load.** CI hits the race only some of the time, so [stress.ts.txt](stress.ts.txt) makes it happen often enough to measure:
 - Test 48's backfill runs 200 times.

@@ -1,0 +1,71 @@
+=== mutation: pre
+The early refusal narrowed back to released/reclaimed. The claim, still before the debits, keeps the money in the reserve, but the release gets far enough to snapshot a composite.
+-  if (project.bonusDecision !== null && project.bonusDecision !== "pending") {
++  if (project.bonusDecision === "released" || project.bonusDecision === "reclaimed") {
+--- result
+✖ a contract whose bonus was decided on the settle page gets nothing from the graduated release (rated) (214.173959ms)
+✖ a contract whose bonus was decided on the settle page gets nothing from the graduated release (unrated) (27.527625ms)
+✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing (26.741166ms)
+ℹ pass 1
+ℹ fail 2
+✖ failing tests:
+✖ a contract whose bonus was decided on the settle page gets nothing from the graduated release (rated) (214.173959ms)
+  AssertionError [ERR_ASSERTION]: decision, splits, composites, recovery pool and reserve all untouched
+    actual: { bonus_decision: 'reconciled', splits: 4, composites: 1, recovery: '7.06', reserve: '800.00' },
+✖ a contract whose bonus was decided on the settle page gets nothing from the graduated release (unrated) (27.527625ms)
+  AssertionError [ERR_ASSERTION]: decision, splits, composites, recovery pool and reserve all untouched
+    actual: { bonus_decision: 'reconciled', splits: 4, composites: 1, recovery: '7.06', reserve: '800.00' },
+
+=== mutation: claim
+The guarded claim moved back to after the cascade, where it was. The widened early refusal still catches the sequential case; the stale read pays.
+-  const bonusDecidedAt = new Date().toISOString();
+-  const released = await db
+-    .update(projectsTable)
+-    .set({
+-      bonusDecision: "released",
+-      bonusDecidedAt,
+-      updatedAt: bonusDecidedAt,
+-    })
+-    .where(
+-      and(
+-        eq(projectsTable.id, projectId),
+-        or(
+-          isNull(projectsTable.bonusDecision),
+-          eq(projectsTable.bonusDecision, "pending"),
+-        ),
+-      ),
+-    )
+-    .returning({ id: projectsTable.id });
+-  if (released.length === 0) {
+-    throw new Error(
+-      "Bonus decision was already recorded for this contract by another request.",
+-    );
+-  }
+-  project.bonusDecision = "released";
+-  project.bonusDecidedAt = bonusDecidedAt;
++  const bonusDecidedAt = new Date().toISOString();
++  const released = await db
++    .update(projectsTable)
++    .set({
++      bonusDecision: "released",
++      bonusDecidedAt,
++      updatedAt: bonusDecidedAt,
++    })
++    .where(
++      and(
++        eq(projectsTable.id, projectId),
++        or(
++          isNull(projectsTable.bonusDecision),
++          eq(projectsTable.bonusDecision, "pending"),
++        ),
+--- result
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (rated) (165.520625ms)
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (unrated) (24.913709ms)
+✖ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing (30.962458ms)
+ℹ pass 2
+ℹ fail 1
+✖ failing tests:
+✖ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing (30.962458ms)
+  AssertionError [ERR_ASSERTION]: the losing request writes no reserve debit
+    actual: [ { debit_reason: 'bonus_release', amount: '-800.00' } ],
+

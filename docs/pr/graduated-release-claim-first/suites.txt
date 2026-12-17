@@ -1,0 +1,34 @@
+Full suites on this branch after the rebase onto main (HEAD 6c29068, parent 83c1818).
+TEST_DATABASE_URL = fm_ev_f4_suites: a database created empty for this run and migrated with scripts/migrate.mjs (local throwaway Postgres on port 54378).
+
+migrate (fresh database fm_ev_f4_suites)
+[migrate] done - applied=75, recorded-as-prior=0, skipped=0, total=75
+
+npm run test:integration
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (rated) (34.189084ms)
+✔ a contract whose bonus was decided on the settle page gets nothing from the graduated release (unrated) (32.464917ms)
+✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing (35.442916ms)
+...
+ℹ tests 145
+ℹ suites 0
+ℹ pass 145
+ℹ fail 0
+exit 0
+
+npm test
+ℹ tests 55
+ℹ suites 0
+ℹ pass 55
+ℹ fail 0
+exit 0
+
+npm run typecheck
+✓ use-server exports clean (598 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (264 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+exit 0

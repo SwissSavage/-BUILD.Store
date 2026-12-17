@@ -21,14 +21,14 @@ import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 export const metadata = {
   title: "Data Use Policy · $BUILD.Store",
   description:
-    "How Future Modern Builderberg LLC collects, aggregates, and uses Member-Partner engagement data, with worker-side covenants.",
+    "How Future Modern collects, aggregates, and uses Member-Partner engagement data, with worker-side covenants.",
 };
 
 export default function DataUsePolicyPage() {
   return (
     <div className="mx-auto max-w-3xl px-6 py-16">
       <div className="text-xs uppercase tracking-wider text-brand-magentaText">
-        Future Modern Builderberg LLC
+        Future Modern
       </div>
       <h1 className="mt-2 font-display text-4xl font-semibold md:text-5xl">
         Data Use Policy

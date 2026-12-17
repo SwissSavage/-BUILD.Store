@@ -46,7 +46,7 @@ export const metadata: Metadata = {
   description:
     "A member-owned cooperative of Fortune 500-level STEM, Creative Media, and Professional Services talent. Built Web3-native. A Future Modern cooperative.",
   applicationName: "$BUILD.Store",
-  authors: [{ name: "Future Modern Builderberg LLC" }],
+  authors: [{ name: "Future Modern" }],
   keywords: [
     "talent cooperative",
     "creative cooperative",
@@ -136,10 +136,14 @@ export default function RootLayout({
       {
         "@type": "Organization",
         "@id": `${SITE_URL}#organization`,
-        name: "Future Modern Builderberg LLC",
-        alternateName: ["Future Modern", "$BUILD.Store", "FM"],
-        legalName: "Future Modern Builderberg LLC",
+        name: "$BUILD.Store",
         url: SITE_URL,
+        parentOrganization: {
+          "@type": "Organization",
+          "@id": "https://afuturemodern.com/#organization",
+          name: "Future Modern",
+          url: "https://afuturemodern.com/",
+        },
         logo: {
           "@type": "ImageObject",
           "@id": `${SITE_URL}#wordmark`,
@@ -178,7 +182,7 @@ export default function RootLayout({
           "@id": `${SITE_URL}#founder`,
           name: "Jamar McCarthy",
           jobTitle: "Founder",
-          worksFor: { "@id": `${SITE_URL}#organization` },
+          worksFor: { "@id": "https://afuturemodern.com/#organization" },
           memberOf: {
             "@type": "Organization",
             name: "Working America (AFL-CIO)",
@@ -220,7 +224,6 @@ export default function RootLayout({
         publishingPrinciples: `${SITE_URL}/policies/covenant`,
         ethicsPolicy: `${SITE_URL}/policies/covenant`,
         sameAs: [
-          "https://paragraph.com/@future-modern",
           "https://github.com/SwissSavage/-BUILD.Store",
         ],
       },
@@ -229,7 +232,6 @@ export default function RootLayout({
         "@id": `${SITE_URL}#website`,
         url: SITE_URL,
         name: "$BUILD.Store",
-        alternateName: "Future Modern",
         description:
           "Cooperative talent platform for STEM, Creative Media, and Professional Services. Built on the Venture Labor operating model.",
         publisher: { "@id": `${SITE_URL}#organization` },

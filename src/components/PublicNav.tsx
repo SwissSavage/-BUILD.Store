@@ -44,6 +44,7 @@ export function PublicNav() {
         {/* Desktop nav — horizontal row of links. Hidden on mobile so
             the row doesn't wrap into a wall of text. */}
         <nav className="hidden items-center gap-4 text-sm md:flex">
+          <a href="https://afuturemodern.com" className={navLink}>Future Modern</a>
           <Link href="/about" className={navLink}>
             About
           </Link>

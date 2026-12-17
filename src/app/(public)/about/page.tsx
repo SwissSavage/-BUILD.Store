@@ -1001,20 +1001,14 @@ function CTA() {
             Ready to be part of it?
           </h2>
           <p className="mt-5 text-lg leading-relaxed text-ink-muted">
-            Apply to join or build a team, learn about membership, or talk
-            with us to find out more.
+            Apply to join or build a team, or talk with us to find out more.
           </p>
         </div>
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <div className="mt-10 grid gap-4 md:grid-cols-2">
           <div className="flex h-full flex-col items-start rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6 transition-transform duration-200 motion-safe:hover:-translate-y-1">
             <p className="font-display text-xl font-semibold">Join or build a team</p>
             <p className="mt-2 flex-1 leading-relaxed text-ink-muted">Apply to contribute your skills or find the right team for your project.</p>
             <ButtonLink href="/signup" variant="primary" size="large" className="mt-6">Apply to join</ButtonLink>
-          </div>
-          <div className="flex h-full flex-col items-start rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6 transition-transform duration-200 motion-safe:hover:-translate-y-1">
-            <p className="font-display text-xl font-semibold">Explore membership</p>
-            <p className="mt-2 flex-1 leading-relaxed text-ink-muted">Learn about the different membership tiers.</p>
-            <ButtonLink href="/membership" variant="secondary" size="large" className="mt-6">See membership tiers</ButtonLink>
           </div>
           <div className="flex h-full flex-col items-start rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6 transition-transform duration-200 motion-safe:hover:-translate-y-1">
             <p className="font-display text-xl font-semibold">Talk with us</p>

@@ -101,6 +101,7 @@ export const MOBILE_ACCOUNT_LINKS: readonly MenuLink[] = [
 
 /** Mobile menu, signed out. */
 export const MOBILE_PUBLIC_LINKS: readonly MenuLink[] = [
+  { href: "https://afuturemodern.com", label: "Future Modern" },
   { href: "/about", label: "About" },
   { href: "/store", label: "Store" },
   { href: "/jobs", label: "Jobs" },

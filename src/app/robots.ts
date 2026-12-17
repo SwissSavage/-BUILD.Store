@@ -40,6 +40,7 @@ const DISALLOW_BLOCK = [
   "/activity",
   "/calendar",
   "/dashboard",
+  "/membership",
   "/notifications",
   "/walkthrough",
   "/locker",

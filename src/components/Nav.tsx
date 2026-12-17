@@ -165,6 +165,7 @@ export async function Nav() {
             </>
           ) : (
             <>
+              <a href="https://afuturemodern.com" className={navLink}>Future Modern</a>
               <Link href="/about" className={navLink}>About</Link>
               <StoreDropdown />
               <JobsDropdown />

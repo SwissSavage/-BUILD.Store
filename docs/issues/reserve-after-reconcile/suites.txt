@@ -1,0 +1,27 @@
+Full suites on this branch (f38f7f2 + the new test), fresh database, 75 migrations applied.
+
+== npm run test:integration ==
+ℹ fail 2
+ℹ pass 163
+ℹ skipped 0
+ℹ tests 165
+ℹ todo 0
+✖ after the settle page reconciles, a client rebate of the margin it already paid is refused (1306.032333ms)
+✖ after the settle page reconciles, the reserve no longer holds the margin it paid and parked (5390.984083ms)
+✖ failing tests:
+The 2 failures are the new file, failing on purpose. Every other integration test passes.
+
+== npm test ==
+ℹ tests 58
+ℹ pass 58
+ℹ fail 0
+
+== npm run typecheck (exit 0) ==
+✓ use-server exports clean (600 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (268 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)

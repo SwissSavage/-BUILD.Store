@@ -1,0 +1,56 @@
+Local reproduction, through the running app (next dev on localhost:3112, local Postgres), main at f38f7f2.
+
+Seeded with the real server actions (composeEngagement, decideEngagementTerms, markExternalInvoicePaid,
+setPmEngagementRating) from a temporary node:test file, deleted afterwards. The client invoice and the
+issued timesheet were inserted directly, as tests/integration/settlement-money-path.test.ts does.
+bonus_decision was then set to 'pending' by SQL: composeEngagement leaves it NULL and the settle page
+renders the Reconcile button only for 'pending' (settle/page.tsx:1085).
+
+Then, in the browser, as the admin:
+  1. /admin/contracts/<id>/settle, pressed "Reconcile: pay $400 earned, hold $477.65".
+  2. /admin/reserve, opened "Issue client rebate", entered 800.00 and a rationale, pressed "Issue rebate".
+
+== Database after step 1 (reconcile), transcribed from psql output taken at that point; the sections below are raw psql ==
+projects: bonus_decision=reconciled, bonus_earned_amount=400.00, bonus_uncommitted_amount=477.65
+revenue_splits (source_kind=bonus_release, gross 400.00):
+  contributor  Ozy B.      340.00
+  admin        Ada A.       48.00
+  reserve      treasury      6.00
+  reserve      liquidity     6.00
+engagement_recovery_pools: balance_usd=477.65, status=open
+reserve_pool_ledger: credit invoice_collection +800.00   (balance 800.00, nothing debited)
+
+== Database after step 2 (rebate) ==
+ direction |   credit_reason    | debit_reason  | recipient_id | amount  
+-----------+--------------------+---------------+--------------+---------
+ credit    | invoice_collection |               |              |  800.00
+ debit     |                    | client_rebate | client       | -800.00
+(2 rows)
+
+ reserve_balance 
+-----------------
+            0.00
+(1 row)
+
+  source_kind  | gross  
+---------------+--------
+ bonus_release | 400.00
+(1 row)
+
+ recovery_pool 
+---------------
+        477.65
+(1 row)
+
+             action              |                                                                                                                             after                                                                                                                              
+---------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ reserve.credited                | {"amount": "800.00", "reason": "invoice_collection"}
+ contract.revenue_split_recorded | {"gross": "400.00", "sourceId": "prj_31619f96-f352-4b14-b38a-955e3c9841eb", "treasury": "6.00", "adminPool": "48.00", "adminCount": 1, "sourceKind": "bonus_release", "liquidityPool": "6.00", "contributorPool": "340.00", "contributorCount": 1}
+ contract.bonus_reconciled       | {"billedHours": 40, "bonusDecision": "reconciled", "bonusDecidedAt": "2026-12-17T17:28:09.649Z", "bonusMarginTotal": "800.00", "bonusEarnedAmount": "400.00", "talentBonusAmount": "20.00", "bonusBlendHalfSteps": "6.00", "bonusUncommittedAmount": "477.65"}
+ reserve.rebate_issued           | {"amount": "800.00", "rationale": "Client asked for a concession on the launch site.", "multiplierNote": ""}
+(4 rows)
+
+== Reverse order (rebate first, then reconcile), scratch node:test run on the test database ==
+RESULT {"margin":"800.00","reconcileError":"none","decision":"reconciled","paid":40000,"recovery":47765,"reserve":0,"rebated":80000}
+✔ scratch: rebate first, then reconcile (3950.522166ms)
+(cents) The rebate took the whole 800.00 out of the reserve, then the reconcile still paid 400.00 in splits and parked 477.65.

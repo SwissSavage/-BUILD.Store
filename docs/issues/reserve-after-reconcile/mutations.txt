@@ -39,7 +39,6 @@ index 01d2018..a98edde 100644
 ℹ fail 0
 
 == Mutation A: scratch patch debits only the earned part, leaves the unearned part in the reserve
-1
   AssertionError [ERR_ASSERTION]: margin 800.00: paid 400.00 and parked 477.65 in the recovery pool, yet the reserve still holds 400.00
 ℹ fail 1
 ℹ pass 1
@@ -48,15 +47,12 @@ index 01d2018..a98edde 100644
 ✖ failing tests:
 
 == Mutation B: no reserve debit at all; issueClientRebate instead refuses any contract with a recorded bonus decision
-Updated 1 path from the index
-1
   AssertionError [ERR_ASSERTION]: margin 800.00: paid 400.00 and parked 477.65 in the recovery pool, yet the reserve still holds 800.00
 ℹ fail 1
 ℹ pass 1
 ✔ after the settle page reconciles, a client rebate of the margin it already paid is refused (393.594583ms)
 ✖ after the settle page reconciles, the reserve no longer holds the margin it paid and parked (1700.431917ms)
 ✖ failing tests:
-Updated 1 path from the index
 
 == Restored
 ?? tests/integration/reserve-after-reconcile.test.ts

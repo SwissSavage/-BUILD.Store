@@ -28,7 +28,7 @@ On a composed engagement, step 4 needs `bonus_decision = 'pending'` before the s
 | Step | Screen |
 | --- | --- |
 | Settle page before reconcile: $400 earned, $477.65 uncommitted | ![](01-settle-before-reconcile.png) |
-| Settle page after reconcile: the $400 bonus_release splits ($340 / $48 / $6 / $6) | ![](02-settle-after-reconcile.png) |
+| Settle page after reconcile: the $400 bonus_release splits ($340 / $48 / $6 / $6). The "SETTLED" banner on it is a separate oddity, under "Also seen" | ![](02-settle-after-reconcile.png) |
 | Reserve page after reconcile: balance $800.00, status RECONCILED, only the payment credit on the ledger | ![](03-reserve-after-reconcile.png) |
 | Rebate form offering the margin: "Amount (max $800.00)", filled with 800.00 | ![](04-rebate-form-offering-margin.png) |
 | Reserve ledger after the rebate was accepted: "Client rebate -$800.00", balance $0.00 | ![](05-reserve-ledger-after-rebate.png) |
@@ -90,7 +90,7 @@ There are two ledgers for one margin, and the settle page path only writes to on
 
 This is what has to be true after a fix, not how to build it:
 
-1. **One place per dollar.** After the settle page reconciles, the reserve must not still read as holding margin that was paid or parked. Every dollar of the margin is either paid, parked in the recovery pool, or still held, and only one of those (test 1).
+1. **One place per dollar.** After the settle page reconciles, the reserve must not still read as holding margin that was paid or parked. Every dollar of the margin is either paid, parked in the recovery pool, or still held, and only one of those (test 1). The reserve balance is the sum of an append-only ledger (`src/lib/readers/reserve-pool.ts`), so the ledger itself has to show the money leaving; test 1 checks the ledger sum, not a computed view of it.
 2. **A rebate cannot pay margin already paid.** After a reconcile, the action must refuse a rebate of the margin (test 2). The form must not offer it either. Per CLAUDE.md, the control and its guard should be one rule called twice, so the screen and the action cannot disagree.
 3. **Both orders.** A rebate taken before the reconcile must not leave the reconcile free to pay the same margin again. What the right outcome is here needs a decision: refuse the reconcile, or reduce what it pays. Nothing here assumes one.
 4. **Stay inside the settled decisions** (`docs/decisions-money-and-reviews.md`):

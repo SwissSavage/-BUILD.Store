@@ -1,0 +1,15 @@
+== Suites on b87a1cf, fresh database
+[migrate] done — applied=76, recorded-as-prior=0, skipped=0, total=76
+-- npm run typecheck
+exit 0
+✓ src/lib server actions gated (269 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+-- npm test
+ℹ tests 59
+ℹ pass 59
+ℹ fail 0
+-- npm run test:integration
+ℹ fail 0
+ℹ pass 163
+ℹ tests 163

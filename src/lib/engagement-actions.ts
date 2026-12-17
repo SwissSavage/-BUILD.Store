@@ -631,9 +631,9 @@ export async function decideEngagementTerms(
       .update(engagementTerms)
       .set({
         status: decision === "accept" ? "accepted" : "declined",
-        // A row from before 0068 reaches here only by the one-person
-        // roster rule, so it is recorded as addressed to them from now.
-        talentUserId: pending.talentUserId ?? user.id,
+        // termsDecisionRefusal let only the Builder the row names get
+        // here, so it already says who it was for.
+        talentUserId: pending.talentUserId,
         decidedAt: now,
         decidedByUserId: user.id,
         declineReason: decision === "decline" ? reason.slice(0, 2000) : null,
@@ -1093,7 +1093,114 @@ export type UpdateEngagementResult =
  * drizzle/0068) and the roster cannot say either.
  */
 const UNADDRESSED_TERMS_EDIT =
-  "Not saved. These terms do not name the Builder they are for, and this engagement does not have exactly one Builder on it, so the change would reach nobody. Leave only that Builder on the engagement and save again, or compose new terms for the Builder you mean.";
+  "Not saved. These terms do not name the Builder they are for, so the change would reach nobody. Say who they were offered to (Who these terms are for, above the form) and save again, or compose new terms for the Builder you mean.";
+
+export type AttributeEngagementTermsResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string };
+
+/**
+ * Say which Builder terms that name nobody were offered to.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-15)
+ *
+ * A row from before drizzle/0068 that the record could not attribute
+ * (drizzle/0070) is locked: nobody may decide it and updateEngagement
+ * will not write a version after it. The way out used to be the
+ * roster: leave one Builder on the engagement and they became the
+ * addressee. Bayu's review of PR 365 showed that a roster can change
+ * underneath that rule, so a replacement inherited an offer made to
+ * the person they replaced.
+ *
+ * So the way out is an admin saying so, on the record. Only a row that
+ * still names nobody, only while it is pending, only to somebody on the
+ * engagement now (anybody else could not decide it anyway), and with a
+ * reason, which goes on the audit log with who was chosen. The guarded
+ * update means a second click, or a row the migration already filled,
+ * changes nothing.
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function attributeEngagementTerms(
+  _prev: AttributeEngagementTermsResult | null,
+  formData: FormData,
+): Promise<AttributeEngagementTermsResult> {
+  const admin = await requireAdmin();
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const termsId = String(formData.get("termsId") ?? "").trim();
+  const talentUserId = String(formData.get("talentUserId") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+
+  if (!talentUserId) return { ok: false, error: "Pick the Builder these terms were offered to." };
+  if (reason.length < 10) {
+    return {
+      ok: false,
+      error: "Say how you know, in a line: who you checked with, or where it is written down. It goes on the record.",
+    };
+  }
+
+  const outcome = await db.transaction(async (tx) => {
+    const [project] = await tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .for("update");
+    if (!project) return { error: "That engagement no longer exists." };
+    const assigned = (project.assignedMemberIds ?? []) as string[];
+    if (!assigned.includes(talentUserId)) {
+      return {
+        error:
+          "That person is not on this engagement, so they could not decide these terms anyway. If the offer was theirs and they have left, compose new terms for whoever is doing the work.",
+      };
+    }
+    const [row] = await tx
+      .update(engagementTerms)
+      .set({ talentUserId })
+      .where(
+        and(
+          eq(engagementTerms.id, termsId),
+          eq(engagementTerms.projectId, projectId),
+          eq(engagementTerms.status, "pending"),
+          isNull(engagementTerms.talentUserId),
+        ),
+      )
+      .returning({ version: engagementTerms.version });
+    if (!row) {
+      return {
+        error: "These terms already name a Builder, or they are no longer waiting. Reload to see where they stand.",
+      };
+    }
+    return { version: row.version, title: project.title };
+  });
+  if ("error" in outcome) return { ok: false, error: outcome.error ?? "Not saved." };
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "contract.terms_attributed",
+    resourceKind: "project",
+    resourceId: projectId,
+    before: { termsId, termsVersion: outcome.version, talentUserId: null },
+    after: { termsId, termsVersion: outcome.version, talentUserId, attributedBy: "admin" },
+    reason: reason.slice(0, 500),
+  });
+
+  const talent = await getUserById(talentUserId);
+  await notify({
+    userId: talentUserId,
+    kind: "engagement_terms_review",
+    title: `Terms waiting on you: ${outcome.title}`,
+    body: "An admin confirmed these terms are yours to accept or decline. Have a look.",
+    href: `/projects/${projectId}/review`,
+  });
+
+  revalidateEngagement(projectId);
+  revalidatePath(`/admin/engagements/${projectId}/edit`);
+  return {
+    ok: true,
+    message: `Recorded. These terms are now addressed to ${talent ? publicName(talent) : "that Builder"}, and they have been told.`,
+  };
+}
 
 /**
  * Change an engagement after it has been sent.
@@ -1293,20 +1400,17 @@ export async function updateEngagement(
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId));
     // Every version of the terms is addressed to the same Builder as
-    // the one before it, never to whoever else is on the roster now. A
-    // row from before drizzle/0068 may name nobody; then the same rule
-    // the decision uses applies (termsAddressee): a roster of exactly
-    // one is that person, and the new version records them.
+    // the one before it, never to whoever is on the roster now. A row
+    // from before drizzle/0068 that the record could not attribute
+    // names nobody, and the roster does not get to guess
+    // (termsAddressee): an admin says who it was for first.
     const [latest] = await tx
       .select({ talentUserId: engagementTerms.talentUserId })
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId))
       .orderBy(desc(engagementTerms.version))
       .limit(1);
-    const talentUserId = termsAddressee(
-      latest ?? { talentUserId: null },
-      (locked.assignedMemberIds ?? []) as string[],
-    );
+    const talentUserId = termsAddressee(latest ?? { talentUserId: null });
     // A new version that names nobody could be accepted by nobody, and
     // the notice below would go to nobody, so the change would sit
     // unseen. Refused before anything is written, with what to do.

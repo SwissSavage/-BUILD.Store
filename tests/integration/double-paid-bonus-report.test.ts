@@ -224,6 +224,11 @@ async function runReport() {
     const r = await report.build(c);
     await c.query("ROLLBACK");
     return r;
+  } catch (err) {
+    // Hand the connection back clean, so a failure here is reported
+    // as itself and not as an aborted transaction in the next test.
+    await c.query("ROLLBACK").catch(() => {});
+    throw err;
   } finally {
     c.release();
   }

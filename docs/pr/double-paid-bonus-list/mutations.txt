@@ -1,0 +1,50 @@
+# Mutations: each rule in scripts/double-paid-bonus-report.ts broken on purpose, one at a time,
+# the integration test file run against it on fm_test, then the script restored (git diff empty after each batch).
+# Runner: a python script outside the repo that string-replaces one line, runs
+#   node --import tsx --experimental-test-module-mocks --test tests/integration/double-paid-bonus-report.test.ts
+# and records the exit code. Unchanged script: 3/3 pass.
+#
+# Run 1 used the test as first committed (cafadf4). M2, M12 and M14 were rerun (run 2) after two fixes:
+#  - M2 first replaced the EXISTS clause but left its parameter, so Postgres refused the query; that is not the rule
+#    being tested. Rerun with the parameter kept, so only the rule changes.
+#  - M12 failed two tests in run 1 because the test's runReport did not roll back on error and handed an aborted
+#    connection to the next test. runReport now rolls back on error (committed with this evidence); rerun fails one.
+#  - M14 first replaced the very line another assertion looks for, so it was caught by the wrong assertion.
+#    Rerun with the em-dash added elsewhere; caught by the em-dash assertion.
+# M12's failure line printed blank: the runner keeps the first line matching 'AssertionError' or 'Error:', and none
+# did. The test that failed and its message were not captured. The same write run through main() is refused by
+# Postgres with "cannot execute UPDATE in a read-only transaction" (readonly.txt).
+
+M1. list any bonus_decision, not only reconciled: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M2. list reconciled contracts with no named debit: CAUGHT (pass 2, fail 1) (run 2)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M3. drop bonus_release from the named reasons: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M4. drop peer_coverage from the named reasons: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M5. drop recovery_pool from the named reasons: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M6. add client_rebate to the named reasons: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M7. read the contract_settlement splits instead of bonus_release: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+M8. count only the contributor split as what the reconcile paid: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+M9. never say Cannot compute yet (report $0.00 instead): CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+M10. swap before/after the decision: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+M11. drop the read-only guard in build(): CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: Missing expected rejection: no transaction
+M12. write inside build(): CAUGHT (pass 2, fail 1) (run 2)
+    first failure: 
+M13. frame a listed contract as owed: CAUGHT (pass 2, fail 1)
+    first failure: AssertionError [ERR_ASSERTION]: a list to read; nothing frames it as owed
+M14. an em-dash in the rendered copy: CAUGHT (pass 2, fail 1) (run 2)
+    first failure: AssertionError [ERR_ASSERTION]: no em-dashes in copy SwissSavage reads
+
+14 of 14 caught.
+
+Not a test mutation: dropping READ ONLY from main(). The tests never call main(). By hand (readonly.txt) the
+script then exits 1 with the build() refusal, so it fails closed at run time rather than silently writing.

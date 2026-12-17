@@ -1,0 +1,83 @@
+$ DATABASE_URL=postgresql://postgres@localhost:54381/fm_seed npm run report:double-paid-bonus
+
+> build-store-unified@0.1.0-sandbox report:double-paid-bonus
+> tsx scripts/double-paid-bonus-report.ts
+
+# Contracts reconciled on the settle page that also have reserve payout debits
+
+Generated 2026-12-17T17:36:28.551Z. Read-only: nothing was written.
+
+The shape: bonus_decision = 'reconciled' and at least one bonus_release, peer_coverage or recovery_pool entry in reserve_pool_ledger. The settle page pays the margin through bonus_release revenue splits; those debits pay it out of the reserve. This is a list to read. Nothing below has been corrected.
+
+Checked: 3 contract(s) with bonus_decision = 'reconciled', 4 contract(s) with any of those debits.
+
+## Listed (2)
+
+### Harbor Lane rebrand
+
+- Contract: `prj_2ab8fef9-b5df-4502-9a44-c851b82991b6`
+- Assigned: Ozy B.
+- Decision: reconciled, decided 2026-12-17T17:23:05.972Z
+- Reconcile record: earned $800.00, uncommitted $7.06, blend 4.00 stars
+
+Settle page reconcile, bonus_release revenue splits:
+
+| Recipient | Pool | Amount | Payout status | Decided |
+|---|---|---|---|---|
+| Rae K. | admin | $96.00 | awaiting_manual | 2026-12-17T17:23:06.082Z |
+| Ozy B. | contributor | $680.00 | awaiting_manual | 2026-12-17T17:23:06.082Z |
+| Liquidity pool | reserve | $12.00 | allocated | not recorded |
+| Treasury | reserve | $12.00 | allocated | not recorded |
+
+Splits total $800.00, of which $680.00 to the contributor pool.
+Recovery pool: balance $7.06, drawn $0.00, open. The reconcile's uncommitted figure and any recovery_pool routing below both credit this one balance.
+
+Reserve debits:
+
+| Reason | Ledger amount | Recipient | Created | Against the decision |
+|---|---|---|---|---|
+| bonus_release | -$800.00 | Ozy B. | 2026-12-17T17:23:06.585Z | after the decision |
+
+Out of the reserve: bonus_release $800.00, peer_coverage $0.00, recovery_pool $0.00, together $800.00. Reserve balance now $0.00.
+
+### Old Mill booking site
+
+- Contract: `prj_47aae2b9-fd30-4e99-a2e0-271fa702a233`
+- Assigned: Ozy B.
+- Decision: reconciled, decided 2026-12-17T17:23:12.613Z
+- Reconcile record: earned $800.00, uncommitted $7.06, blend 4.00 stars
+
+Settle page reconcile, bonus_release revenue splits:
+
+| Recipient | Pool | Amount | Payout status | Decided |
+|---|---|---|---|---|
+| Rae K. | admin | $96.00 | awaiting_manual | 2026-12-17T17:23:12.618Z |
+| Ozy B. | contributor | $680.00 | awaiting_manual | 2026-12-17T17:23:12.618Z |
+| Liquidity pool | reserve | $12.00 | allocated | not recorded |
+| Treasury | reserve | $12.00 | allocated | not recorded |
+
+Splits total $800.00, of which $680.00 to the contributor pool.
+Recovery pool: balance $7.06, drawn $0.00, open. The reconcile's uncommitted figure and any recovery_pool routing below both credit this one balance.
+
+Reserve debits:
+
+| Reason | Ledger amount | Recipient | Created | Against the decision |
+|---|---|---|---|---|
+| bonus_release | -$600.00 | Ozy B. | 2026-12-17T17:23:11.448Z | before the decision |
+| peer_coverage | -$200.00 | Mara Q. | 2026-12-17T17:23:11.646Z | before the decision |
+
+Out of the reserve: bonus_release $600.00, peer_coverage $200.00, recovery_pool $0.00, together $800.00. Reserve balance now $0.00.
+
+## Totals across the 2 listed
+
+- Settle page reconcile, bonus_release splits: $1600.00, of which $1360.00 to the contributor pool
+- Reserve debits: bonus_release $1400.00, peer_coverage $200.00, recovery_pool $0.00, together $1600.00
+
+$BUILD vouchers minted by the reconcile are not shown: their columns match the ones contract settlement mints. Contracts with any other bonus_decision are not listed.
+
+exit 0
+
+# Row count and md5 over every row of projects, reserve_pool_ledger, revenue_splits,
+# engagement_recovery_pools and audit_log_entries in fm_seed, around the run above:
+before: projects=5:e210467fca52b379cfac934d906b6d23 reserve_pool_ledger=12:2ceac13f5e6f9fed275cfbbcaaacd3be revenue_splits=12:f708dbce9121bf46da3617bf00c99cc2 engagement_recovery_pools=5:3d9c85e8cdde81ac9fc0c2bc0f2f6f4f audit_log_entries=42:c5d38291cb958ab96e6e3bf49ae2cb86
+after:  projects=5:e210467fca52b379cfac934d906b6d23 reserve_pool_ledger=12:2ceac13f5e6f9fed275cfbbcaaacd3be revenue_splits=12:f708dbce9121bf46da3617bf00c99cc2 engagement_recovery_pools=5:3d9c85e8cdde81ac9fc0c2bc0f2f6f4f audit_log_entries=42:c5d38291cb958ab96e6e3bf49ae2cb86

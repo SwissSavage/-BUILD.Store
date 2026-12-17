@@ -1,0 +1,43 @@
+== BEFORE: main (8467255), main's own test file
+-- main as shipped
+exit 0
+ℹ fail 0
+ℹ pass 3
+✔ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest
+✔ the report refuses to run outside a read-only transaction
+✔ the report's transaction cannot write
+-- main with the mutation: count only bonus_release as a release (drop peer_coverage)
+exit 0
+ℹ fail 0
+ℹ pass 3
+✔ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest
+✔ the report refuses to run outside a read-only transaction
+✔ the report's transaction cannot write
+
+== AFTER: this branch (8055c68), with the peer-coverage-only contract in the test
+-- branch as committed
+exit 0
+ℹ fail 0
+ℹ pass 3
+✔ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest
+✔ the report refuses to run outside a read-only transaction
+✔ the report's transaction cannot write
+-- branch with the same mutation
+exit 1
+ℹ fail 1
+ℹ pass 2
+✔ the report refuses to run outside a read-only transaction
+✔ the report's transaction cannot write
+✖ the report lists one-hour holds, refuses what it cannot compute, and leaves out released bonuses and the rest
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'Free text, one hour [5ce4ac98]',
+      'Held at one hour [5ce4ac98]',
+  +   'Peer covered on one hour [5ce4ac98]'
+
+== The branch's test against main's unchanged script (behaviour unchanged; only the header comment differs)
+exit 0
+ℹ pass 3
+ℹ fail 0

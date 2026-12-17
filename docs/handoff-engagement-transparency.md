@@ -134,8 +134,37 @@ admin the figure is private.
 alongside the base and the earnable margin.
 
 The refusal path added in #365 stays as it is. A Builder who is not the
-addressee still cannot decide on another Builder's terms — that is
-about who may accept, not about who may see.
+addressee still cannot decide on another Builder's terms. That is about
+who may accept, not about who may see.
+
+### 5. What the client sees does not change
+
+The client's tracker (`/contracts/[id]/tracker`) gets its invoices from
+one reader, `clientInvoicesFor` in `src/lib/readers/client-timeline.ts`,
+which restricts the direction to `coop_to_client` and
+`retroactive_receipt` in its WHERE. What the Builder bills the
+cooperative (`talent_to_coop`), and so what FM keeps over it, never
+reaches the client. `tests/integration/client-tracker-invoices.test.ts`
+proves it against a real database (added in the review of PR 370).
+
+### 6. A rate increase waits on the Builder too
+
+Raising the client rate only helps the margin, and it is still an
+amendment the Builder accepts before it takes effect. That is the rule
+read honestly, not a bug. The comment on `builderTermChanges` says so,
+and the integration test "changing only the client rate on running
+terms, even raising it, is an amendment the Builder accepts" uses an
+increase on purpose.
+
+---
+
+## Untested
+
+**Fixed-price engagements on the panel and the review screen.** They go
+through the same code as hourly with the `/hr` suffix dropped, and are
+covered by typecheck only. No screenshot and no test renders a
+fixed-price engagement to a Builder or a teammate. (Moved here from the
+PR 370 description, at the reviewer's request, so it is not lost.)
 
 ---
 

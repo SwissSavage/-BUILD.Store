@@ -477,7 +477,9 @@ test("an hourly client rate under the standard needs the override and a reason",
 });
 
 // ── the client rate is a term (docs/handoff-engagement-transparency.md) ──
-test("changing only the client rate on running terms is an amendment the Builder accepts", async () => {
+test("changing only the client rate on running terms, even raising it, is an amendment the Builder accepts", async () => {
+  // An increase on purpose: it only helps the margin, and it still
+  // waits on the Builder. No fast path (builderTermChanges, PR 370 review).
   const projectId = await compose({ ceiling: 40 });
   await decide(projectId, "accept", 1);
   const p = await projectRow(projectId);

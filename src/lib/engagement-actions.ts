@@ -1256,6 +1256,10 @@ export async function attributeEngagementTerms(
  *     (repriceWaiting), on the grounds that they never saw it, which
  *     would now change a number between them reading an offer and
  *     accepting it.
+ *   - That includes a rate INCREASE. A client paying more only helps
+ *     the margin, and it still waits on the Builder accepting the
+ *     amendment before it takes effect. Deliberate, not a bug; there
+ *     is no fast path for increases (builderTermChanges says why).
  * ─────────────────────────────────────────────────────────────
  */
 export async function updateEngagement(

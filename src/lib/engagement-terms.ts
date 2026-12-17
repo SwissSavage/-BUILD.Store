@@ -153,6 +153,18 @@ export function termsProjectValues(t: EngagementTermsSnapshot) {
  * What changed for the Builder between two sets of terms, in their
  * words. Empty means nothing they are asked to accept moved. The title
  * is the engagement's name, not a term.
+ *
+ * A CLIENT RATE CHANGE IS AN AMENDMENT, EITHER WAY (2026-12-17)
+ *
+ * The client rate is a term (2026-12-15, docs/handoff-engagement-
+ * transparency.md): once signed it is fixed unless the scope changes,
+ * and a change is a new offer the Builder accepts. That holds when the
+ * rate goes UP too. A client renegotiating upward only helps the
+ * margin, and the new rate still does not take effect until the
+ * Builder accepts the amendment. This is deliberate, not a bug: do not
+ * add a fast path that applies an increase without them. SwissSavage,
+ * review of PR 370: "That is the honest reading of the rule and I am
+ * not asking you to special-case it."
  */
 export function builderTermChanges(
   from: EngagementTermsSnapshot,

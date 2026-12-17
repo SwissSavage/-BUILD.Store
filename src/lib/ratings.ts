@@ -77,6 +77,26 @@ export function formatStarValue(stars: number): string {
   return Number.isInteger(stars) ? String(stars) : stars.toFixed(1);
 }
 
+/**
+ * A value already in stars, as "4.5 / 5". Null when it cannot be
+ * stars at all, so the caller shows that instead of a score.
+ *
+ * Every rating column holds half-steps 2..10, and a display that
+ * forgets to convert prints the half-step as stars: "8.0 / 5" on the
+ * reserve page's PM chip, and "admin 8.00 · composite 8.000" on a
+ * composite the graduated release snapshotted before #372 converted
+ * its inputs. A value above 5 is that mistake and nothing else, so it
+ * is refused here rather than printed over 5.
+ *
+ * This only catches half-steps above 5 (more than 2.5 stars). A stored
+ * 4 passed unconverted still reads as 4 stars; converting at the read,
+ * with toStars, is the fix, and this is the guard behind it.
+ */
+export function formatStarsOutOfFive(stars: number): string | null {
+  if (!Number.isFinite(stars) || stars < 0 || stars > 5) return null;
+  return `${formatStarValue(stars)} / 5`;
+}
+
 export function isHalfStep(n: unknown): n is number {
   return (
     typeof n === "number" &&

@@ -1,0 +1,25 @@
+The seeded database both screenshot runs read (fm_f13_scene), queried after seeding.
+Em-dashes in the page's own copy are written as [dash] here.
+
+                title                | pm_engagement_rating | bonus_decision | admin_rating | peer_rating | client_rating | weighted_composite | bonus_release_fraction 
+-------------------------------------+----------------------+----------------+--------------+-------------+---------------+--------------------+------------------------
+ Brand refresh, released before #372 |                    8 | released       |         8.00 |             |               |              8.000 |                  1.000
+ Docs site, released after #372      |                    8 | released       |         4.00 |             |               |              4.000 |                  0.800
+ Launch site                         |                    8 |                |              |             |               |                    |                       
+(3 rows)
+
+                title                | direction | amount  |                                           rationale                                            
+-------------------------------------+-----------+---------+------------------------------------------------------------------------------------------------
+ Brand refresh, released before #372 | credit    |  800.00 | Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_24315a (800.00).
+ Brand refresh, released before #372 | debit     | -800.00 | Composite 8/5 → released 100.0% of 800.00 bonus share (weighted by 800.00 internal invoice).
+ Docs site, released after #372      | credit    |  800.00 | Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_12da68 (800.00).
+ Docs site, released after #372      | debit     | -640.00 | Composite 4/5 → released 80.0% of 800.00 bonus share (weighted by 800.00 internal invoice).
+ Docs site, released after #372      | debit     | -160.00 | Residual after peer-coverage distribution [dash] routed to Engagement Recovery Pool.
+ Launch site                         | credit    |  800.00 | Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_f05eb9 (800.00).
+(6 rows)
+
+    title    | overall_stars 
+-------------+---------------
+ Launch site |             8
+(1 row)
+

@@ -1,0 +1,44 @@
+After: this branch at c94cf18. TEST_DATABASE_URL = fm_f13_test.
+
+== tests/integration/reserve-rating-chips.test.ts
+✔ seed: a pending contract rated 4.0 stars by the PM and the client, and two released ones (2551.532292ms)
+✔ the PM and client chips read 8 half-steps as 4 out of 5, never 8 (765.398625ms)
+✔ a composite snapshotted in half-steps before #372 is flagged, not printed as stars (45.306083ms)
+✔ a composite snapshotted in stars reads as stars out of 5 (36.952ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4410.107375
+
+== src/lib/ratings.test.ts
+✔ 1..5 stars become half-steps 2..10, the scale the PM and admin writers use (2.827334ms)
+✔ a skip is null, not a low score (0.815667ms)
+✔ anything that is not a whole star from 1 to 5 is refused, never rounded or clamped (1.840292ms)
+✔ formatStarsOutOfFive: every half-step, converted, reads as its stars out of 5 (1.087875ms)
+✔ formatStarsOutOfFive: a value that cannot be stars is refused, never printed over 5 (0.2695ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 921.66175
+
+== src/components/RatingOutOfFive.test.ts
+✔ a chip shows stars out of 5 through the shared formatter (381.047625ms)
+✔ a chip handed an unconverted half-step says off scale, never 8.0 / 5 (37.079166ms)
+✔ a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored (10.312125ms)
+✔ snapshotOffScale is true only when some value cannot be stars (1.114458ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1690.06875

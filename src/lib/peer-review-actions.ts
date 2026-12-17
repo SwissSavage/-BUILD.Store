@@ -125,9 +125,9 @@ export async function submitPeerReview(formData: FormData) {
       "That person did not deliver on this engagement. Rate how they ran it instead.",
     );
   }
-  // One review per reviewer/reviewee/project. Checked here for a
-  // clean error message; the unique index in migration 0014 is what
-  // actually guarantees it under concurrency.
+  // One row per reviewer/reviewee/project, guaranteed by the unique
+  // index in migration 0014. Read here to decide between revising
+  // that row and writing a new one.
   const [already] = await db
     .select({ id: peerReviews.id })
     .from(peerReviews)

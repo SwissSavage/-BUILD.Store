@@ -12,8 +12,8 @@
  *             and marketplace order, including the "how was it run"
  *             block on the contract one), CX-call capture
  *   displays  admin testimonials, public profile, the capture
- *             confirmation page, admin peer reviews, the "Submitted"
- *             stub on the peer review section, client patterns
+ *             confirmation page, admin peer reviews, the peer
+ *             review section, client patterns
  *
  * So a 5-star answer was stored as 5, which every reader that already
  * speaks half-steps reads as 2.5 stars; a 1-star answer broke the
@@ -324,6 +324,69 @@ test("peer review: anything outside 1..5 stars is still refused", async () => {
   }
 });
 
+test("peer review: submitting again revises the row, and closing the round ends it", async () => {
+  const pid = await completedContract("Peer revision");
+  await openRound(pid);
+  actor = builderA;
+  const base = {
+    projectId: pid,
+    revieweeId: builderB.id as string,
+    collaboration: 3,
+    craft: 3,
+    reliability: 3,
+    professionalism: 3,
+    communication: 3,
+  };
+
+  await peer.submitPeerReview(
+    form({ ...base, stars: 3, prose: "Fine on the build, quiet on the handoff." }),
+  );
+  const first = await pool.query(
+    `SELECT id, stars, prose, created_at FROM peer_reviews WHERE context_id = $1`,
+    [pid],
+  );
+  assert.equal(first.rows.length, 1);
+
+  // Same reviewer, same person, same engagement. This used to throw
+  // "You've already reviewed this teammate on this project", which
+  // made a first draft permanent.
+  await peer.submitPeerReview(
+    form({ ...base, stars: 5, prose: "Revised: the handoff gap was on my end, not theirs." }),
+  );
+  const second = await pool.query(
+    `SELECT id, stars, prose, created_at FROM peer_reviews WHERE context_id = $1`,
+    [pid],
+  );
+
+  // One row, not two. The blend averages within each slot, so a
+  // second row would weight this reviewer twice. Somebody correcting
+  // themselves is not a second opinion.
+  assert.equal(second.rows.length, 1);
+  assert.equal(second.rows[0].id, first.rows[0].id);
+  assert.equal(second.rows[0].stars, 10);
+  assert.match(second.rows[0].prose as string, /^Revised:/);
+
+  // The timestamp stays put. It records when they reviewed, and
+  // moving it would make an early reviewer look like a late one on
+  // every surface that orders by it.
+  assert.equal(
+    new Date(second.rows[0].created_at as string).getTime(),
+    new Date(first.rows[0].created_at as string).getTime(),
+  );
+
+  // "Editable until closeout" means exactly until the round closes.
+  await pool.query(
+    `UPDATE engagement_review_rounds SET status = 'closed' WHERE project_id = $1`,
+    [pid],
+  );
+  await assert.rejects(
+    peer.submitPeerReview(form({ ...base, stars: 1, prose: "Too late to say this now." })),
+    /closed/,
+  );
+  const third = await pool.query(`SELECT stars FROM peer_reviews WHERE context_id = $1`, [pid]);
+  assert.equal(third.rows[0].stars, 10);
+});
+
 test("contract questionnaire: 5 stars is stored as 10, and the how-was-it-run block too", async () => {
   const pid = await completedContract("Contract questionnaire five");
   const { token } = await tokens.issueFeedbackToken({ contextId: pid, issuedByUserId: admin.id as string });
@@ -617,7 +680,7 @@ test("admin peer reviews: shows stars, not half-steps", async () => {
   assert.doesNotMatch(row, />10<span|Craft 7<|Collaboration 8</);
 });
 
-test("peer review section: the submitted stub shows stars, not half-steps", async () => {
+test("peer review section: a submitted review comes back as the form, on stars", async () => {
   const pid = await completedContract("Peer section display");
   await pool.query(
     `INSERT INTO peer_reviews (id, context_kind, context_id, reviewer_id, reviewee_id, stars,
@@ -632,8 +695,25 @@ test("peer review section: the submitted stub shows stars, not half-steps", asyn
     PeerReviewSection: (p: unknown) => Promise<unknown>;
   };
   const html = await render(PeerReviewSection({ project, user: builderA }));
-  assert.match(html, /Submitted · 4\.5★/);
-  assert.doesNotMatch(html, /Submitted · 9★/);
+
+  // The read-only "Submitted · N★" stub is gone. A submitted review
+  // renders as the same form, filled in, because ratings stay
+  // editable until the round closes and a stub made a correction look
+  // impossible when it was only unsaved.
+  assert.doesNotMatch(html, /Submitted ·/);
+  assert.match(html, /Displayed peer review for the scale test\./);
+
+  // The three axes stored as 8 are 4 stars, so the 4-star option is
+  // the selected one. Nothing renders the stored number.
+  const selected = [...html.matchAll(/<option value="(\d*)"[^>]*selected/g)].map((m) => m[1]);
+  assert.deepEqual(selected.filter(Boolean).sort(), ["4", "4", "4"]);
+  assert.doesNotMatch(html, /<option value="(?:8|9|10)"/);
+
+  // Overall was stored as 9, a half-star. The form asks in whole
+  // stars and cannot express it, so that field comes back empty
+  // rather than silently rounded to something the reviewer did not
+  // say. Only admin and client forms can write a half-star today.
+  assert.equal(selected.filter((v) => v === "").length, 3);
 });
 
 test("client patterns: a 3-star rating counts as low, a 3.5-star one does not", async () => {

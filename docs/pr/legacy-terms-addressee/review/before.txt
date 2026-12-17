@@ -1,0 +1,22 @@
+== BEFORE: #369 as reviewed (af08d13, rebased onto main f557bdf), run with this change's tests
+-- tests/integration/engagement-terms-talent.test.ts
+exit 1
+ℹ pass 9
+ℹ fail 2
+✖ 0070 re-addresses pending rows from the record, never from the roster, and never blanks one, once
+✖ an admin attributes terms that name nobody, on the record, and only then can that Builder decide
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  + 'project.member_assigned'
+  - 'contract.terms_attributed'
+  AssertionError [ERR_ASSERTION]: no record: left as it is, never blanked
+  + actual - expected
+  + null
+  - 'u_301a798b_30a8ed'
+-- src/lib/engagement-terms.test.ts
+exit 1
+ℹ pass 10
+ℹ fail 1
+✖ terms that could not be read are their own case, not terms that name nobody
+  a lone Builder whose terms could not be read is told:
+    'These terms do not say yet which Builder on this engagement they are for, so the pay is not shown here. An admin can settle it.'

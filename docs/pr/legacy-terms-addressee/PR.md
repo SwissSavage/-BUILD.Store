@@ -37,8 +37,32 @@ Before, Bea is told "Amended terms are waiting on you" and is offered **Accept t
   - three ways of making 0070 trust the wrong evidence;
   - letting an edit fall back to the roster.
 
+### Review of 2026-12-17: what changed
+
+SwissSavage's review raised two problems and one naming issue. All three are fixed in `b87a1cf`, and each fix is pinned by a test that fails on the reviewed commit.
+
+1. **0070 no longer blanks a name.** The UPDATE wrote whatever the record resolved to, NULL included (`IS DISTINCT FROM NULL`). The compose audit entry is written *after* the compose transaction, so a terms row whose audit write failed had a correct name and no record, and 0070 would have wiped it. Now a row only changes when the record names a user that exists (`AND EXISTS (SELECT 1 FROM users u WHERE u.id = r.addressee)`). Without that, the row is left as it is.
+2. **Terms that could not be read are their own case.** `engagementPanelView` treated `terms === null` as `{ talentUserId: null }`, so a failed read told a lone Builder the terms "do not say yet which Builder" they are for. Only `composeEngagement` sets `engagement_state`, inside the same transaction as the terms insert, so on the project page null terms mean the read failed. The panel now says exactly that, shows no pay, and offers no decision.
+3. **Attribution has its own audit action**, `contract.terms_attributed` ("Terms attributed to the Builder they were offered to"), instead of reusing `project.member_assigned`.
+
+| Screen | Before (`af08d13`, as reviewed) | After (`b87a1cf`) |
+|---|---|---|
+| Ozy, terms composed for him whose compose audit entry was lost, after 0070 | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/review-before.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/review-after.png) |
+| Ozy, engagement whose terms could not be read | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/panel-before.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/panel-after.png) |
+| Admin audit log after an attribution | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/audit-before.png) | ![](https://github.com/SwissSavage/-BUILD.Store/raw/fix/legacy-terms-addressee/docs/pr/legacy-terms-addressee/review/audit-after.png) |
+
+Before, 0070 blanked Ozy's name and locked his terms; the failed read told him the terms name nobody; attribution was logged as a member assignment. After, he can decide on his own terms, the failed read says to reload, and the log names the attribution.
+
+**Proof**
+
+- [review/before.txt](review/before.txt): the new tests run against the reviewed commit. Two integration failures (0070 blanked a named row, `actual: null`; attribution logged as `project.member_assigned`) and one unit failure (the lone-Builder message above).
+- [review/mutations.txt](review/mutations.txt): 6 deliberate breaks, 6 caught. They include dropping the `EXISTS` guard, weakening it to `r.addressee IS NOT NULL`, letting 0070 fill only blanks, folding the unreadable case back in, and logging attribution under the old action.
+- [review/suites.txt](review/suites.txt): integration 163/163, unit 59/59, `npm run typecheck` clean (every guard), on a fresh database migrated with all 76 migrations.
+
+**What never-blank leaves behind.** A pending row that already has a name, with no compose entry and no single earlier decider, keeps that name. Most of those are correct (the compose write failed after the transaction). The exception: a row that 0068 named from a roster of one, where that one person was a replacement. 0070 cannot tell those apart, and `attributeEngagementTerms` only acts on rows that name nobody, so an admin cannot correct one from the edit page today. [review/unvouched-count.sql](review/unvouched-count.sql) is a read-only count of both kinds (named but unvouched, and blank and locked). It needs to be run against production before anyone can say whether this matters. Locally it reports `0|1` before and `1|0` after on the screenshot data.
+
 ### Not verified
 
-What 0070 will do to production rows. The sandbox cannot reach the production database, so how many pending rows it will name, and how many it will leave locked for an admin, is unknown until it runs. Uncertain rows stay locked; none are guessed.
+What 0070 will do to production rows. The sandbox cannot reach the production database, so how many pending rows it will name, how many it will leave locked for an admin, and how many keep a name nothing on record confirms, is unknown until it runs or until `review/unvouched-count.sql` is run there. Uncertain blank rows stay locked; no row is blanked and none are guessed.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

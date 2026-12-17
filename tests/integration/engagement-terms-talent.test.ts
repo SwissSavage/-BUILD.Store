@@ -399,11 +399,14 @@ test("an admin attributes terms that name nobody, on the record, and only then c
   assert.equal((await termsRows(projectId))[0].talent_user_id, builderA.id);
 
   const { rows: audit } = await pool.query(
-    `SELECT before, after, reason FROM audit_log_entries
+    `SELECT action, before, after, reason FROM audit_log_entries
       WHERE resource_id = $1 AND after ? 'attributedBy'`,
     [projectId],
   );
   assert.equal(audit.length, 1);
+  // Its own action: nothing was assigned to a project, and 0070 reads
+  // project.member_assigned entries as compose records.
+  assert.equal(audit[0].action, "contract.terms_attributed");
   assert.equal(audit[0].before.talentUserId, null);
   assert.equal(audit[0].after.talentUserId, builderA.id);
   assert.equal(audit[0].reason, "Checked with the client on the call.");
@@ -528,7 +531,7 @@ test("the migration addresses legacy rows by who decided them, else by a roster 
   }
 });
 
-test("0070 re-addresses pending rows from the record, never from the roster, once", async () => {
+test("0070 re-addresses pending rows from the record, never from the roster, and never blanks one, once", async () => {
   // A accepted; an amendment to A was given to B by the old roster rule
   // after B replaced A. The compose entry and A's acceptance both say A.
   const replaced = await compose({ ceiling: 40 });
@@ -559,6 +562,18 @@ test("0070 re-addresses pending rows from the record, never from the roster, onc
     `UPDATE engagement_terms SET decided_by_user_id = $2 WHERE project_id = $1 AND version = 1`,
     [conflict, builderB.id],
   );
+  // The review of PR 369: composeEngagement writes the terms inside its
+  // transaction and the compose entry after it, so a row can name the
+  // right Builder with no compose entry. It must not be blanked.
+  const vouchless = await compose();
+  await setRoster(vouchless, [builderA.id, builderB.id]);
+  // Blank, and nothing on record to fill it: stays blank, for an admin.
+  const blankNoRecord = await compose();
+  await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [blankNoRecord]);
+  await setRoster(blankNoRecord, [builderB.id]);
+  // The compose entry names somebody who is no longer a user: the row
+  // keeps the name it has rather than losing it.
+  const staleRecord = await compose();
   // Written by the code since 0068: already right, left alone.
   const current = await compose();
   await setRoster(current, [builderA.id, builderB.id]);
@@ -567,19 +582,26 @@ test("0070 re-addresses pending rows from the record, never from the roster, onc
   assert.deepEqual(await decide(builderA, history, "accept", 1), { ok: true, state: "accepted" });
   await pool.query(`UPDATE engagement_terms SET talent_user_id = $2 WHERE project_id = $1`, [history, builderB.id]);
 
-  // The compose entries for decidedOnly and noRecord are removed, as
-  // for an engagement whose audit write failed. Restored below.
+  // The compose entries for these are removed, as for an engagement
+  // whose audit write failed. Restored below.
   const { rows: removed } = await pool.query(
     `DELETE FROM audit_log_entries WHERE resource_id = ANY($1) AND before = '{}'::jsonb RETURNING *`,
-    [[decidedOnly, noRecord]],
+    [[decidedOnly, noRecord, vouchless, blankNoRecord]],
   );
-  assert.equal(removed.length, 2);
+  assert.equal(removed.length, 4);
 
-  const mine = [replaced, unnamed, decidedOnly, noRecord, conflict, current, history];
+  const mine = [replaced, unnamed, decidedOnly, noRecord, conflict, vouchless, blankNoRecord, staleRecord, current, history];
   const sql = readFileSync("drizzle/0070_engagement_terms_addressee_from_record.sql", "utf8");
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Inside the transaction, so the rollback puts the entry back.
+    const stale = await client.query(
+      `UPDATE audit_log_entries SET after = jsonb_set(after, '{talentUserId}', to_jsonb($2::text))
+        WHERE resource_id = $1 AND before = '{}'::jsonb`,
+      [staleRecord, `gone_${run}`],
+    );
+    assert.equal(stale.rowCount, 1);
     await client.query(sql);
     await client.query(sql); // idempotent
     const at = async (projectId: string, version: number) => {
@@ -592,8 +614,11 @@ test("0070 re-addresses pending rows from the record, never from the roster, onc
     assert.equal(await at(replaced, 2), builderA.id, "back to A, not the roster's B");
     assert.equal(await at(unnamed, 1), builderA.id, "the compose entry says A");
     assert.equal(await at(decidedOnly, 2), builderA.id, "A decided the version before");
-    assert.equal(await at(noRecord, 1), null, "no record: locked, not the roster's B");
-    assert.equal(await at(conflict, 2), null, "records disagree: locked for an admin");
+    assert.equal(await at(noRecord, 1), builderB.id, "no record: left as it is, never blanked");
+    assert.equal(await at(conflict, 2), builderA.id, "records disagree: left as it is, never blanked");
+    assert.equal(await at(vouchless, 1), builderA.id, "the right Builder with no compose entry keeps the terms");
+    assert.equal(await at(blankNoRecord, 1), null, "blank with nothing on record: stays blank, not the roster's B");
+    assert.equal(await at(staleRecord, 1), builderA.id, "a record naming a gone user blanks nothing");
     assert.equal(await at(current, 1), builderA.id, "written by the code: unchanged");
     assert.equal(await at(history, 1), builderB.id, "a decided row is history: untouched");
     // Only pending rows ever change.

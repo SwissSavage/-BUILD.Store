@@ -257,8 +257,22 @@ export interface EngagementPanelView {
  * `terms` is the latest version on the engagement, pending or not:
  * every version is addressed to the same Builder (updateEngagement),
  * and the pay on the project is theirs.
+ *
+ * NO TERMS TO READ (2026-12-17, review of PR 369)
+ *
+ * `terms: null` is its own case, not terms that name nobody. Every
+ * engagement has a terms row: composeEngagement writes it in the same
+ * transaction that sets engagement_state, and 0063 gave every older
+ * engagement version 1. So on the project page null means the read
+ * failed. Telling someone the terms "do not say yet which Builder they
+ * are for" would be false, and showing them the pay would fail open.
+ * They are told the terms could not be read, and shown no figure.
  * ─────────────────────────────────────────────────────────────
  */
+/** Said in place of the pay when the engagement's terms could not be read. */
+export const TERMS_UNREADABLE_NOTE =
+  "The terms for this engagement could not be read just now, so the pay is not shown. Reload the page. If it stays like this, tell an admin.";
+
 export function engagementPanelView(input: {
   userId: string | null;
   isAdmin: boolean;
@@ -284,7 +298,16 @@ export function engagementPanelView(input: {
   if (!userId || !assignedMemberIds.includes(userId)) {
     return { viewer: "other", showClientRate: false, payCaption: null, teammateNote: null, amendment: null };
   }
-  const terms = input.terms ?? { talentUserId: null };
+  if (input.terms === null) {
+    return {
+      viewer: "teammate",
+      showClientRate: false,
+      payCaption: null,
+      teammateNote: TERMS_UNREADABLE_NOTE,
+      amendment: null,
+    };
+  }
+  const terms = input.terms;
   if (termsDecisionRefusal(userId, terms, assignedMemberIds) === null) {
     return {
       viewer: "talent",

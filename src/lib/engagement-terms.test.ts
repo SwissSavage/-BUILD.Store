@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { engagementPanelView, termsAddressee, termsDecisionRefusal } from "./engagement-terms";
+import { TERMS_UNREADABLE_NOTE, engagementPanelView, termsAddressee, termsDecisionRefusal } from "./engagement-terms";
 
 test("terms that name a Builder are theirs alone, whoever else is on the roster", () => {
   const terms = { talentUserId: "u_a" };
@@ -108,17 +108,38 @@ test("terms that name nobody on a shared roster show the pay to nobody on it", (
     assert.doesNotMatch(v.amendment?.text ?? "", /another Builder/);
     assert.match(v.amendment?.text ?? "", /do not say yet which Builder/);
   }
-  // An engagement with no terms row at all names nobody either, so a
-  // roster of one does not make its pay anybody's.
-  const none = engagementPanelView({
-    userId: "u_a",
-    isAdmin: false,
-    assignedMemberIds: ["u_a"],
-    terms: null,
-    amendmentPending: false,
-  });
-  assert.equal(none.viewer, "teammate");
-  assert.equal(none.payCaption, null);
+});
+
+test("terms that could not be read are their own case, not terms that name nobody", () => {
+  // Every engagement has a terms row, so null on the project page is a
+  // failed read. Nobody is told the terms name nobody, and nobody is
+  // shown the pay, on a roster of one or a shared one.
+  for (const roster of [["u_a"], ["u_a", "u_b"]]) {
+    for (const amendmentPending of [false, true]) {
+      const v = engagementPanelView({
+        userId: "u_a",
+        isAdmin: false,
+        assignedMemberIds: roster,
+        terms: null,
+        amendmentPending,
+      });
+      const at = `${roster.join(",")} amendment=${amendmentPending}`;
+      assert.equal(v.payCaption, null, at);
+      assert.equal(v.showClientRate, false, at);
+      assert.equal(v.teammateNote, TERMS_UNREADABLE_NOTE, at);
+      assert.doesNotMatch(v.teammateNote ?? "", /do not say yet which Builder|another Builder/, at);
+      assert.equal(v.amendment, null, at);
+    }
+  }
+  // Somebody off the engagement and an admin are unaffected.
+  assert.equal(
+    engagementPanelView({ userId: "u_x", isAdmin: false, assignedMemberIds: ["u_a"], terms: null, amendmentPending: false }).viewer,
+    "other",
+  );
+  assert.equal(
+    engagementPanelView({ userId: "u_x", isAdmin: true, assignedMemberIds: ["u_a"], terms: null, amendmentPending: false }).viewer,
+    "admin",
+  );
 });
 
 test("admins see the chain; somebody off the engagement sees no numbers", () => {

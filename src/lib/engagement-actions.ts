@@ -1177,7 +1177,7 @@ export async function attributeEngagementTerms(
   await logAuditEvent({
     actorUserId: admin.id,
     actorRoleSnapshot: snapshotActorRole(admin),
-    action: "project.member_assigned",
+    action: "contract.terms_attributed",
     resourceKind: "project",
     resourceId: projectId,
     before: { termsId, termsVersion: outcome.version, talentUserId: null },

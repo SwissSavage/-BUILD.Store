@@ -33,18 +33,30 @@
 --     if any, is that same person;
 --   - the earlier decider, when there is no compose entry and every
 --     earlier version was decided by one and the same person;
---   - NULL otherwise: no record, or records that disagree. NULL fails
---     closed. Nobody may decide the row, and an admin says who it was
---     for with attributeEngagementTerms, on the audit log, with a
---     reason.
+--   - left as it is otherwise: no record, records that disagree, or a
+--     record naming somebody who is no longer a user.
+--
+-- It fills a blank and corrects a wrong name. It never blanks a name.
+-- (Changed 2026-12-17, review of PR 369.) composeEngagement writes the
+-- terms row inside its transaction and the compose entry after it
+-- closes, so a row can name the right Builder and have no compose
+-- entry. Blanking every row the record cannot vouch for would lock
+-- that Builder out of terms that were properly theirs. A row that is
+-- still blank, because nothing here could fill it, fails closed:
+-- nobody may decide it, and an admin says who it was for with
+-- attributeEngagementTerms, on the audit log, with a reason.
+--
+-- What this leaves: a pending row that 0068's roster rule filled in,
+-- with no compose entry and no earlier decider, keeps the name 0068
+-- gave it. The record cannot say whether that name is right.
 --
 -- Only pending rows are touched. A decided row is history: 0068 gave
 -- it the person who decided it, which is what happened.
 --
 -- A row written by the code since 0068 already names composed_for (by
 -- compose, and carried by every edit), so it is left as it is. A row
--- the old roster rule filled in with the wrong person is corrected, or
--- emptied when the record cannot say.
+-- the old roster rule filled in with the wrong person is corrected
+-- when the record says who it was for.
 --
 -- Idempotent: a second run finds nothing to change.
 -- ─────────────────────────────────────────────────────────────
@@ -91,13 +103,16 @@ resolved AS (
 )
 UPDATE "engagement_terms" t
 SET "talent_user_id" = (
-  -- Only an id that is a real user, so a stale one leaves the row
-  -- NULL rather than failing the foreign key and stopping the container.
+  -- Only an id that is a real user (the EXISTS below), so a stale one
+  -- leaves the row as it is rather than failing the foreign key and
+  -- stopping the container.
   SELECT u."id" FROM "users" u WHERE u."id" = r.addressee
 )
 FROM resolved r
 WHERE r."id" = t."id"
   AND t."status" = 'pending'
+  -- Never blank: only a record that names a real user changes a row.
+  AND EXISTS (SELECT 1 FROM "users" u WHERE u."id" = r.addressee)
   AND t."talent_user_id" IS DISTINCT FROM (
     SELECT u."id" FROM "users" u WHERE u."id" = r.addressee
   );

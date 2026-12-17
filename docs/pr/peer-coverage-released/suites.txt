@@ -1,0 +1,5 @@
+Full suites on this branch (8055c68, rebased onto main 8467255), fresh database, 75 migrations, 2026-12-15:
+
+npm run test:integration   159/159 pass
+npm test                   58/58 pass
+npm run typecheck          clean (every guard)

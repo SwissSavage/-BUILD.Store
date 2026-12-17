@@ -30,6 +30,13 @@
  * out. Nothing is paid on top of a released bonus. Jamar, 2026-12-13:
  * "No one is owed a bonus." A bonus is earned through the reviews, not
  * a debt, so a released one is finished.
+ *
+ * Peer coverage counts as the bonus going out, even when the margin went
+ * to whoever covered the work and none of it to the Builder. Jamar,
+ * 2026-12-15, asked whether a contract whose margin went entirely to
+ * peer coverage should still be listed: yes, it counts as released. So
+ * any peer_coverage debit keeps a contract off the list, the same as a
+ * bonus_release debit.
  * ─────────────────────────────────────────────────────────────
  *
  * Read-only. Safe to run against production. Run it from a checkout,

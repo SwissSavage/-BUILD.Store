@@ -436,7 +436,11 @@ export interface Project {
    * contract could not see the field that says so.
    */
   engagementBasis: "hourly" | "fixed" | null;
-  /** Client-facing rate or total. Never shown to the Builder. */
+  /**
+   * What the client pays, a rate or a total. Shown to everyone on the
+   * engagement (docs/handoff-engagement-transparency.md). A Builder
+   * still never sets it: it comes off the engagement, not a form.
+   */
   engagementRate: string | null;
   /** Not-to-exceed. Null means no cap agreed. */
   engagementCeilingHours: string | null;

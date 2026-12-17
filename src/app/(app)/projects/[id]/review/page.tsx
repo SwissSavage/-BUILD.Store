@@ -88,7 +88,7 @@ export default async function EngagementReviewPage({
     .from(engagementTerms)
     .where(and(eq(engagementTerms.projectId, id), eq(engagementTerms.status, "pending")))
     .limit(1);
-  const offered = pending ? termsOfRow(pending) : termsOfProject(project);
+  const offered = pending ? termsOfRow(pending, project.engagementRate) : termsOfProject(project);
   const amendment =
     pending && project.engagementState === "accepted"
       ? { changes: builderTermChanges(termsOfProject(project), offered) }
@@ -141,32 +141,19 @@ export default async function EngagementReviewPage({
   // roster is not enough once a second member has been added to it.
   const refusal = termsDecisionRefusal(user.id, pending, assigned);
 
-  // Somebody else on the engagement. They are told why, and are not
-  // shown another Builder's pay.
-  if (refusal && !isAdmin) {
-    return (
-      <main className="mx-auto max-w-2xl px-4 py-10">
-        <div className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface)] p-6">
-          <p className="text-[11px] uppercase tracking-wider text-ink-muted">
-            {clientDisplayName}
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold">{project.title}</h1>
-          <p className="mt-4 text-sm text-ink-muted">{refusal}</p>
-          <Link
-            href={`/projects/${id}`}
-            className="mt-5 inline-block text-[11px] text-brand-magentaText hover:underline"
-          >
-            Open the engagement
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
-  // An admin looking at the Builder's screen sees it, and cannot act on
-  // it: accepting on their behalf is the hot start this flow removed.
+  // Somebody else on the engagement sees the terms, figures and all
+  // (2026-12-15, docs/handoff-engagement-transparency.md), and is told
+  // why they cannot decide them: seeing is not deciding. An admin
+  // looking at the Builder's screen sees it the same way, and cannot act
+  // on it either: accepting on their behalf is the hot start this flow
+  // removed.
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
+      {refusal && !isAdmin && (
+        <div className="mb-5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-4 py-3 text-xs text-ink-muted">
+          {refusal}
+        </div>
+      )}
       {refusal && isAdmin && (
         <div className="mb-5 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-raised)] px-4 py-3 text-xs text-ink-muted">
           This is the Builder&rsquo;s review screen, waiting on them
@@ -184,6 +171,7 @@ export default async function EngagementReviewPage({
           basis={offered.basis}
           payout={String(offered.baseAmount)}
           bonus={offered.bonusAmount === null ? null : String(offered.bonusAmount)}
+          clientRate={offered.clientRate === null ? null : String(offered.clientRate)}
           ceilingHours={offered.ceilingHours === null ? null : String(offered.ceilingHours)}
           links={links}
           files={files}
@@ -200,7 +188,13 @@ export default async function EngagementReviewPage({
           <p className="mt-3 whitespace-pre-line text-sm text-ink-muted">
             {offered.scope}
           </p>
-          <p className="mt-4 text-sm">
+          {offered.clientRate !== null && (
+            <p className="mt-4 text-sm">
+              The client pays ${offered.clientRate}
+              {offered.basis === "hourly" ? "/hr" : ""}.
+            </p>
+          )}
+          <p className="mt-2 text-sm">
             Builder is guaranteed ${offered.baseAmount}
             {offered.basis === "hourly" ? "/hr" : ""}
             {(offered.bonusAmount ?? 0) > 0

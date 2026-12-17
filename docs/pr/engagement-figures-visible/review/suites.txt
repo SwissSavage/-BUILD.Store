@@ -1,0 +1,14 @@
+== Suites on 8fa591b, fresh database
+-- npm run typecheck
+exit 0
+✓ src/lib server actions gated (269 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+-- npm test
+ℹ tests 61
+ℹ pass 61
+ℹ fail 0
+-- npm run test:integration
+ℹ fail 0
+ℹ pass 167
+ℹ tests 167

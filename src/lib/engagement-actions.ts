@@ -394,6 +394,8 @@ export async function composeEngagement(
     ceilingHours: hasCeiling ? ceiling : null,
     baseAmount,
     bonusAmount: bonusAmount > 0 ? bonusAmount : null,
+    // What the client pays is a term the Builder sees (2026-12-15).
+    clientRate: basis === "hourly" ? clientRate : typedClientRate,
   };
 
   // The project and version 1 of the terms, together: the Builder's
@@ -644,7 +646,7 @@ export async function decideEngagementTerms(
       return { ok: false as const, error: "These terms were already decided. Reload the page." };
     }
 
-    const terms = termsOfRow(pending);
+    const terms = termsOfRow(pending, project.engagementRate);
     if (decision === "accept" && amendment) {
       await tx
         .update(engagementTerms)
@@ -1223,7 +1225,8 @@ export async function attributeEngagementTerms(
  * it changes nothing about what was agreed. Those edit freely, and so
  * does the engagement's name.
  *
- * Pay, basis, the hours cap and the scope are the agreement.
+ * Pay, basis, the hours cap, the scope and the client rate are the
+ * agreement.
  *
  * AMENDMENTS, NOT OVERWRITES (contract flow PR 4, 2026-12-11)
  *
@@ -1245,8 +1248,18 @@ export async function attributeEngagementTerms(
  *   - The Builder's pay is what the form says, defaulting to what it
  *     already is. Their guaranteed part does not move up on an edit.
  *   - The client rate is held to the composer's rules, checked only
- *     when the rate or the pay moved. It is never on the Builder's
- *     screen, so changing it alone asks them nothing.
+ *     when the rate or the pay moved.
+ *   - The client rate is a term (2026-12-15,
+ *     docs/handoff-engagement-transparency.md). The Builder sees it,
+ *     so changing it is a new version they accept, like any other
+ *     term. It used to be written into a pending offer in place
+ *     (repriceWaiting), on the grounds that they never saw it, which
+ *     would now change a number between them reading an offer and
+ *     accepting it.
+ *   - That includes a rate INCREASE. A client paying more only helps
+ *     the margin, and it still waits on the Builder accepting the
+ *     amendment before it takes effect. Deliberate, not a bug; there
+ *     is no fast path for increases (builderTermChanges says why).
  * ─────────────────────────────────────────────────────────────
  */
 export async function updateEngagement(
@@ -1314,7 +1327,7 @@ export async function updateEngagement(
     .from(engagementTerms)
     .where(and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")))
     .limit(1);
-  const shown = pendingNow ? termsOfRow(pendingNow) : termsOfProject(project);
+  const shown = pendingNow ? termsOfRow(pendingNow, project.engagementRate) : termsOfProject(project);
   const shownPayout = shown.baseAmount + (shown.bonusAmount ?? 0);
   // The client rate that goes with those terms. It travels on the terms
   // row because it prices the basis there (PR 354 review).
@@ -1354,6 +1367,7 @@ export async function updateEngagement(
     ceilingHours: ceiling,
     baseAmount: base,
     bonusAmount: bonus > 0 ? bonus : null,
+    clientRate,
   };
 
   const now = new Date().toISOString();
@@ -1392,7 +1406,7 @@ export async function updateEngagement(
 
     const accepted = locked.engagementState === "accepted";
     const inForce = termsOfProject(locked);
-    const vsShown = builderTermChanges(pending ? termsOfRow(pending) : inForce, next);
+    const vsShown = builderTermChanges(pending ? termsOfRow(pending, locked.engagementRate) : inForce, next);
     const vsInForce = builderTermChanges(inForce, next);
 
     const [{ last }] = await tx
@@ -1441,17 +1455,6 @@ export async function updateEngagement(
       });
       return version;
     };
-    // The Builder never sees the client rate, so a rate-only change to
-    // terms already waiting on them updates that row rather than asking
-    // them again. The audit log keeps the before and after.
-    const repriceWaiting = async () => {
-      if (!pending) return;
-      await tx
-        .update(engagementTerms)
-        .set({ clientRate: String(clientRate) })
-        .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
-    };
-
     // Never part of what the Builder accepts: always applied. The client
     // rate is not here. It prices a basis, so it reaches the project
     // only together with that basis (PR 354 review): an hourly
@@ -1467,8 +1470,10 @@ export async function updateEngagement(
 
     if (!accepted) {
       // Nothing agreed yet: a change replaces the offer itself.
+      // The client rate is a term (2026-12-15), so a rate-only change
+      // is a new version the Builder reads and accepts, never a number
+      // changed under an offer they may be reading.
       const version = vsShown.length > 0 ? await propose() : null;
-      if (!version) await repriceWaiting();
       const { title: _name, ...offer } = termsProjectValues(next);
       void _name;
       await tx
@@ -1518,7 +1523,6 @@ export async function updateEngagement(
       };
     }
     if (vsShown.length === 0) {
-      await repriceWaiting();
       return {
         outcome: "saved" as const,
         changes: [],

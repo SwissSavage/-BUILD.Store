@@ -1,0 +1,16 @@
+== The client's tracker never shows talent_to_coop (8fa591b)
+-- as committed
+✔ the client's tracker lists only what the client was sent, never what the Builder bills the cooperative (1219.978959ms)
+ℹ pass 1
+ℹ fail 0
+
+-- mutation: clientInvoicesFor also lets talent_to_coop through
+-        inArray(invoices.direction, ["coop_to_client", "retroactive_receipt"]),
++        inArray(invoices.direction, ["coop_to_client", "retroactive_receipt", "talent_to_coop"]),
+exit 1 (non-zero = caught)
+  +   'IN-3511fbaa-1',
+  +   'IN-3511fbaa-2',
+  AssertionError [ERR_ASSERTION]: only documents the client was sent
+✖ failing tests:
+✖ the client's tracker lists only what the client was sent, never what the Builder bills the cooperative (1212.150875ms)
+restored, diff empty: yes

@@ -476,15 +476,84 @@ test("an hourly client rate under the standard needs the override and a reason",
   assert.equal(over.ok, false);
 });
 
-test("changing only the client rate asks the Builder nothing", async () => {
+// ── the client rate is a term (docs/handoff-engagement-transparency.md) ──
+test("changing only the client rate on running terms, even raising it, is an amendment the Builder accepts", async () => {
+  // An increase on purpose: it only helps the margin, and it still
+  // waits on the Builder. No fast path (builderTermChanges, PR 370 review).
   const projectId = await compose({ ceiling: 40 });
   await decide(projectId, "accept", 1);
   const p = await projectRow(projectId);
-  const res = await save(projectId, { engagementRate: Number(p.engagement_rate) + 10 });
+  const was = Number(p.engagement_rate);
+  const res = await save(projectId, { engagementRate: was + 10 });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal((res as { reAccepted: boolean }).reAccepted, true, "it goes to the Builder");
+  const rows = await termsRows(projectId);
+  assert.deepEqual(rows.map((r) => r.status), ["accepted", "pending"]);
+  assert.equal(Number(rows[1].client_rate), was + 10);
+  // A signed rate is fixed until the Builder accepts the change.
+  assert.equal(Number((await projectRow(projectId)).engagement_rate), was, "the agreed rate stands meanwhile");
+  const { rows: notes } = await pool.query(
+    `SELECT body FROM notifications WHERE user_id = $1 AND href = $2 AND title LIKE 'Amended terms:%'`,
+    [builder.id, `/projects/${projectId}/review`],
+  );
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].body, /what the client pays/);
+
+  assert.deepEqual(await decide(projectId, "accept", 2), { ok: true, state: "accepted" });
+  assert.equal(Number((await projectRow(projectId)).engagement_rate), was + 10, "in force once accepted");
+});
+
+test("a rate change to an offer waiting on the Builder is a new version, never a number changed under them", async () => {
+  // repriceWaiting used to write the new rate into the waiting row in
+  // place, so the figure could change between reading and accepting.
+  const projectId = await compose({ ceiling: 40 });
+  const was = Number((await projectRow(projectId)).engagement_rate);
+  const res = await save(projectId, { engagementRate: was + 10 });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.match((res as { message: string }).message, /sent the new terms/);
+  const rows = await termsRows(projectId);
+  assert.deepEqual(rows.map((r) => r.status), ["superseded", "pending"]);
+  assert.equal(Number(rows[0].client_rate), was, "the version they may be reading is not rewritten");
+  assert.equal(Number(rows[1].client_rate), was + 10);
+
+  // Accepting the version they read, which has since changed, is refused.
+  const stale = await decide(projectId, "accept", 1);
+  assert.equal(stale.ok, false);
+  assert.match((stale as { error: string }).error, /changed while you had this page open/);
+  assert.deepEqual(await decide(projectId, "accept", 2), { ok: true, state: "accepted" });
+});
+
+test("a rate change to a pending amendment supersedes it rather than rewriting it", async () => {
+  const projectId = await compose({ ceiling: 40 });
+  await decide(projectId, "accept", 1);
+  const was = Number((await projectRow(projectId)).engagement_rate);
+  assert.equal((await save(projectId, { engagementCeilingHours: 60 })).ok, true);
+  const res = await save(projectId, { engagementCeilingHours: 60, engagementRate: was + 10 });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const rows = await termsRows(projectId);
+  assert.deepEqual(rows.map((r) => r.status), ["accepted", "superseded", "pending"]);
+  assert.equal(Number(rows[1].client_rate), was, "version 2 keeps the rate it was sent with");
+  assert.equal(Number(rows[2].client_rate), was + 10);
+  assert.equal(Number(rows[2].ceiling_hours), 60);
+});
+
+test("saving without a change to any term, the client rate included, writes no version", async () => {
+  const projectId = await compose({ ceiling: 40 });
+  await decide(projectId, "accept", 1);
+  const res = await save(projectId, { title: `Launch site renamed [${run}]` });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal((res as { reAccepted: boolean }).reAccepted, false);
   assert.deepEqual((await termsRows(projectId)).map((r) => r.status), ["accepted"]);
-  assert.equal(Number((await projectRow(projectId)).engagement_rate), Number(p.engagement_rate) + 10);
+
+  // A row from the 0063 backfill carries no client_rate. Its rate is
+  // the project's, so a rename of an offer still waiting on the Builder
+  // is not a change to what the client pays, and sends nothing.
+  const waiting = await compose({ ceiling: 40 });
+  await pool.query(`UPDATE engagement_terms SET client_rate = NULL WHERE project_id = $1`, [waiting]);
+  const again = await save(waiting, { title: `Launch site renamed again [${run}]` });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.equal((again as { message: string }).message, "Saved.");
+  assert.deepEqual((await termsRows(waiting)).map((r) => r.status), ["pending"]);
 });
 
 // ── the SOW closes the deal ──────────────────────────────────────

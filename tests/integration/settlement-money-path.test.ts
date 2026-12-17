@@ -502,6 +502,55 @@ test("hourly: bonus release reconciles the margin for the hours billed, not one 
   assert.equal(audit.rows[0].after.bonusMarginTotal, (perHour * 40).toFixed(2));
 });
 
+test("the settle page spends the reserve it holds: earned paid, the rest parked, balance zero", async () => {
+  // The reserve is the ledger, and the balance on /admin/reserve is
+  // the sum of its entries. This path wrote revenue splits and never
+  // an entry, so a settled contract went on showing its whole margin
+  // as held, and the rebate form on that page went on offering it.
+  const p = await hourlyEngagement("Settle spends the reserve");
+  const perHour = Number((await project(p)).talent_bonus_amount);
+  const margin = perHour * 40;
+  const inv = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: inv, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  // 3.0 stars: halfway up the 2.0-to-4.0 ramp, so half the margin is
+  // earned and half is not. A blend at or above 4.0 would earn all of
+  // it and write only the one entry.
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "6" }));
+
+  await bonus.executeBonusDecision(form({ projectId: p }));
+
+  const debits = (
+    await pool.query(
+      `SELECT debit_reason, ABS(amount)::numeric(12,2) AS amount
+         FROM reserve_pool_ledger
+        WHERE project_id = $1 AND direction = 'debit'
+        ORDER BY debit_reason`,
+      [p],
+    )
+  ).rows;
+  assert.deepEqual(
+    debits.map((r: { debit_reason: string }) => r.debit_reason),
+    ["bonus_release", "recovery_pool"],
+    "what was earned, and the rest of the margin",
+  );
+  const spent = debits.reduce((t: number, r: { amount: string }) => t + Number(r.amount), 0);
+  assert.equal(spent.toFixed(2), margin.toFixed(2), "the two entries are the whole margin");
+
+  const balance = await pool.query(
+    `SELECT COALESCE(SUM(amount), 0)::numeric(12,2) AS b FROM reserve_pool_ledger WHERE project_id = $1`,
+    [p],
+  );
+  assert.equal(Number(balance.rows[0].b).toFixed(2), "0.00", "nothing is left to offer a second time");
+
+  // The entries stand for money the splits actually moved.
+  const splits = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM revenue_splits WHERE contract_id = $1 AND source_kind = 'bonus_release'`,
+    [p],
+  );
+  assert.ok(splits.rows[0].n > 0, "the earned margin was paid through the split engine");
+});
+
 test("hourly: each paid invoice credits its own hours, and the graduated release takes out exactly what went in", async () => {
   const p = await hourlyEngagement("Hourly graduated");
   const perHour = Number((await project(p)).talent_bonus_amount);
@@ -564,16 +613,25 @@ for (const c of [
     const decided = await state();
     assert.equal(decided.bonus_decision, "reconciled");
 
+    // The settle page spends the reserve itself now: bonus_release for
+    // what the blend earned, recovery_pool for the rest of the margin.
+    // Before that landed this read empty, and the page went on showing
+    // the whole margin as still held after it had been paid.
+    const debitsOf = async () =>
+      (
+        await pool.query(
+          `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit' ORDER BY debit_reason`,
+          [p],
+        )
+      ).rows;
+    const afterSettle = await debitsOf();
+
     await assert.rejects(
       reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
       /already recorded/,
     );
 
-    const debits = await pool.query(
-      `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
-      [p],
-    );
-    assert.deepEqual(debits.rows, [], `a refused release writes no reserve debit (would have been ${c.expect})`);
+    assert.deepEqual(await debitsOf(), afterSettle, `a refused release adds no reserve debit of its own (would have been ${c.expect})`);
     assert.deepEqual(await state(), decided, "decision, splits, composites, recovery pool and reserve all untouched");
   });
 }
@@ -592,6 +650,16 @@ test("a graduated release that read the contract before the settle page decided 
   await bonus.executeBonusDecision(form({ projectId: p }));
   staleProject = readBefore as unknown as Record<string, unknown>;
 
+  // What the settle page itself spent, before the losing request runs.
+  const debitsOf = async () =>
+    (
+      await pool.query(
+        `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit' ORDER BY debit_reason`,
+        [p],
+      )
+    ).rows;
+  const afterSettle = await debitsOf();
+
   // Past the early refusal on its stale read, so only the claim stands
   // between it and the reserve.
   await assert.rejects(
@@ -600,11 +668,7 @@ test("a graduated release that read the contract before the settle page decided 
   );
   staleProject = null;
 
-  const debits = await pool.query(
-    `SELECT debit_reason, amount FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit'`,
-    [p],
-  );
-  assert.deepEqual(debits.rows, [], "the losing request writes no reserve debit");
+  assert.deepEqual(await debitsOf(), afterSettle, "the losing request adds no reserve debit of its own");
   const row = await pool.query(
     `SELECT p.bonus_decision,
             (SELECT COALESCE(SUM(amount), 0)::numeric(12,2) FROM reserve_pool_ledger WHERE project_id = p.id) AS reserve,
@@ -613,7 +677,11 @@ test("a graduated release that read the contract before the settle page decided 
     [p],
   );
   assert.equal(row.rows[0].bonus_decision, "reconciled", "the settle page's decision stands");
-  assert.equal(Number(row.rows[0].reserve).toFixed(2), (Number((await project(p)).talent_bonus_amount) * 40).toFixed(2), "the reserve still holds the whole margin");
+  // Zero, not the whole margin. The settle page paid what was earned
+  // and parked the rest, and both left the reserve. A reserve still
+  // reading the full margin here is the screen that invites an admin
+  // to pay it a second time.
+  assert.equal(Number(row.rows[0].reserve).toFixed(2), "0.00", "the settle page spent the margin it held");
   assert.equal(row.rows[0].reserve_audits, 1, "only the credit on payment, no release or coverage logged");
 });
 

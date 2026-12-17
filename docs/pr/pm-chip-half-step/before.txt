@@ -1,0 +1,54 @@
+Before: the source of main (f38f7f2) with this branch's three test files copied in.
+TEST_DATABASE_URL = fm_f13_test, a database created and migrated this session.
+
+== tests/integration/reserve-rating-chips.test.ts
+✔ seed: a pending contract rated 4.0 stars by the PM and the client, and two released ones
+✖ the PM and client chips read 8 half-steps as 4 out of 5, never 8
+✖ a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+✖ a composite snapshotted in stars reads as stars out of 5
+ℹ tests 4
+ℹ pass 1
+ℹ fail 3
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Admin \(PM\) 4 \/ 5 source: project\.pmEngagementRating/
+    AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /admin 8\.00|composite 8\.000|admin 8 \/ 5|composite 8 \/ 5/
+    AssertionError [ERR_ASSERTION]: The input did not match the regular expression /admin 4 \/ 5 · peer [dash] · client [dash]/
+
+== src/lib/ratings.test.ts
+✔ 1..5 stars become half-steps 2..10, the scale the PM and admin writers use
+✔ a skip is null, not a low score
+✔ anything that is not a whole star from 1 to 5 is refused, never rounded or clamped
+✖ formatStarsOutOfFive: every half-step, converted, reads as its stars out of 5
+✖ formatStarsOutOfFive: a value that cannot be stars is refused, never printed over 5
+ℹ tests 5
+ℹ pass 3
+ℹ fail 2
+    TypeError [Error]: (0 , import_ratings.formatStarsOutOfFive) is not a function
+    TypeError [Error]: (0 , import_ratings.formatStarsOutOfFive) is not a function
+
+== src/components/RatingOutOfFive.test.ts
+✖ a chip shows stars out of 5 through the shared formatter
+✖ a chip handed an unconverted half-step says off scale, never 8.0 / 5
+✖ a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored
+✖ snapshotOffScale is true only when some value cannot be stars
+ℹ tests 4
+ℹ pass 0
+ℹ fail 4
+    Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/components/RatingOutOfFive' imported from src/components/RatingOutOfFive.test.ts
+    Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/components/RatingOutOfFive' imported from src/components/RatingOutOfFive.test.ts
+    Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/components/RatingOutOfFive' imported from src/components/RatingOutOfFive.test.ts
+    Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/components/RatingOutOfFive' imported from src/components/RatingOutOfFive.test.ts
+
+
+What the page on main printed, copied from the assertion inputs of the
+three failing integration tests (each string is in the raw output):
+    Admin (PM) 4.0 / 5 source: project.pmEngagementRating
+    Client 4.0 / 5 source: customer_feedback (most recent)
+    Ozy B. [dash] admin 8.00 · peer [dash] · client [dash] composite 8.000 → release 100.0%
+    Ozy B. [dash] admin 4.00 · peer [dash] · client [dash] composite 4.000 → release 80.0%
+([dash] is the page's own separator and missing-value glyph, written
+out here so this file carries no em-dash.)
+
+So on main the PM chip already converts (#372): its test fails only on
+the format, "4.0 / 5" where the shared formatter gives "4 / 5". The
+composites list is the leak: a snapshot written before #372 prints its
+half-steps (8.00, 8.000) beside a release percentage, with no scale.

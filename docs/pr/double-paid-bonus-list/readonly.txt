@@ -1,0 +1,14 @@
+## main() run for real against fm_seed, with a write added at the top of build() (after its read-only check)
+$ DATABASE_URL=.../fm_seed npx tsx scripts/double-paid-bonus-report.ts
+cannot execute UPDATE in a read-only transaction
+exit 1
+
+## main() with BEGIN TRANSACTION READ ONLY changed to plain BEGIN (no other change)
+The double-paid bonus report runs only inside a READ ONLY transaction.
+exit 1
+
+## control: both changes together (no READ ONLY in main(), no guard in build(), the write added)
+write ran inside the transaction: 12 rows
+## Listed (2)
+exit 0
+the ledger after the control run (count|md5): 12|2ceac13f5e6f9fed275cfbbcaaacd3be, unchanged from report-output.txt: main() always ends in ROLLBACK

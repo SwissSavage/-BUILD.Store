@@ -1,0 +1,11 @@
+main as it is
+  ℹ tests 36 ℹ pass 36 ℹ fail 0
+  ✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing
+
+main with M1 (claim never refuses)
+  ℹ tests 36 ℹ pass 36 ℹ fail 0
+  ✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing
+
+main with M2 (claim not guarded on pending)
+  ℹ tests 36 ℹ pass 36 ℹ fail 0
+  ✔ a graduated release that read the contract before the settle page decided it claims before it debits, and moves nothing

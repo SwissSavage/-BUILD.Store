@@ -47,6 +47,10 @@ let realProjects: typeof import("@/lib/readers/projects");
 // Set by a test to hand the actions a project row as it was read
 // before another request changed it: the race, made deterministic.
 let staleProject: Record<string, unknown> | null = null;
+// Holds the settle page at its first reserve entry, after its claim
+// has committed and before it has spent anything from the reserve.
+// Pass-through whenever it is null.
+let reserveGate: { projectId: string; reached: () => void; open: Promise<void> } | null = null;
 let schema: typeof import("@/db/schema");
 
 before(async () => {
@@ -104,6 +108,21 @@ before(async () => {
     },
   });
 
+  const realReservePool = await import("@/lib/writers/reserve-pool");
+  mock.module("@/lib/writers/reserve-pool", {
+    namedExports: {
+      ...realReservePool,
+      appendReserveEntry: async (input: Parameters<typeof realReservePool.appendReserveEntry>[0]) => {
+        const gate = reserveGate;
+        if (gate && gate.projectId === input.projectId) {
+          reserveGate = null;
+          gate.reached();
+          await gate.open;
+        }
+        return realReservePool.appendReserveEntry(input);
+      },
+    },
+  });
   eng = await import("@/lib/engagement-actions");
   invoiceActions = await import("@/lib/invoice-actions");
   bonus = await import("@/lib/bonus-release-actions");
@@ -673,9 +692,9 @@ test("a graduated release that read the contract before the settle page decided 
   // Either refusal is correct and both leave the ledger alone, which
   // is what the assertion below actually checks. But the claim guard
   // is no longer the one firing here, so on this path it is now a
-  // second line of defence that this test does not reach. #371's
-  // protection is intact; its regression test needs a scenario where
-  // the reserve is still funded when the losing request runs.
+  // second line of defence that this test does not reach. The test
+  // after this one reaches it: it runs the losing request while the
+  // reserve is still funded.
   await assert.rejects(
     reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
     /already recorded for this contract by another request|reserve holds 0\.00/,
@@ -697,6 +716,123 @@ test("a graduated release that read the contract before the settle page decided 
   // to pay it a second time.
   assert.equal(Number(row.rows[0].reserve).toFixed(2), "0.00", "the settle page spent the margin it held");
   assert.equal(row.rows[0].reserve_audits, 1, "only the credit on payment, no release or coverage logged");
+});
+
+// ────────────────────────────────────────────────────────────
+// THE CLAIM, REACHED WITH THE RESERVE STILL FUNDED (2026-12-18)
+//
+// Since #385 the settle page empties the reserve, so the test above
+// meets the overdraw guard before the claim, and #371's claim guard
+// went untested. Jamar: "It needs a scenario where the reserve is
+// still funded when the losing request runs."
+//
+// That scenario is real, not contrived. executeBonusDecision runs no
+// transaction: its claim commits first, then the recovery pool credit,
+// then the reserve debits, each its own statement. Between the claim
+// and the first debit the contract reads "reconciled" and the reserve
+// still holds the whole margin. A graduated release that read the
+// contract as pending before the claim, and checks the balance inside
+// that window, passes the overdraw guard. Only the claim stands
+// between it and paying the margin a second time.
+//
+// The settle page is held at its first reserve entry (reserveGate),
+// the stale release runs, then the settle page is let go. Both sides
+// are the real code; only the timing is arranged.
+// ────────────────────────────────────────────────────────────
+test("a stale graduated release inside the settle page's window, reserve still funded, is stopped by the claim and moves nothing", async () => {
+  const p = await hourlyEngagement("Graduated release inside the settle window");
+  const a = await invoice(p, { direction: "coop_to_client", status: "issued", amount: 40 * 59, lines: [hoursLine(40)] });
+  await invoiceActions.markExternalInvoicePaid(form({ id: a, method: "ach_mercury" }));
+  await issuedSheet(p, 40);
+  // 3.0 stars: halfway up the ramp, so the settle page writes both a
+  // recovery_pool and a bonus_release entry once it is let go.
+  await bonus.setPmEngagementRating(form({ projectId: p, rating: "6" }));
+
+  const ledger = async () =>
+    (
+      await pool.query(
+        `SELECT p.bonus_decision,
+                (SELECT COALESCE(SUM(amount), 0)::numeric(12,2) FROM reserve_pool_ledger WHERE project_id = p.id) AS reserve,
+                (SELECT COUNT(*)::int FROM reserve_pool_ledger WHERE project_id = p.id AND direction = 'debit') AS debits,
+                (SELECT COUNT(*)::int FROM revenue_splits WHERE contract_id = p.id) AS splits,
+                (SELECT COUNT(*)::int FROM audit_log_entries WHERE resource_id = p.id AND action LIKE 'reserve.%') AS reserve_audits
+           FROM projects p WHERE p.id = $1`,
+        [p],
+      )
+    ).rows[0];
+
+  const funded = await ledger();
+  assert.equal(funded.bonus_decision, null);
+  assert.ok(Number(funded.reserve) > 0, "the paid invoice credited the reserve");
+  assert.equal(funded.debits, 0);
+
+  // The release's read of the contract: still pending.
+  const readBefore = await realProjects.getProjectById(p);
+  assert.ok(readBefore);
+  assert.equal(readBefore.bonusDecision ?? null, null);
+
+  // The settle page starts, claims, and is held at its first reserve entry.
+  let reached!: () => void;
+  const atGate = new Promise<void>((r) => (reached = r));
+  let open!: () => void;
+  const opened = new Promise<void>((r) => (open = r));
+  reserveGate = { projectId: p, reached, open: opened };
+  const settling = bonus.executeBonusDecision(form({ projectId: p }));
+  try {
+    // Fails closed: if the settle page ever stops writing a reserve
+    // entry, the window this test holds open is gone, and that is a
+    // failure to read, not a test that waits forever.
+    await Promise.race([
+      atGate,
+      settling.then(() => {
+        throw new Error("the settle page finished without writing a reserve entry; there is no window to hold open");
+      }),
+    ]);
+
+    // Inside the window: decided, and nothing spent from the reserve.
+    const inWindow = await ledger();
+    assert.equal(inWindow.bonus_decision, "reconciled", "the settle page's claim has committed");
+    assert.equal(inWindow.reserve, funded.reserve, "the reserve still holds the whole margin, so the overdraw guard has nothing to refuse");
+    assert.equal(inWindow.debits, 0);
+
+    // The losing request. It must be the claim that refuses it.
+    staleProject = readBefore as unknown as Record<string, unknown>;
+    try {
+      await assert.rejects(
+        reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
+        /already recorded for this contract by another request/,
+      );
+    } finally {
+      staleProject = null;
+    }
+
+    const afterLoser = await ledger();
+    assert.deepEqual(afterLoser, inWindow, "the losing request wrote no debit, no split and no reserve audit");
+  } finally {
+    reserveGate = null;
+    open();
+  }
+  await settling;
+
+  // The settle page finishes as if nobody had raced it.
+  const settled = await ledger();
+  assert.equal(settled.bonus_decision, "reconciled");
+  assert.equal(Number(settled.reserve).toFixed(2), "0.00", "the settle page spent the margin, once");
+  const debits = (
+    await pool.query(
+      `SELECT debit_reason, recipient_id FROM reserve_pool_ledger WHERE project_id = $1 AND direction = 'debit' ORDER BY debit_reason`,
+      [p],
+    )
+  ).rows;
+  assert.deepEqual(
+    debits,
+    [
+      { debit_reason: "bonus_release", recipient_id: null },
+      { debit_reason: "recovery_pool", recipient_id: null },
+    ],
+    "only the settle page's two entries, neither naming a recipient",
+  );
+  assert.equal(settled.reserve_audits, 1, "only the credit on payment, no graduated release or coverage logged");
 });
 
 // ── billed hours held against the timesheet (decision 3) ─────────

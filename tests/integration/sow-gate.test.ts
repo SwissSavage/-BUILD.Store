@@ -20,6 +20,7 @@ import { after, before, beforeEach, mock, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import { withMigrationScopedTo } from "./migration-scope";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url) {
@@ -727,8 +728,12 @@ test("0065 lets running contracts keep going and leaves awarded ones waiting", a
   const sql = readFileSync("drizzle/0065_sow_gate_and_filing.sql", "utf8");
   const start = sql.indexOf('UPDATE "projects" p');
   const backfill = sql.slice(start, sql.indexOf(");", start) + 2);
-  await pool.query(backfill);
-  await pool.query(backfill); // idempotent
+  // Over this test's contracts only: the backfill waives the gate on
+  // every running contract, other files' included (migration-scope.ts).
+  await withMigrationScopedTo(pool, { projects: [running, waiting, done, logged] }, async (client) => {
+    await client.query(backfill);
+    await client.query(backfill); // idempotent
+  });
 
   const r = await projectRow(running);
   assert.ok(r.sow_waived_at, "work already running is allowed to continue");

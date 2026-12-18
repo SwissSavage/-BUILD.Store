@@ -22,6 +22,7 @@ import { after, before, mock, test } from "node:test";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import { withMigrationScopedTo } from "./migration-scope";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url) {
@@ -351,7 +352,14 @@ test("backfill 0067 files envelopes the audit log proves complete, and only thos
   await oldState(unproven, "DOCUMENT_SIGNED");
 
   const sql = readFileSync("drizzle/0067_agreements_signed_at_backfill.sql", "utf8");
-  await pool.query(sql);
+  // Over this test's agreements only: the backfill dates every agreement
+  // with a completion entry, other files' included (migration-scope.ts).
+  const mine = [...(await rows(proven)), ...(await rows(unproven))].map((r) => r.id);
+  const backfill = () =>
+    withMigrationScopedTo(pool, { agreements: mine }, async (client) => {
+      await client.query(sql);
+    });
+  await backfill();
 
   const filed = await rows(proven);
   assert.ok(filed.every((r) => r.signature_status === "completed"));
@@ -366,7 +374,7 @@ test("backfill 0067 files envelopes the audit log proves complete, and only thos
   assert.equal((await outstandingOn(unproven)).length, 2);
 
   // Idempotent: a second run changes nothing.
-  await pool.query(sql);
+  await backfill();
   assert.deepEqual(await rows(proven), filed);
   assert.deepEqual(await rows(unproven), left);
 });

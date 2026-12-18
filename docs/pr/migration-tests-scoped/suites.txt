@@ -1,0 +1,40 @@
+Branch fix/migration-tests-scoped on #382's head (3e5140c), local Postgres 14.21, fresh database migrated by scripts/migrate.mjs (76 migrations).
+
+== npm run typecheck
+✓ use-server exports clean (603 files scanned)
+✓ client components stay off the database (68 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (269 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+typecheck exit 0
+
+== npm test
+ℹ tests 67
+ℹ pass 67
+ℹ fail 0
+unit exit 0
+
+== npm run test:integration, run 1 of 3 in a row
+ℹ tests 181
+ℹ pass 181
+ℹ fail 0
+integration run 1 exit 0
+
+== npm run test:integration, run 2 of 3 in a row
+ℹ tests 181
+ℹ pass 181
+ℹ fail 0
+integration run 2 exit 0
+
+== npm run test:integration, run 3 of 3 in a row
+ℹ tests 181
+ℹ pass 181
+ℹ fail 0
+integration run 3 exit 0
+
+Rebased onto main 2d43159 (after #385), 2026-12-18, Postgres 14.21 local, fresh database, 76 migrations:
+  integration run 1: tests 182, pass 182, fail 0
+  integration run 2: tests 182, pass 182, fail 0

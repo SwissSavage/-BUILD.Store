@@ -1,0 +1,11 @@
+M1 claim never refuses (throw skipped)
+  ℹ pass 36 ℹ fail 1
+  failing: a stale graduated release inside the settle page's window, reserve still funded, is stopped by the claim and moves nothing
+
+M2 claim not guarded on pending (overwrites the settle page's decision)
+  ℹ pass 36 ℹ fail 1
+  failing: a stale graduated release inside the settle page's window, reserve still funded, is stopped by the claim and moves nothing
+
+M3 gate never holds the settle page (no window)
+  ℹ pass 36 ℹ fail 1
+  failing: a stale graduated release inside the settle page's window, reserve still funded, is stopped by the claim and moves nothing

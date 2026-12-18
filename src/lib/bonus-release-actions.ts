@@ -33,7 +33,10 @@ import {
 import { getProjectById } from "@/lib/readers/projects";
 import { customerFeedback as customerFeedbackTable } from "@/db/schema";
 import { customerFeedbackReader } from "@/lib/readers";
-import { creditRecoveryPool } from "@/lib/writers/reserve-pool";
+import {
+  appendReserveEntry,
+  creditRecoveryPool,
+} from "@/lib/writers/reserve-pool";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { reconcileBonusMargin } from "@/lib/bonus-reconciliation";
 import { marginTotalsFor } from "@/lib/margin-totals";
@@ -276,6 +279,52 @@ export async function executeBonusDecision(formData: FormData) {
     await creditRecoveryPool(projectId, uncommittedAmount);
   }
 
+  // ────────────────────────────────────────────────────────────
+  // THE RESERVE IS DEBITED WHERE THE MARGIN IS SPENT (2026-12-17)
+  //
+  // This path paid through revenue_splits and never touched
+  // reserve_pool_ledger. The ledger is the pool: the balance on
+  // /admin/reserve is the sum of its entries and nothing else. So a
+  // contract settled here still showed its whole margin held, and the
+  // rebate form on that page still offered the full amount, after the
+  // money had already gone out through the splits below.
+  //
+  // Nobody misread that screen. The screen was wrong, and an admin
+  // acting on it correctly would have paid the same margin a second
+  // time. The other way to pay twice, through the graduated release,
+  // was closed in #371; this one needed no race and no second tab.
+  //
+  // Two entries, and they sum to the whole margin, so a settled
+  // contract leaves its reserve at zero. "Every dollar should be
+  // earned, or distributed, by the time that we're done."
+  //
+  //   bonus_release   what the blend earned, paid below.
+  //   recovery_pool   the rest of the MARGIN, parked.
+  //
+  // The recovery pool credit above is a different and larger figure:
+  // uncommittedCents is what the whole contract has left over
+  // (contract value less what the contributor was paid less
+  // commission), not the unearned part of the margin. Only the margin
+  // was ever credited to this reserve, so only the margin can leave
+  // it. Conflating the two would debit the reserve for money it never
+  // held.
+  //
+  // Written after the claim above, never before. #371's lesson: a
+  // request that loses the claim must have spent nothing.
+  // ────────────────────────────────────────────────────────────
+  if (recon.unearnedMarginCents > 0) {
+    await appendReserveEntry({
+      projectId,
+      amount: recon.unearnedMarginCents / 100,
+      direction: "debit",
+      creditReason: null,
+      debitReason: "recovery_pool",
+      recipientId: null,
+      actorUserId: admin.id,
+      rationale: `Unearned margin on a blend of ${recon.blend.value === null ? "no rating" : `${recon.blend.value.toFixed(2)} stars`} — held rather than paid.`,
+    });
+  }
+
   // Pay what was earned. Zero is a real answer at or below 2.0, and
   // the split engine must not be handed it.
   if (recon.earnedMarginCents > 0) {
@@ -324,6 +373,20 @@ export async function executeBonusDecision(formData: FormData) {
           },
           actorUserId: admin.id,
           noteContext: `Bonus release on ${project.title}`,
+        });
+        // Only once the split actually wrote. A debit recorded against
+        // a payout that threw would say the reserve spent money that
+        // never left it, which is the same lie as the missing debit,
+        // pointing the other way.
+        await appendReserveEntry({
+          projectId,
+          amount: bonusAmount,
+          direction: "debit",
+          creditReason: null,
+          debitReason: "bonus_release",
+          recipientId: null,
+          actorUserId: admin.id,
+          rationale: `Earned margin paid through the settlement split, 85/12/1.5/1.5 across ${members.length} contributor${members.length === 1 ? "" : "s"}, the admins on the deal, treasury and the liquidity pool. Recipient is left null because the reserve paid the split, not one person.`,
         });
       } catch (err) {
         // eslint-disable-next-line no-console

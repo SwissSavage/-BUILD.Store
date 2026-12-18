@@ -324,22 +324,40 @@ test("lists reconciled contracts with bonus_release, peer_coverage or recovery_p
   assert.equal(a.reconcilePaidCents, margin);
   assert.equal(a.reconcileContributorCents, Math.round(margin * 0.85));
   assert.deepEqual(a.reconcileSplits.map((s) => s.pool).sort(), ["admin", "contributor", "reserve", "reserve"]);
+  // Two entries, because the settle page now spends the reserve itself.
+  // Its own debit names nobody: the reserve paid a split, not a person.
+  // The second names Ozy B., which is what makes this contract listed.
+  // Both are shown, because the reader needs the whole ledger to see
+  // that more left the reserve than was ever credited to it.
   assert.deepEqual(
     a.debits.map((d) => [d.reason, d.ledgerAmountCents, d.recipient, d.whenAgainstDecision]),
-    [["bonus_release", -margin, "Ozy B.", "after the decision"]],
+    [
+      ["bonus_release", -margin, "no recipient recorded", "after the decision"],
+      ["bonus_release", -margin, "Ozy B.", "after the decision"],
+    ],
   );
-  assert.equal(a.debitCents.bonus_release, margin);
-  assert.equal(a.debitTotalCents, margin);
-  assert.equal(a.reserveBalanceCents, 0, "credited the margin on payment, debited it again");
+  assert.equal(a.debitCents.bonus_release, margin * 2);
+  assert.equal(a.debitTotalCents, margin * 2);
+  assert.equal(a.reserveBalanceCents, -margin, "the margin credited once and paid out twice");
 
   const b = byId(peer.p);
-  assert.deepEqual(b.debits.map((d) => [d.reason, d.recipient]), [["peer_coverage", "Ada A."]]);
+  assert.deepEqual(b.debits.map((d) => [d.reason, d.recipient]), [
+    ["bonus_release", "no recipient recorded"],
+    ["peer_coverage", "Ada A."],
+  ]);
   assert.equal(b.debitCents.peer_coverage, margin);
 
   const c = byId(rec.p);
   assert.equal(c.blendStars, null, "no signal");
   assert.equal(c.reconcilePaidCents, margin, "no signal pays the full margin");
-  assert.deepEqual(c.debits.map((d) => [d.reason, d.recipientId, d.recipient]), [["recovery_pool", null, "Engagement Recovery Pool"]]);
+  // No signal pays the whole margin, so settlement writes a
+  // bonus_release and no recovery_pool entry of its own. The
+  // recovery_pool row below is the second payout, which is why
+  // counting rows per reason would not have caught this one.
+  assert.deepEqual(c.debits.map((d) => [d.reason, d.recipientId, d.recipient]), [
+    ["bonus_release", null, "no recipient recorded"],
+    ["recovery_pool", null, "Engagement Recovery Pool"],
+  ]);
   assert.equal(
     c.recoveryPool?.balanceCents,
     (c.recordedUncommittedCents as number) + margin,
@@ -349,9 +367,13 @@ test("lists reconciled contracts with bonus_release, peer_coverage or recovery_p
   const d = byId(first.p);
   assert.deepEqual(
     d.debits.map((x) => [x.reason, x.whenAgainstDecision]),
-    [["bonus_release", "before the decision"], ["peer_coverage", "before the decision"]],
+    [
+      ["bonus_release", "before the decision"],
+      ["peer_coverage", "before the decision"],
+      ["bonus_release", "after the decision"],
+    ],
   );
-  assert.equal(d.debitTotalCents, margin);
+  assert.equal(d.debitTotalCents, margin * 2);
   assert.equal(d.reconcilePaidCents, margin);
 
   const e = byId(bare.p);

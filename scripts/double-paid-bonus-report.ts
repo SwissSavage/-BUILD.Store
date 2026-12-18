@@ -158,15 +158,69 @@ export async function build(db: PoolClient) {
     )
   ).rows[0];
 
-  // The shape, exactly as named. No direction filter on purpose: a row
-  // carrying one of these reasons is listed whatever its direction says.
+  // ────────────────────────────────────────────────────────────
+  // SETTLEMENT'S OWN DEBITS ARE NOT EVIDENCE (2026-12-18)
+  //
+  // When this was written, executeBonusDecision paid only through
+  // revenue splits and never touched reserve_pool_ledger, so any payout
+  // debit beside a 'reconciled' decision meant a second payment. That
+  // is no longer true. The settle page now spends the reserve it holds:
+  // one bonus_release for what the blend earned, one recovery_pool for
+  // the rest of the margin, both with no recipient, both written after
+  // the decision. Left as it was, this report would list every settled
+  // contract and find nothing.
+  //
+  // So the shape is now a payout debit settlement itself cannot have
+  // written. Three signals, any one of which lists the contract:
+  //
+  //   a recipient    Settlement names nobody: the reserve paid a split,
+  //                  not a person. The graduated release always names
+  //                  one on bonus_release and peer_coverage.
+  //   before the     Settlement writes after it claims the decision. A
+  //   decision       debit older than bonus_decided_at was written by
+  //                  something else, or while the bonus was pending and
+  //                  reconciled afterwards. A contract with debits and
+  //                  no bonus_decided_at at all cannot be vouched for
+  //                  either way, so it is listed.
+  //   overdrawn      Settlement spends exactly what the reserve holds,
+  //                  so a contract it settled sits at zero. Payout
+  //                  debits totalling more than the credits means more
+  //                  left the reserve than the margin ever put in, and
+  //                  that is the harm itself rather than a proxy for
+  //                  it. It is the only signal that catches a second
+  //                  payout which named nobody and was written after
+  //                  the decision. Credits and payout debits only: a
+  //                  client_rebate is a different decision and does not
+  //                  make a contract double paid.
+  //
+  // No direction filter, as before: a row carrying one of these reasons
+  // is read whatever its direction says.
+  // ────────────────────────────────────────────────────────────
   const contracts = await db.query(
     `SELECT p.id, p.title, p.deleted_at, p.assigned_member_ids, p.bonus_decision, p.bonus_decided_at,
             p.bonus_earned_amount, p.bonus_uncommitted_amount, p.bonus_blend_half_steps
        FROM projects p
       WHERE p.bonus_decision = 'reconciled'
-        AND EXISTS (SELECT 1 FROM reserve_pool_ledger l
-                     WHERE l.project_id = p.id AND l.debit_reason = ANY($1))
+        AND (
+              EXISTS (
+                SELECT 1 FROM reserve_pool_ledger l
+                 WHERE l.project_id = p.id
+                   AND l.debit_reason = ANY($1)
+                   AND (
+                         l.recipient_id IS NOT NULL
+                      OR p.bonus_decided_at IS NULL
+                      OR l.created_at < p.bonus_decided_at
+                   )
+              )
+           OR (
+                SELECT COALESCE(SUM(CASE WHEN l.debit_reason = ANY($1)
+                                         THEN ABS(l.amount) ELSE 0 END), 0)
+                     > COALESCE(SUM(CASE WHEN l.direction = 'credit'
+                                         THEN l.amount ELSE 0 END), 0)
+                  FROM reserve_pool_ledger l
+                 WHERE l.project_id = p.id
+              )
+            )
       ORDER BY p.bonus_decided_at NULLS LAST, p.title, p.id`,
     [reasons],
   );
@@ -331,7 +385,7 @@ export function render(r: Awaited<ReturnType<typeof build>>): string {
   out.push(`Generated ${r.generatedAt}. Read-only: nothing was written.`);
   out.push("");
   out.push(
-    "The shape: bonus_decision = 'reconciled' and at least one bonus_release, peer_coverage or recovery_pool entry in reserve_pool_ledger. The settle page pays the margin through bonus_release revenue splits; those debits pay it out of the reserve. This is a list to read. Nothing below has been corrected.",
+    "The shape: bonus_decision = 'reconciled' and at least one bonus_release, peer_coverage or recovery_pool entry in reserve_pool_ledger that settlement itself could not have written. Settlement spends the reserve too, so its own entries are not evidence: it names no recipient, writes after it claims the decision, and spends exactly what the reserve holds. A debit that names someone, predates the decision, or takes the reserve past what was ever credited to it is the second payment. This is a list to read. Nothing below has been corrected.",
   );
   out.push("");
   out.push(

@@ -38,6 +38,7 @@ const FOOTER_GROUPS: FooterGroup[] = [
   {
     title: "Future Modern",
     links: [
+      { href: "https://afuturemodern.com", label: "Future Modern", external: true },
       { href: "/portfolio?pillar=stem", label: "STEM" },
       { href: "/portfolio?pillar=creative-media", label: "Creative Media" },
       { href: "/portfolio?pillar=professional-services", label: "Professional Services" },

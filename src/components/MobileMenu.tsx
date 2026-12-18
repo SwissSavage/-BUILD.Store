@@ -20,6 +20,7 @@ import { useState } from "react";
 import Link from "next/link";
 
 const links = [
+  { href: "https://afuturemodern.com", label: "Future Modern" },
   { href: "/about", label: "About" },
   { href: "/store", label: "Store" },
   { href: "/portfolio", label: "Portfolio" },

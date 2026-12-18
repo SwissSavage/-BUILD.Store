@@ -4920,6 +4920,7 @@ export type AuditLogAction =
   | "contract.disposition_set"
   | "contract.review_round_opened"
   | "contract.review_round_closed"
+  | "contract.review_nudge_sent"
   | "contract.revenue_split_recorded"
   // Bookings + calendar (cross-tier)
   | "booking.request_created"
@@ -5130,6 +5131,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "contract.disposition_set": "Disposition set",
   "contract.review_round_opened": "Review round opened",
   "contract.review_round_closed": "Review round closed",
+  "contract.review_nudge_sent": "Review nudge sent",
   "contract.bonus_reclaimed": "Bonus reclaimed",
   "contract.revenue_split_recorded": "Revenue split recorded",
   "booking.request_created": "Booking requested",

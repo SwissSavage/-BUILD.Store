@@ -285,9 +285,13 @@ export default async function ContractReviewsPage({
         review email link or nudge."
 
         These are not mock-ups. The same reviewInviteEmail() that
-        openReviewRound sends renders this block, so what an admin
-        reads here is the message. If the copy changes, both move
-        together or neither does.
+        openReviewRound sends renders the opening block, and the same
+        reviewNudgeEmail() that remindClientForFeedback sends renders
+        the client's nudge. If the copy changes, both move together or
+        neither does.
+
+        The member nudge is an in-app notification, so there is no
+        email to show and the card says so rather than previewing one.
       */}
       <section className="mt-10">
         <h2 className="font-display text-2xl font-semibold">
@@ -341,13 +345,40 @@ export default async function ContractReviewsPage({
                 <CardTitle className="mt-5 text-base">
                   If they haven&apos;t answered
                 </CardTitle>
-                <p className="mt-2 text-xs uppercase tracking-wider text-ink-muted">
-                  Subject
-                </p>
-                <p className="text-sm">{nudge.subject}</p>
-                <pre className="mt-3 whitespace-pre-wrap rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-xs leading-relaxed text-ink-muted">
-                  {nudge.text}
-                </pre>
+                {/*
+                  The two audiences are chased down different channels,
+                  so only one of them has an email to preview.
+
+                  The client gets this message, from this function,
+                  with a fresh feedback link on the end
+                  (remindClientForFeedback). Until 2026-12-18 nothing
+                  sent it and this block previewed a message that did
+                  not exist.
+
+                  Members are chased in the app, because they are
+                  signed in and the work is here. Showing them an email
+                  preview would be the same lie pointing the other way.
+                */}
+                {audience === "client" ? (
+                  <>
+                    <p className="mt-2 text-xs uppercase tracking-wider text-ink-muted">
+                      Subject
+                    </p>
+                    <p className="text-sm">{nudge.subject}</p>
+                    <pre className="mt-3 whitespace-pre-wrap rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-xs leading-relaxed text-ink-muted">
+                      {nudge.text}
+                    </pre>
+                    <p className="mt-2 text-[11px] text-ink-faint">
+                      Sent by email, with a fresh link that expires.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm text-ink-muted">
+                    Not an email. Everyone still owing a review gets a
+                    notification in the app, linking to the review page
+                    for this engagement.
+                  </p>
+                )}
               </Card>
             );
           })}

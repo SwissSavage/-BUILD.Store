@@ -367,9 +367,17 @@ test("an edit after a row that names nobody is refused, with what to do, and wri
 });
 
 // ── an admin says who they are for ───────────────────────────────
-async function attribute(projectId: string, termsId: string, talentUserId: string, reason: string) {
+async function attribute(
+  projectId: string,
+  termsId: string,
+  talentUserId: string,
+  reason: string,
+  // Who the form showed the terms addressed to; undefined for a row
+  // that named nobody, as the form sends it.
+  currentTalentUserId?: string,
+) {
   actor = admin;
-  return eng.attributeEngagementTerms(null, form({ projectId, termsId, talentUserId, reason }));
+  return eng.attributeEngagementTerms(null, form({ projectId, termsId, talentUserId, reason, currentTalentUserId }));
 }
 
 test("an admin attributes terms that name nobody, on the record, and only then can that Builder decide", async () => {
@@ -416,10 +424,11 @@ test("an admin attributes terms that name nobody, on the record, and only then c
   );
   assert.deepEqual(notes.map((n) => n.user_id), [builderA.id]);
 
-  // Once named, it cannot be named again: a second click changes nothing.
+  // A second click of the same form, which still believes the row names
+  // nobody, changes nothing: the row is not what that form was shown.
   const again = await attribute(projectId, row.id, builderB.id as string, "Changed my mind about this one.");
   assert.equal(again.ok, false);
-  assert.match((again as { error: string }).error, /already name a Builder/);
+  assert.match((again as { error: string }).error, /changed since this page was opened/);
   assert.equal((await termsRows(projectId))[0].talent_user_id, builderA.id);
 
   assert.ok((await waitingOn(builderA)).includes(projectId));
@@ -427,20 +436,90 @@ test("an admin attributes terms that name nobody, on the record, and only then c
   assert.deepEqual(await decide(builderA, projectId, "accept", 1), { ok: true, state: "accepted" });
 });
 
-test("an admin cannot re-address terms that already name a Builder, or terms already decided", async () => {
-  const named = await compose();
-  await setRoster(named, [builderA.id, builderB.id]);
-  const [n] = await termsRows(named);
-  const res = await attribute(named, n.id, builderB.id as string, "Trying to move it to B instead.");
-  assert.equal(res.ok, false);
-  assert.equal((await termsRows(named))[0].talent_user_id, builderA.id);
+// ── re-addressing a row that already names someone (2026-12-18) ──
+// Jamar, after #369: "Relax that guard so an admin can re-address a
+// pending row that already names someone, with a reason, same audit
+// entry." Every other rule of attribution still holds.
+test("an admin re-addresses pending terms that already name a Builder, on the record, and only the new addressee can decide", async () => {
+  const projectId = await compose();
+  await setRoster(projectId, [builderA.id, builderB.id]);
+  const [row] = await termsRows(projectId);
+  assert.equal(row.talent_user_id, builderA.id, "composed for A");
+
+  actor = builderA;
+  await assert.rejects(
+    eng.attributeEngagementTerms(null, form({ projectId, termsId: row.id, talentUserId: builderA.id as string, reason: "Keeping it mine, honestly.", currentTalentUserId: builderA.id as string })),
+    /not an admin/,
+  );
+  const noReason = await attribute(projectId, row.id, builderB.id as string, "B", builderA.id as string);
+  assert.match((noReason as { error: string }).error, /Say how you know/);
+  const offRoster = await attribute(projectId, row.id, admin.id as string, "Checked with the client on the call.", builderA.id as string);
+  assert.match((offRoster as { error: string }).error, /not on this engagement/);
+  const same = await attribute(projectId, row.id, builderA.id as string, "Checked with the client on the call.", builderA.id as string);
+  assert.match((same as { error: string }).error, /already addressed to that Builder/);
+  assert.equal((await termsRows(projectId))[0].talent_user_id, builderA.id, "refusals write nothing");
+
+  const ok = await attribute(projectId, row.id, builderB.id as string, "The client confirmed on the call it was put to B.", builderA.id as string);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.match((ok as { message: string }).message, /instead of/);
+  assert.equal((await termsRows(projectId))[0].talent_user_id, builderB.id);
+
+  const { rows: audit } = await pool.query(
+    `SELECT action, before, after, reason FROM audit_log_entries
+      WHERE resource_id = $1 AND after ? 'attributedBy'`,
+    [projectId],
+  );
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].action, "contract.terms_attributed", "the same audit entry as attributing a blank row");
+  assert.equal(audit[0].before.talentUserId, builderA.id, "before says who it was addressed to");
+  assert.equal(audit[0].after.talentUserId, builderB.id);
+  assert.equal(audit[0].after.attributedBy, "admin");
+  assert.equal(audit[0].reason, "The client confirmed on the call it was put to B.");
+  const { rows: notes } = await pool.query(
+    `SELECT user_id FROM notifications WHERE href = $1 AND title LIKE 'Terms waiting on you:%'`,
+    [`/projects/${projectId}/review`],
+  );
+  assert.deepEqual(notes.map((n) => n.user_id), [builderB.id], "the new addressee is told");
+
+  assert.ok((await waitingOn(builderB)).includes(projectId));
+  assert.ok(!(await waitingOn(builderA)).includes(projectId), "no longer waiting on A");
+  assert.equal((await decide(builderA, projectId, "accept", 1)).ok, false, "A can no longer decide it");
+  assert.deepEqual(await decide(builderB, projectId, "accept", 1), { ok: true, state: "accepted" });
+});
+
+test("a stale or repeated re-address changes nothing, and decided terms cannot be re-addressed", async () => {
+  const projectId = await compose();
+  await setRoster(projectId, [builderA.id, builderB.id]);
+  const [row] = await termsRows(projectId);
+  const moved = await attribute(projectId, row.id, builderB.id as string, "The client confirmed it was put to B.", builderA.id as string);
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+
+  // The same form submitted again, or a form opened before that change:
+  // it still believes the row names A.
+  const repeat = await attribute(projectId, row.id, builderB.id as string, "The client confirmed it was put to B.", builderA.id as string);
+  assert.match((repeat as { error: string }).error, /changed since this page was opened/);
+  const stale = await attribute(projectId, row.id, builderA.id as string, "Putting it back to A from an old tab.", builderA.id as string);
+  assert.match((stale as { error: string }).error, /already addressed to that Builder|changed since this page was opened/);
+  // A form that never sent who it showed is treated as showing nobody.
+  const blind = await attribute(projectId, row.id, builderA.id as string, "No idea who it names right now.");
+  assert.match((blind as { error: string }).error, /changed since this page was opened/);
+  assert.equal((await termsRows(projectId))[0].talent_user_id, builderB.id);
+  const { rows: audit } = await pool.query(
+    `SELECT 1 FROM audit_log_entries WHERE resource_id = $1 AND action = 'contract.terms_attributed'`,
+    [projectId],
+  );
+  assert.equal(audit.length, 1, "only the one re-address is on the record");
 
   const decided = await compose();
+  await setRoster(decided, [builderA.id, builderB.id]);
   assert.deepEqual(await decide(builderA, decided, "accept", 1), { ok: true, state: "accepted" });
-  await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [decided]);
   const [d] = await termsRows(decided);
+  const res = await attribute(decided, d.id, builderB.id as string, "Rewriting who accepted it.", builderA.id as string);
+  assert.equal(res.ok, false, "a decided row is history");
+  assert.equal((await termsRows(decided))[0].talent_user_id, builderA.id);
+  await pool.query(`UPDATE engagement_terms SET talent_user_id = NULL WHERE project_id = $1`, [decided]);
   const res2 = await attribute(decided, d.id, builderA.id as string, "Filling in history after the fact.");
-  assert.equal(res2.ok, false, "a decided row is history");
+  assert.equal(res2.ok, false, "a decided row is history, named or not");
   assert.equal((await termsRows(decided))[0].talent_user_id, null);
 });
 

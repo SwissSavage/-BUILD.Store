@@ -1,0 +1,7 @@
+Local, Postgres 14.21, fresh database migrated with all 76 migrations, branch head on main 2d43159.
+
+typecheck exit=0
+ℹ tests 67 ℹ pass 67 ℹ fail 0 
+integration run1 exit=0 ℹ tests 179 ℹ pass 179 ℹ fail 0 
+integration run2 exit=0 ℹ tests 179 ℹ pass 179 ℹ fail 0 
+integration run3 exit=0 ℹ tests 179 ℹ pass 179 ℹ fail 0 

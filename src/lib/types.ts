@@ -436,7 +436,11 @@ export interface Project {
    * contract could not see the field that says so.
    */
   engagementBasis: "hourly" | "fixed" | null;
-  /** Client-facing rate or total. Never shown to the Builder. */
+  /**
+   * What the client pays, a rate or a total. Shown to everyone on the
+   * engagement (docs/handoff-engagement-transparency.md). A Builder
+   * still never sets it: it comes off the engagement, not a form.
+   */
   engagementRate: string | null;
   /** Not-to-exceed. Null means no cap agreed. */
   engagementCeilingHours: string | null;
@@ -5035,7 +5039,16 @@ export type AuditLogAction =
    * (2026-12-13, Bayu's review of #364). Before/after hold the figure
    * and the invoices credited. Financial subset.
    */
-  | "contract.collection_reconciled";
+  | "contract.collection_reconciled"
+  /**
+   * An admin said which Builder pending terms that named nobody were
+   * offered to (attributeEngagementTerms, 2026-12-17, review of PR 369).
+   * Its own action, not project.member_assigned: nothing was assigned
+   * to a project, and drizzle/0070 reads project.member_assigned
+   * entries as compose records. Before/after hold the terms row and
+   * who it names; the reason says how the admin knows.
+   */
+  | "contract.terms_attributed";
 
 export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "user.signed_in": "User signed in",
@@ -5188,6 +5201,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "invoice.sent_to_client": "Invoice emailed to the client",
   "invoice.hours_recorded": "Hours recorded on a paid invoice line",
   "contract.collection_reconciled": "Collected revenue and reserve brought up to date",
+  "contract.terms_attributed": "Terms attributed to the Builder they were offered to",
 };
 
 /** Coarse resource kinds referenced from audit entries. Keep aligned

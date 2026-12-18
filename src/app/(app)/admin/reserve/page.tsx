@@ -55,6 +55,11 @@ import { Avatar } from "@/components/Avatar";
 import { StatusPill } from "@/components/StatusPill";
 import { marginTotalsFor } from "@/lib/margin-totals";
 import { toStars } from "@/lib/ratings";
+import {
+  RatingChip,
+  SnapshotStars,
+  snapshotOffScale,
+} from "@/components/RatingOutOfFive";
 
 export const dynamic = "force-dynamic";
 
@@ -62,48 +67,6 @@ const USD_FMT = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
 });
-
-/**
- * Read-only rating display with source attribution. Admin cannot
- * edit — they see the value and where it came from. Renders a
- * "missing" state when the source hasn't submitted yet.
- */
-function RatingChip({
-  label,
-  value,
-  source,
-  compact,
-}: {
-  label: string;
-  value: number | null;
-  source: string;
-  compact?: boolean;
-}) {
-  const missing = value === null;
-  return (
-    <div
-      className={`rounded-md border px-3 py-2 ${
-        missing
-          ? "border-brand-magenta/30 bg-brand-magenta/5"
-          : "border-[var(--surface-border)] bg-[var(--surface-inset)]"
-      } ${compact ? "text-[11px]" : ""}`}
-    >
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-          {label}
-        </span>
-        <span
-          className={`font-mono text-sm ${
-            missing ? "text-brand-magentaText" : "text-ink"
-          }`}
-        >
-          {missing ? "—" : `${value.toFixed(1)} / 5`}
-        </span>
-      </div>
-      <p className="mt-0.5 text-[10px] text-ink-faint">source: {source}</p>
-    </div>
-  );
-}
 
 async function projectsWithActivity(): Promise<Project[]> {
   const [entries, { projects }] = await Promise.all([
@@ -294,19 +257,28 @@ async function ReserveCard({
             Composites ({composites.length})
           </summary>
           <ul className="mt-2 divide-y divide-[var(--surface-border)]">
+            {/*
+              The snapshot's ratings are stars since #372 converted the
+              release's inputs. Before it, the release saved half-steps
+              here, so a 4-star PM rating was snapshotted as 8.00 and
+              its composite as 8.000. Those rows are flagged, not
+              printed as stars; the release they drove stands as
+              recorded.
+            */}
             {composites.map((c) => {
               const user = roster.find((u) => u.id === c.contributorUserId);
               return (
                 <li key={c.id} className="py-2 text-[11px]">
                   <div className="flex items-baseline justify-between gap-3">
                     <span>
-                      {user ? publicName(user) : c.contributorUserId} —
-                      admin {c.adminRating ?? "—"} · peer{" "}
-                      {c.peerRating ?? "—"} · client{" "}
-                      {c.clientRating ?? "—"}
+                      {user ? publicName(user) : c.contributorUserId}:
+                      admin <SnapshotStars value={c.adminRating} /> · peer{" "}
+                      <SnapshotStars value={c.peerRating} /> · client{" "}
+                      <SnapshotStars value={c.clientRating} />
                     </span>
                     <span className="text-ink-faint">
-                      composite {c.weightedComposite} → release{" "}
+                      composite <SnapshotStars value={c.weightedComposite} />{" "}
+                      → release{" "}
                       {(c.bonusReleaseFraction * 100).toFixed(1)}%
                     </span>
                   </div>
@@ -314,6 +286,21 @@ async function ReserveCard({
               );
             })}
           </ul>
+          {composites.some((c) =>
+            snapshotOffScale([
+              c.adminRating,
+              c.peerRating,
+              c.clientRating,
+              c.weightedComposite,
+            ]),
+          ) && (
+            <p className="mt-2 text-[11px] text-ink-muted">
+              A value marked off scale is a half-step saved by an
+              earlier version of this release, which did not convert
+              ratings to stars. It is shown as stored. The release
+              percentage beside it is what that release recorded.
+            </p>
+          )}
         </details>
       )}
 

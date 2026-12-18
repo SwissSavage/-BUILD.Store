@@ -1,0 +1,133 @@
+Page text of /admin/reserve on main (f38f7f2), from the same run as the *-before.png screenshots, ledger and composites opened.
+Em-dashes in the page's own copy are written as [dash] here.
+
+$BUILD.Store
+world-$BUILDing people+products.
+world-$BUILDing people+products.
+Dashboard
+Jobs
+▾
+Store
+▾
+Orders
+Portfolio
+Community
+Admin
+1
+▾
+AA
+▾
+ADMIN · CONTRACT RESERVE POOLS
+Reserve ledger + graduated release
+
+Per-contract reserve pools hold the top − bottom bonus delta until the triangulated composite fires. Graduated release replaces the binary bonus_decision path [dash] each contributor's payout is composite/5 × their share. Unreleased bonus routes to same-contract contributors at composite ≥ 4.5, then residual to the Engagement Recovery Pool.
+
+Reserve audit trail →
+Docs site, released after #372
+
+prj_203a999f-83f4-474b-bfa2-dc0eefaabb44 · balance $0.00 · bonus pool $20.00/hr · status RELEASED
+
+LEDGER (3 ENTRIES)
+Invoice collection (top − bottom delta)
+$800.00
+
+Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_12da68 (800.00).
+
+Bonus release
+-$640.00
+
+Composite 4/5 → released 80.0% of 800.00 bonus share (weighted by 800.00 internal invoice).
+
+Routed to Engagement Recovery Pool
+-$160.00
+
+Residual after peer-coverage distribution [dash] routed to Engagement Recovery Pool.
+
+COMPOSITES (1)
+Ozy B. [dash] admin 4.00 · peer [dash] · client [dash]
+composite 4.000 → release 80.0%
+Brand refresh, released before #372
+
+prj_3d5066a1-3610-4842-82de-0f184143c786 · balance $0.00 · bonus pool $20.00/hr · status RELEASED
+
+LEDGER (2 ENTRIES)
+Invoice collection (top − bottom delta)
+$800.00
+
+Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_24315a (800.00).
+
+Bonus release
+-$800.00
+
+Composite 8/5 → released 100.0% of 800.00 bonus share (weighted by 800.00 internal invoice).
+
+COMPOSITES (1)
+Ozy B. [dash] admin 8.00 · peer [dash] · client [dash]
+composite 8.000 → release 100.0%
+Launch site
+
+prj_a6879dc7-4095-4dfe-ba0a-7aa7b6105cec · balance $800.00 · bonus pool $20.00/hr · status PENDING
+
+LEDGER (1 ENTRY)
+Invoice collection (top − bottom delta)
+$800.00
+
+Bonus margin on 40 hours billed, credited on payment of invoice inv_f13_f05eb9 (800.00).
+
+GRADUATED BONUS RELEASE
+
+Ratings pulled from source tables. Admin cannot override any rating [dash] only the original rater can change their submission at the source. Missing ratings redistribute weights pro-rata (but chase the raters when you can).
+
+CHASE LIST [dash] MISSING RATINGS
+
+Peer reviews for Ozy B. not on file.
+Nudge peers
+ADMIN (PM)
+4.0 / 5
+
+source: project.pmEngagementRating
+
+CLIENT
+4.0 / 5
+
+source: customer_feedback (most recent)
+
+OB
+Ozy B.
+PEER
+[dash]
+
+source: peer_reviews (avg)
+
+Internal invoice $ (peer-coverage weighting only [dash] not a rating)
+Execute graduated release
+ISSUE CLIENT REBATE
+$BUILD.Store
+
+$BUILD.Store is where Future Modern organizes, staffs, and delivers work.
+
+Explore our work →
+Explore
+About
+Portfolio
+Spotlights
+Articles
+Partners
+Work with us
+Open RFPs
+Schedule a call
+Jobs
+Store
+Get started
+Contact
+Future Modern
+STEM
+Creative Media
+Professional Services
+Trust & security
+Governance
+© 2026 $BUILD.Store · A creative technology cooperative. All rights reserved.
+Privacy
+Terms
+Code of conduct
+Color clarity

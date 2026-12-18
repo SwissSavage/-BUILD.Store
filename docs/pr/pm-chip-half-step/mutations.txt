@@ -1,0 +1,48 @@
+Mutation check at c94cf18: each rule this change adds is broken on its own, the three new test files are run (ratings.test.ts, RatingOutOfFive.test.ts, reserve-rating-chips.test.ts against fm_f13_test), and the file is restored.
+
+Baseline, unmutated: all three files pass
+CAUGHT  formatter accepts values above 5  [src/lib/ratings.ts]
+          src/lib/ratings.test.ts: formatStarsOutOfFive: a value that cannot be stars is refused, never printed over 5
+          src/components/RatingOutOfFive.test.ts: a chip handed an unconverted half-step says off scale, never 8.0 / 5
+          src/components/RatingOutOfFive.test.ts: a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored
+          src/components/RatingOutOfFive.test.ts: snapshotOffScale is true only when some value cannot be stars
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+CAUGHT  formatter accepts negative values  [src/lib/ratings.ts]
+          src/lib/ratings.test.ts: formatStarsOutOfFive: a value that cannot be stars is refused, never printed over 5
+CAUGHT  formatter accepts NaN and Infinity  [src/lib/ratings.ts]
+          src/lib/ratings.test.ts: formatStarsOutOfFive: a value that cannot be stars is refused, never printed over 5
+CAUGHT  formatter uses its own toFixed(1), not formatStarValue  [src/lib/ratings.ts]
+          src/lib/ratings.test.ts: formatStarsOutOfFive: every half-step, converted, reads as its stars out of 5
+          src/components/RatingOutOfFive.test.ts: a chip shows stars out of 5 through the shared formatter
+          src/components/RatingOutOfFive.test.ts: a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored
+          tests/integration/reserve-rating-chips.test.ts: the PM and client chips read 8 half-steps as 4 out of 5, never 8
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in stars reads as stars out of 5
+CAUGHT  chip back to main's toFixed(1), no guard  [src/components/RatingOutOfFive.tsx]
+          src/components/RatingOutOfFive.test.ts: a chip shows stars out of 5 through the shared formatter
+          src/components/RatingOutOfFive.test.ts: a chip handed an unconverted half-step says off scale, never 8.0 / 5
+          tests/integration/reserve-rating-chips.test.ts: the PM and client chips read 8 half-steps as 4 out of 5, never 8
+CAUGHT  chip prints an off-scale value over 5 instead of flagging it  [src/components/RatingOutOfFive.tsx]
+          src/components/RatingOutOfFive.test.ts: a chip handed an unconverted half-step says off scale, never 8.0 / 5
+CAUGHT  snapshot value printed as stored (main)  [src/components/RatingOutOfFive.tsx]
+          src/components/RatingOutOfFive.test.ts: a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in stars reads as stars out of 5
+CAUGHT  snapshot prints an off-scale value over 5 instead of flagging it  [src/components/RatingOutOfFive.tsx]
+          src/components/RatingOutOfFive.test.ts: a snapshot value in stars reads out of 5; a pre-#372 half-step is flagged as stored
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+CAUGHT  snapshotOffScale never true  [src/components/RatingOutOfFive.tsx]
+          src/components/RatingOutOfFive.test.ts: snapshotOffScale is true only when some value cannot be stars
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+CAUGHT  page prints the snapshot admin rating raw  [src/app/(app)/admin/reserve/page.tsx]
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in stars reads as stars out of 5
+CAUGHT  page prints the snapshot composite raw  [src/app/(app)/admin/reserve/page.tsx]
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in stars reads as stars out of 5
+CAUGHT  page drops the off-scale explanation  [src/app/(app)/admin/reserve/page.tsx]
+          tests/integration/reserve-rating-chips.test.ts: a composite snapshotted in half-steps before #372 is flagged, not printed as stars
+CAUGHT  page passes the PM half-step to the chip unconverted (#372 undone)  [src/app/(app)/admin/reserve/page.tsx]
+          tests/integration/reserve-rating-chips.test.ts: the PM and client chips read 8 half-steps as 4 out of 5, never 8
+
+13 of 13 mutations caught
+After restoring: git diff --stat -- src tests is empty

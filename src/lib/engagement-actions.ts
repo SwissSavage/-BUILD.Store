@@ -394,6 +394,8 @@ export async function composeEngagement(
     ceilingHours: hasCeiling ? ceiling : null,
     baseAmount,
     bonusAmount: bonusAmount > 0 ? bonusAmount : null,
+    // What the client pays is a term the Builder sees (2026-12-15).
+    clientRate: basis === "hourly" ? clientRate : typedClientRate,
   };
 
   // The project and version 1 of the terms, together: the Builder's
@@ -631,9 +633,9 @@ export async function decideEngagementTerms(
       .update(engagementTerms)
       .set({
         status: decision === "accept" ? "accepted" : "declined",
-        // A row from before 0068 reaches here only by the one-person
-        // roster rule, so it is recorded as addressed to them from now.
-        talentUserId: pending.talentUserId ?? user.id,
+        // termsDecisionRefusal let only the Builder the row names get
+        // here, so it already says who it was for.
+        talentUserId: pending.talentUserId,
         decidedAt: now,
         decidedByUserId: user.id,
         declineReason: decision === "decline" ? reason.slice(0, 2000) : null,
@@ -644,7 +646,7 @@ export async function decideEngagementTerms(
       return { ok: false as const, error: "These terms were already decided. Reload the page." };
     }
 
-    const terms = termsOfRow(pending);
+    const terms = termsOfRow(pending, project.engagementRate);
     if (decision === "accept" && amendment) {
       await tx
         .update(engagementTerms)
@@ -1093,7 +1095,114 @@ export type UpdateEngagementResult =
  * drizzle/0068) and the roster cannot say either.
  */
 const UNADDRESSED_TERMS_EDIT =
-  "Not saved. These terms do not name the Builder they are for, and this engagement does not have exactly one Builder on it, so the change would reach nobody. Leave only that Builder on the engagement and save again, or compose new terms for the Builder you mean.";
+  "Not saved. These terms do not name the Builder they are for, so the change would reach nobody. Say who they were offered to (Who these terms are for, above the form) and save again, or compose new terms for the Builder you mean.";
+
+export type AttributeEngagementTermsResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string };
+
+/**
+ * Say which Builder terms that name nobody were offered to.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-15)
+ *
+ * A row from before drizzle/0068 that the record could not attribute
+ * (drizzle/0070) is locked: nobody may decide it and updateEngagement
+ * will not write a version after it. The way out used to be the
+ * roster: leave one Builder on the engagement and they became the
+ * addressee. Bayu's review of PR 365 showed that a roster can change
+ * underneath that rule, so a replacement inherited an offer made to
+ * the person they replaced.
+ *
+ * So the way out is an admin saying so, on the record. Only a row that
+ * still names nobody, only while it is pending, only to somebody on the
+ * engagement now (anybody else could not decide it anyway), and with a
+ * reason, which goes on the audit log with who was chosen. The guarded
+ * update means a second click, or a row the migration already filled,
+ * changes nothing.
+ * ─────────────────────────────────────────────────────────────
+ */
+export async function attributeEngagementTerms(
+  _prev: AttributeEngagementTermsResult | null,
+  formData: FormData,
+): Promise<AttributeEngagementTermsResult> {
+  const admin = await requireAdmin();
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const termsId = String(formData.get("termsId") ?? "").trim();
+  const talentUserId = String(formData.get("talentUserId") ?? "").trim();
+  const reason = String(formData.get("reason") ?? "").trim();
+
+  if (!talentUserId) return { ok: false, error: "Pick the Builder these terms were offered to." };
+  if (reason.length < 10) {
+    return {
+      ok: false,
+      error: "Say how you know, in a line: who you checked with, or where it is written down. It goes on the record.",
+    };
+  }
+
+  const outcome = await db.transaction(async (tx) => {
+    const [project] = await tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .for("update");
+    if (!project) return { error: "That engagement no longer exists." };
+    const assigned = (project.assignedMemberIds ?? []) as string[];
+    if (!assigned.includes(talentUserId)) {
+      return {
+        error:
+          "That person is not on this engagement, so they could not decide these terms anyway. If the offer was theirs and they have left, compose new terms for whoever is doing the work.",
+      };
+    }
+    const [row] = await tx
+      .update(engagementTerms)
+      .set({ talentUserId })
+      .where(
+        and(
+          eq(engagementTerms.id, termsId),
+          eq(engagementTerms.projectId, projectId),
+          eq(engagementTerms.status, "pending"),
+          isNull(engagementTerms.talentUserId),
+        ),
+      )
+      .returning({ version: engagementTerms.version });
+    if (!row) {
+      return {
+        error: "These terms already name a Builder, or they are no longer waiting. Reload to see where they stand.",
+      };
+    }
+    return { version: row.version, title: project.title };
+  });
+  if ("error" in outcome) return { ok: false, error: outcome.error ?? "Not saved." };
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "contract.terms_attributed",
+    resourceKind: "project",
+    resourceId: projectId,
+    before: { termsId, termsVersion: outcome.version, talentUserId: null },
+    after: { termsId, termsVersion: outcome.version, talentUserId, attributedBy: "admin" },
+    reason: reason.slice(0, 500),
+  });
+
+  const talent = await getUserById(talentUserId);
+  await notify({
+    userId: talentUserId,
+    kind: "engagement_terms_review",
+    title: `Terms waiting on you: ${outcome.title}`,
+    body: "An admin confirmed these terms are yours to accept or decline. Have a look.",
+    href: `/projects/${projectId}/review`,
+  });
+
+  revalidateEngagement(projectId);
+  revalidatePath(`/admin/engagements/${projectId}/edit`);
+  return {
+    ok: true,
+    message: `Recorded. These terms are now addressed to ${talent ? publicName(talent) : "that Builder"}, and they have been told.`,
+  };
+}
 
 /**
  * Change an engagement after it has been sent.
@@ -1116,7 +1225,8 @@ const UNADDRESSED_TERMS_EDIT =
  * it changes nothing about what was agreed. Those edit freely, and so
  * does the engagement's name.
  *
- * Pay, basis, the hours cap and the scope are the agreement.
+ * Pay, basis, the hours cap, the scope and the client rate are the
+ * agreement.
  *
  * AMENDMENTS, NOT OVERWRITES (contract flow PR 4, 2026-12-11)
  *
@@ -1138,8 +1248,18 @@ const UNADDRESSED_TERMS_EDIT =
  *   - The Builder's pay is what the form says, defaulting to what it
  *     already is. Their guaranteed part does not move up on an edit.
  *   - The client rate is held to the composer's rules, checked only
- *     when the rate or the pay moved. It is never on the Builder's
- *     screen, so changing it alone asks them nothing.
+ *     when the rate or the pay moved.
+ *   - The client rate is a term (2026-12-15,
+ *     docs/handoff-engagement-transparency.md). The Builder sees it,
+ *     so changing it is a new version they accept, like any other
+ *     term. It used to be written into a pending offer in place
+ *     (repriceWaiting), on the grounds that they never saw it, which
+ *     would now change a number between them reading an offer and
+ *     accepting it.
+ *   - That includes a rate INCREASE. A client paying more only helps
+ *     the margin, and it still waits on the Builder accepting the
+ *     amendment before it takes effect. Deliberate, not a bug; there
+ *     is no fast path for increases (builderTermChanges says why).
  * ─────────────────────────────────────────────────────────────
  */
 export async function updateEngagement(
@@ -1207,7 +1327,7 @@ export async function updateEngagement(
     .from(engagementTerms)
     .where(and(eq(engagementTerms.projectId, projectId), eq(engagementTerms.status, "pending")))
     .limit(1);
-  const shown = pendingNow ? termsOfRow(pendingNow) : termsOfProject(project);
+  const shown = pendingNow ? termsOfRow(pendingNow, project.engagementRate) : termsOfProject(project);
   const shownPayout = shown.baseAmount + (shown.bonusAmount ?? 0);
   // The client rate that goes with those terms. It travels on the terms
   // row because it prices the basis there (PR 354 review).
@@ -1247,6 +1367,7 @@ export async function updateEngagement(
     ceilingHours: ceiling,
     baseAmount: base,
     bonusAmount: bonus > 0 ? bonus : null,
+    clientRate,
   };
 
   const now = new Date().toISOString();
@@ -1285,7 +1406,7 @@ export async function updateEngagement(
 
     const accepted = locked.engagementState === "accepted";
     const inForce = termsOfProject(locked);
-    const vsShown = builderTermChanges(pending ? termsOfRow(pending) : inForce, next);
+    const vsShown = builderTermChanges(pending ? termsOfRow(pending, locked.engagementRate) : inForce, next);
     const vsInForce = builderTermChanges(inForce, next);
 
     const [{ last }] = await tx
@@ -1293,20 +1414,17 @@ export async function updateEngagement(
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId));
     // Every version of the terms is addressed to the same Builder as
-    // the one before it, never to whoever else is on the roster now. A
-    // row from before drizzle/0068 may name nobody; then the same rule
-    // the decision uses applies (termsAddressee): a roster of exactly
-    // one is that person, and the new version records them.
+    // the one before it, never to whoever is on the roster now. A row
+    // from before drizzle/0068 that the record could not attribute
+    // names nobody, and the roster does not get to guess
+    // (termsAddressee): an admin says who it was for first.
     const [latest] = await tx
       .select({ talentUserId: engagementTerms.talentUserId })
       .from(engagementTerms)
       .where(eq(engagementTerms.projectId, projectId))
       .orderBy(desc(engagementTerms.version))
       .limit(1);
-    const talentUserId = termsAddressee(
-      latest ?? { talentUserId: null },
-      (locked.assignedMemberIds ?? []) as string[],
-    );
+    const talentUserId = termsAddressee(latest ?? { talentUserId: null });
     // A new version that names nobody could be accepted by nobody, and
     // the notice below would go to nobody, so the change would sit
     // unseen. Refused before anything is written, with what to do.
@@ -1337,17 +1455,6 @@ export async function updateEngagement(
       });
       return version;
     };
-    // The Builder never sees the client rate, so a rate-only change to
-    // terms already waiting on them updates that row rather than asking
-    // them again. The audit log keeps the before and after.
-    const repriceWaiting = async () => {
-      if (!pending) return;
-      await tx
-        .update(engagementTerms)
-        .set({ clientRate: String(clientRate) })
-        .where(and(eq(engagementTerms.id, pending.id), eq(engagementTerms.status, "pending")));
-    };
-
     // Never part of what the Builder accepts: always applied. The client
     // rate is not here. It prices a basis, so it reaches the project
     // only together with that basis (PR 354 review): an hourly
@@ -1363,8 +1470,10 @@ export async function updateEngagement(
 
     if (!accepted) {
       // Nothing agreed yet: a change replaces the offer itself.
+      // The client rate is a term (2026-12-15), so a rate-only change
+      // is a new version the Builder reads and accepts, never a number
+      // changed under an offer they may be reading.
       const version = vsShown.length > 0 ? await propose() : null;
-      if (!version) await repriceWaiting();
       const { title: _name, ...offer } = termsProjectValues(next);
       void _name;
       await tx
@@ -1414,7 +1523,6 @@ export async function updateEngagement(
       };
     }
     if (vsShown.length === 0) {
-      await repriceWaiting();
       return {
         outcome: "saved" as const,
         changes: [],

@@ -1,0 +1,27 @@
+Full suites at c94cf18. TEST_DATABASE_URL = fm_f13_suites: a database created empty for this run and migrated with scripts/migrate.mjs (Postgres 14.21, a private cluster on port 54383).
+
+migrate (fresh database fm_f13_suites)
+[migrate] done - applied=75, recorded-as-prior=0, skipped=0, total=75
+
+npm run test:integration
+ℹ tests 167
+ℹ pass 167
+ℹ fail 0
+exit 0
+
+npm test
+ℹ tests 64
+ℹ pass 64
+ℹ fail 0
+exit 0
+
+npm run typecheck
+✓ use-server exports clean (602 files scanned)
+✓ client components stay off the database (67 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (268 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+exit 0

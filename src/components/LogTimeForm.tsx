@@ -19,8 +19,10 @@
  * WHY NO RATE FIELD
  *
  * Deliberate, and enforced in the action too. The rate comes off
- * projects.engagementRate, which the schema documents as
- * "Client-facing rate or total. Never shown to the Builder." Two PDFs
+ * projects.engagementRate, the rate on the engagement. The Builder can
+ * see it (2026-12-15); they cannot change it, because a signed rate is
+ * fixed unless the scope changes, and that is the account owner's
+ * call. Two PDFs
  * arrived for the CVC job, $150/hr and $176.47/hr, the same hours
  * seen from the two ends of the 85 percent split. Letting a Builder
  * type a rate is how those two numbers get confused on a document

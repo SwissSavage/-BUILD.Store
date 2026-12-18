@@ -1,0 +1,7 @@
+client rate is not a term -> integration ℹ fail 3 | unit ℹ fail 1
+no fallback to the project rate -> integration ℹ fail 1 | unit ℹ fail 1
+addressed Builder not shown the client rate -> integration ℹ fail 0 | unit ℹ fail 2
+teammate not shown the pay -> integration ℹ fail 0 | unit ℹ fail 3
+teammate not shown the client rate -> integration ℹ fail 0 | unit ℹ fail 3
+accepted amendment leaves the old rate in force -> integration ℹ fail 2 | unit ℹ fail 0
+edit snapshot omits the typed rate -> integration ℹ fail 3 | unit ℹ fail 0

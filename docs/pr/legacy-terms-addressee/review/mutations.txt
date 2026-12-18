@@ -1,0 +1,29 @@
+Mutation check for the #369 review changes. Each mutation changes one rule, runs the test file that
+guards it against a migrated throwaway database, records the result, and writes the original back.
+Caught means the test file exited non-zero.
+
+CAUGHT      0070 blanks again: drop the EXISTS guard
+  file: drizzle/0070_engagement_terms_addressee_from_record.sql
+  failed: 0070 re-addresses pending rows from the record, never from the roster, and never blanks one, once
+
+CAUGHT      0070 guards on a non-null addressee instead of a real user
+  file: drizzle/0070_engagement_terms_addressee_from_record.sql
+  failed: 0070 re-addresses pending rows from the record, never from the roster, and never blanks one, once
+
+CAUGHT      0070 no longer corrects a wrong name, only fills blanks
+  file: drizzle/0070_engagement_terms_addressee_from_record.sql
+  failed: 0070 re-addresses pending rows from the record, never from the roster, and never blanks one, once
+
+CAUGHT      Unreadable terms fold back into 'names nobody'
+  file: src/lib/engagement-terms.ts
+  failed: terms that could not be read are their own case, not terms that name nobody
+
+CAUGHT      Unreadable terms show a lone Builder the pay
+  file: src/lib/engagement-terms.ts
+  failed: terms that could not be read are their own case, not terms that name nobody
+
+CAUGHT      Attribution logged as project.member_assigned again
+  file: src/lib/engagement-actions.ts
+  failed: an admin attributes terms that name nobody, on the record, and only then can that Builder decide
+
+6 of 6 caught. Every file was written back after its run; the worktree diff against the commit was the same before and after the check: True.

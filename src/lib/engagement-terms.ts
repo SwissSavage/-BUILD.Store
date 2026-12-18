@@ -13,9 +13,32 @@
  * still reads "accepted".
  *
  * Only what the Builder is shown counts as a term here: the basis,
- * what they are guaranteed, what they can earn on top, the hours cap
- * and the scope. The client rate is never on their screen, so changing
- * it alone does not ask them anything.
+ * what they are guaranteed, what they can earn on top, the hours cap,
+ * the scope, and the client rate.
+ *
+ * REVISED (2026-12-15): THE CLIENT RATE IS A TERM
+ *
+ * Until now the client rate was left out on the grounds that it was
+ * never on the Builder's screen, so a change to it alone asked them
+ * nothing and was written into a pending offer in place. Jamar
+ * reversed the premise: everyone on an engagement sees the whole
+ * engagement, the client rate, the contract value and what each
+ * person earns. "We don't care if they see what other people are
+ * earning. It's been a known on shared contracts the whole time and
+ * we regularly make that information available." The 85/15 is in the
+ * signed agreement, so the split was never private.
+ *
+ * And a signed rate is fixed: "Builders can't change their own rate
+ * after the deal closes, that is an account owner decision. Once it's
+ * signed that rate is fixed unless the scope changes." So a change to
+ * the client rate is a new version of the terms the Builder accepts,
+ * like any other change, never an edit under an offer they are
+ * reading. See docs/handoff-engagement-transparency.md.
+ *
+ * Unchanged by that: reviews stay depersonalized, the client's tracker
+ * shows the client nothing about what Builders are paid, a Builder
+ * still cannot type a rate, and someone not on the engagement sees
+ * nothing.
  * ─────────────────────────────────────────────────────────────
  */
 import { suggestedClientHourlyRate } from "@/lib/quote-pricing";
@@ -29,6 +52,11 @@ export interface EngagementTermsSnapshot {
   baseAmount: number;
   /** Earnable on top. Null when there is none. */
   bonusAmount: number | null;
+  /**
+   * What the client pays: per hour when hourly, the total when fixed.
+   * A term since 2026-12-15. Null only where none was ever recorded.
+   */
+  clientRate: number | null;
 }
 
 const num = (v: unknown): number | null => {
@@ -46,6 +74,7 @@ export function termsOfProject(p: {
   engagementCeilingHours: string | null;
   talentBaseAmount: string | null;
   talentBonusAmount: string | null;
+  engagementRate: string | null;
 }): EngagementTermsSnapshot {
   return {
     title: p.title,
@@ -54,18 +83,30 @@ export function termsOfProject(p: {
     ceilingHours: num(p.engagementCeilingHours),
     baseAmount: num(p.talentBaseAmount) ?? 0,
     bonusAmount: num(p.talentBonusAmount),
+    clientRate: num(p.engagementRate),
   };
 }
 
-/** The terms on an engagement_terms row. */
-export function termsOfRow(r: {
+/**
+ * The terms on an engagement_terms row.
+ *
+ * `projectRate` is the project's engagement_rate. Rows written by the
+ * 0063 backfill carry no client_rate; the rate that went with them is
+ * the one on the project, so without this every edit to such an
+ * engagement would read as a change to what the client pays.
+ */
+export function termsOfRow(
+  r: {
   title: string;
   scope: string;
   basis: string;
   ceilingHours: string | null;
   baseAmount: string;
   bonusAmount: string | null;
-}): EngagementTermsSnapshot {
+  clientRate: string | null;
+  },
+  projectRate: string | null = null,
+): EngagementTermsSnapshot {
   return {
     title: r.title,
     scope: r.scope,
@@ -73,6 +114,7 @@ export function termsOfRow(r: {
     ceilingHours: num(r.ceilingHours),
     baseAmount: num(r.baseAmount) ?? 0,
     bonusAmount: num(r.bonusAmount),
+    clientRate: num(r.clientRate) ?? num(projectRate),
   };
 }
 
@@ -85,10 +127,16 @@ export function termsRowValues(t: EngagementTermsSnapshot) {
     ceilingHours: t.ceilingHours === null ? null : String(t.ceilingHours),
     baseAmount: String(t.baseAmount),
     bonusAmount: t.bonusAmount && t.bonusAmount > 0 ? String(t.bonusAmount) : null,
+    clientRate: t.clientRate === null ? null : String(t.clientRate),
   };
 }
 
-/** Column values that put these terms in force on the project row. */
+/**
+ * Column values that put these terms in force on the project row.
+ *
+ * The client rate is not here: it reaches the project only together
+ * with the basis it prices (PR 354 review), which the callers do.
+ */
 export function termsProjectValues(t: EngagementTermsSnapshot) {
   return {
     title: t.title,
@@ -105,6 +153,18 @@ export function termsProjectValues(t: EngagementTermsSnapshot) {
  * What changed for the Builder between two sets of terms, in their
  * words. Empty means nothing they are asked to accept moved. The title
  * is the engagement's name, not a term.
+ *
+ * A CLIENT RATE CHANGE IS AN AMENDMENT, EITHER WAY (2026-12-17)
+ *
+ * The client rate is a term (2026-12-15, docs/handoff-engagement-
+ * transparency.md): once signed it is fixed unless the scope changes,
+ * and a change is a new offer the Builder accepts. That holds when the
+ * rate goes UP too. A client renegotiating upward only helps the
+ * margin, and the new rate still does not take effect until the
+ * Builder accepts the amendment. This is deliberate, not a bug: do not
+ * add a fast path that applies an increase without them. SwissSavage,
+ * review of PR 370: "That is the honest reading of the rule and I am
+ * not asking you to special-case it."
  */
 export function builderTermChanges(
   from: EngagementTermsSnapshot,
@@ -116,6 +176,7 @@ export function builderTermChanges(
   if ((from.bonusAmount ?? 0) !== (to.bonusAmount ?? 0)) changes.push("what you can earn on top");
   if (from.ceilingHours !== to.ceilingHours) changes.push("the hours cap");
   if (from.scope.trim() !== to.scope.trim()) changes.push("the scope");
+  if (from.clientRate !== to.clientRate) changes.push("what the client pays");
   return changes;
 }
 
@@ -165,7 +226,7 @@ export function editedRateProblem(input: {
  * say.
  *
  * ─────────────────────────────────────────────────────────────
- * WHY (2026-12-11)
+ * WHY (2026-12-11, revised 2026-12-15)
  *
  * The decision used to be gated on being on the engagement's roster,
  * and the terms row did not say whose they were. A direct engagement
@@ -174,21 +235,29 @@ export function editedRateProblem(input: {
  * then on any of them could accept or decline terms composed for
  * somebody else, committing that person's hours at that person's rate.
  *
- * Rows written since drizzle/0068 name the Builder. A row from before
- * it that the migration could not attribute falls back to the same
- * rule the migration used: a roster of exactly one is that person.
- * Applied when it is read rather than only once, so the admin has a
- * way to resolve one: leave only the right Builder on the engagement.
- * Anything else has no addressee, and nobody may decide it.
+ * Rows written since drizzle/0068 name the Builder. Until 2026-12-15 a
+ * row that named nobody fell back to the roster: a roster of exactly
+ * one was taken to be that person. Bayu's review of PR 365 showed why
+ * that is wrong. A accepts, an old amendment names nobody, A is
+ * replaced by B, and once A is off the roster the rule hands B the
+ * amendment that was put to A, with A's pay on it. A roster says who
+ * is on the job now, not who an offer was made to.
+ *
+ * So the row's own talent_user_id is the only answer. drizzle/0070
+ * fills it from the record where the record can say (the compose
+ * audit entry, cross-checked against who accepted earlier versions),
+ * and an admin attributes the rest explicitly
+ * (attributeEngagementTerms), on the audit log, with a reason. A row
+ * that names nobody stays locked until then.
  * ─────────────────────────────────────────────────────────────
  */
-export function termsAddressee(
-  terms: { talentUserId: string | null },
-  assignedMemberIds: readonly string[],
-): string | null {
-  if (terms.talentUserId) return terms.talentUserId;
-  return assignedMemberIds.length === 1 ? assignedMemberIds[0] : null;
+export function termsAddressee(terms: { talentUserId: string | null }): string | null {
+  return terms.talentUserId ?? null;
 }
+
+/** Why an unattributed row cannot be decided, and what unlocks it. */
+export const UNATTRIBUTED_TERMS_REFUSAL =
+  "These terms do not name the Builder they are for, so nobody can accept or decline them yet. An admin has to say who they were offered to first.";
 
 /**
  * Why this person may not accept or decline these terms, or null when
@@ -206,10 +275,8 @@ export function termsDecisionRefusal(
   assignedMemberIds: readonly string[],
 ): string | null {
   if (!assignedMemberIds.includes(userId)) return "These terms are not addressed to you.";
-  const addressee = termsAddressee(terms, assignedMemberIds);
-  if (addressee === null) {
-    return "These terms do not name the Builder they are for, and more than one Builder is on this engagement, so nobody can accept them yet. An admin can fix it by leaving only that Builder on the engagement.";
-  }
+  const addressee = termsAddressee(terms);
+  if (addressee === null) return UNATTRIBUTED_TERMS_REFUSAL;
   if (addressee !== userId) return "These terms are not addressed to you.";
   return null;
 }
@@ -219,11 +286,11 @@ export type EngagementPanelViewer = "admin" | "talent" | "teammate" | "other";
 
 export interface EngagementPanelView {
   viewer: EngagementPanelViewer;
-  /** What the client pays. Admins only. */
+  /** What the client pays. Everyone on the engagement (2026-12-15). */
   showClientRate: boolean;
   /** The caption under the Builder's pay, or null when this reader is not shown the pay. */
   payCaption: string | null;
-  /** Said to somebody else on the engagement in place of the pay. */
+  /** Said to somebody else on the engagement: whose terms these are, and who decides them. */
   teammateNote: string | null;
   /** The line about a pending amendment, and the label of its link to the review screen when this reader gets one. */
   amendment: { text: string; linkLabel: string | null } | null;
@@ -245,14 +312,42 @@ export interface EngagementPanelView {
  * So the panel decides by the same check the decision does: the
  * reader is the Builder only when termsDecisionRefusal lets them
  * decide these terms. Anyone else on the roster is told the terms are
- * with another Builder and is not shown the amount. Under-exposed on
- * purpose: another Builder's pay is not theirs to see.
+ * with another Builder, and is not sent to decide them.
+ *
+ * REVISED (2026-12-15): WHO SEES WHICH NUMBER
+ *
+ * Everyone on the engagement sees the whole engagement: the client
+ * rate, what the Builder is guaranteed and what they can earn on top.
+ * Jamar: "We don't care if they see what other people are earning.
+ * It's been a known on shared contracts the whole time." That used to
+ * be admins only, then the addressed Builder's pay only to them; both
+ * are reversed (docs/handoff-engagement-transparency.md). What did not
+ * change is who may accept: that is still the one Builder the terms
+ * name. Seeing is not deciding. Someone not on the engagement sees
+ * nothing, and the client's own tracker is a different screen.
  *
  * `terms` is the latest version on the engagement, pending or not:
  * every version is addressed to the same Builder (updateEngagement),
  * and the pay on the project is theirs.
+ *
+ * NO TERMS TO READ (2026-12-17, review of PR 369)
+ *
+ * `terms: null` is its own case, not terms that name nobody. Every
+ * engagement has a terms row: composeEngagement writes it in the same
+ * transaction that sets engagement_state, and 0063 gave every older
+ * engagement version 1. So on the project page null means the read
+ * failed. Telling someone the terms "do not say yet which Builder they
+ * are for" would be false. The figures are the project's, and since the
+ * 2026-12-15 revision everyone on the engagement sees them, so they are
+ * still shown, captioned for the Builder rather than "you". What is not
+ * known is who may decide, so nobody is sent to decide, and the note
+ * says the terms could not be read.
  * ─────────────────────────────────────────────────────────────
  */
+/** Said when the engagement's terms could not be read, so who they are with is not known. */
+export const TERMS_UNREADABLE_NOTE =
+  "The terms for this engagement could not be read just now, so who they are with is not shown. Reload the page. If it stays like this, tell an admin.";
+
 export function engagementPanelView(input: {
   userId: string | null;
   isAdmin: boolean;
@@ -278,11 +373,20 @@ export function engagementPanelView(input: {
   if (!userId || !assignedMemberIds.includes(userId)) {
     return { viewer: "other", showClientRate: false, payCaption: null, teammateNote: null, amendment: null };
   }
-  const terms = input.terms ?? { talentUserId: null };
+  if (input.terms === null) {
+    return {
+      viewer: "teammate",
+      showClientRate: true,
+      payCaption: "Builder is paid",
+      teammateNote: TERMS_UNREADABLE_NOTE,
+      amendment: null,
+    };
+  }
+  const terms = input.terms;
   if (termsDecisionRefusal(userId, terms, assignedMemberIds) === null) {
     return {
       viewer: "talent",
-      showClientRate: false,
+      showClientRate: true,
       payCaption: "Paid to you",
       teammateNote: null,
       amendment: amendmentPending
@@ -293,14 +397,14 @@ export function engagementPanelView(input: {
         : null,
     };
   }
-  const named = termsAddressee(terms, assignedMemberIds) !== null;
+  const named = termsAddressee(terms) !== null;
   return {
     viewer: "teammate",
-    showClientRate: false,
-    payCaption: null,
+    showClientRate: true,
+    payCaption: "Builder is paid",
     teammateNote: named
-      ? "These terms are with another Builder on this engagement. Their pay is not shown here."
-      : "These terms do not say yet which Builder on this engagement they are for, so the pay is not shown here. An admin can settle it.",
+      ? "These terms are with another Builder on this engagement. Only they can accept or decline them."
+      : "These terms do not say yet which Builder on this engagement they are for. An admin can settle it.",
     amendment: amendmentPending
       ? {
           text: named

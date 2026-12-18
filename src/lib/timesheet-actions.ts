@@ -9,8 +9,10 @@
  * A Builder logs their OWN hours against an engagement they are on.
  * They never name the user the entry belongs to and never type a
  * rate: the recipient is whoever is signed in, and the rate comes off
- * projects.engagementRate, which is documented "Client-facing rate or
- * total. Never shown to the Builder."
+ * projects.engagementRate. The Builder can see that rate (2026-12-15,
+ * docs/handoff-engagement-transparency.md); they cannot set it. Once
+ * the terms are signed the rate is fixed unless the scope changes, and
+ * that is an account owner's decision.
  *
  * This is the same shape of bug the membership tier application had,
  * where applicant and current tier came from hidden form fields and

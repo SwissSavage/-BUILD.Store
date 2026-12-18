@@ -1,0 +1,19 @@
+✔ compose addresses the terms to the Builder it was composed for (180.334833ms)
+✔ another member on the roster can neither accept nor decline; the addressed Builder can (18.13625ms)
+✔ the addressed Builder can decline while another member cannot (10.130375ms)
+✔ an amendment stays addressed to the same Builder and only they hear about it (22.639042ms)
+✖ a row that names nobody fails closed on any roster, a roster of one included (18.190333ms)
+✖ a replacement does not inherit an old amendment put to the Builder they replaced (Bayu, PR 365) (17.000458ms)
+✖ an edit after a row that names nobody is refused, with what to do, and writes nothing (11.211417ms)
+✖ an admin attributes terms that name nobody, on the record, and only then can that Builder decide (11.009959ms)
+✖ an admin cannot re-address terms that already name a Builder, or terms already decided (4.887333ms)
+✔ the migration addresses legacy rows by who decided them, else by a roster of one, once (40.2635ms)
+✔ 0070 re-addresses pending rows from the record, never from the roster, once (58.967042ms)
+ℹ pass 6
+ℹ fail 5
+✖ failing tests:
+✖ a row that names nobody fails closed on any roster, a roster of one included (18.190333ms)
+✖ a replacement does not inherit an old amendment put to the Builder they replaced (Bayu, PR 365) (17.000458ms)
+✖ an edit after a row that names nobody is refused, with what to do, and writes nothing (11.211417ms)
+✖ an admin attributes terms that name nobody, on the record, and only then can that Builder decide (11.009959ms)
+✖ an admin cannot re-address terms that already name a Builder, or terms already decided (4.887333ms)

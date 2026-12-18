@@ -15,6 +15,9 @@ import { termsOfProject, termsOfRow } from "@/lib/engagement-terms";
 import { requireAdmin } from "@/lib/auth-stub";
 import { CardEyebrow } from "@/components/Card";
 import { EditEngagementForm } from "@/components/EditEngagementForm";
+import { AttributeTermsForm } from "@/components/AttributeTermsForm";
+import { getUserById } from "@/lib/readers/users";
+import { publicName } from "@/lib/types";
 
 interface EngagementAttachment {
   name: string;
@@ -62,7 +65,22 @@ export default async function EditEngagementPage({
     .where(and(eq(engagementTerms.projectId, id), eq(engagementTerms.status, "pending")))
     .limit(1);
   const amendmentPending = project.engagementState === "accepted" && Boolean(pending);
-  const shown = pending ? termsOfRow(pending) : termsOfProject(project);
+  const shown = pending ? termsOfRow(pending, project.engagementRate) : termsOfProject(project);
+
+  // Terms that name nobody are locked until an admin says who they were
+  // offered to (attributeEngagementTerms). Only people on the
+  // engagement now are offered: nobody else could decide them.
+  const unattributed = pending && !pending.talentUserId ? pending : null;
+  const roster = unattributed
+    ? (
+        await Promise.all(
+          ((project.assignedMemberIds ?? []) as string[]).map(async (memberId) => {
+            const member = await getUserById(memberId);
+            return member ? { id: member.id, name: publicName(member) } : null;
+          }),
+        )
+      ).filter((m): m is { id: string; name: string } => m !== null)
+    : [];
 
   const files = ((project.engagementAttachments ?? []) as EngagementAttachment[]).map(
     (f) => ({ name: f.name, sizeBytes: f.sizeBytes }),
@@ -84,6 +102,17 @@ export default async function EditEngagementPage({
           ← Back to the engagement
         </Link>
       </div>
+
+      {unattributed && (
+        <div className="mt-8">
+          <AttributeTermsForm
+            projectId={project.id}
+            termsId={unattributed.id}
+            termsVersion={unattributed.version}
+            roster={roster}
+          />
+        </div>
+      )}
 
       <div className="mt-8">
         <EditEngagementForm

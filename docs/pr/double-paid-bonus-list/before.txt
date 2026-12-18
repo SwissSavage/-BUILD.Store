@@ -1,0 +1,67 @@
+$ git log --oneline -1
+f38f7f2 Graduated release refuses a contract the settle page already decided, and claims before it debits (#371)
+$ TEST_DATABASE_URL=.../fm_test node --import tsx --experimental-test-module-mocks --test tests/integration/double-paid-bonus-report.test.ts
+✖ lists reconciled contracts with bonus_release, peer_coverage or recovery_pool debits, and nothing else (1160.124208ms)
+✖ the report refuses to run outside a read-only transaction (0.094958ms)
+✖ the report's transaction cannot write (0.072083ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 0
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5229.313083
+
+✖ failing tests:
+
+test at tests/integration/double-paid-bonus-report.test.ts:8:1252
+✖ lists reconciled contracts with bonus_release, peer_coverage or recovery_pool debits, and nothing else (1160.124208ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<worktree>/scripts/double-paid-bonus-report' imported from <worktree>/tests/integration/double-paid-bonus-report.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:272:11)
+      at moduleResolve (node:internal/modules/esm/resolve:879:10)
+      at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:9102)
+      at resolveDirectorySync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:10315)
+      at resolveTsPathsSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:11547)
+      at resolve (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:13365) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file://~/Claude/Future%20Modern/wt/f11/scripts/double-paid-bonus-report'
+  }
+
+test at tests/integration/double-paid-bonus-report.test.ts:8:7223
+✖ the report refuses to run outside a read-only transaction (0.094958ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<worktree>/scripts/double-paid-bonus-report' imported from <worktree>/tests/integration/double-paid-bonus-report.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:272:11)
+      at moduleResolve (node:internal/modules/esm/resolve:879:10)
+      at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:9102)
+      at resolveDirectorySync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:10315)
+      at resolveTsPathsSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:11547)
+      at resolve (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:13365) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file://~/Claude/Future%20Modern/wt/f11/scripts/double-paid-bonus-report'
+  }
+
+test at tests/integration/double-paid-bonus-report.test.ts:8:7688
+✖ the report's transaction cannot write (0.072083ms)
+  Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<worktree>/scripts/double-paid-bonus-report' imported from <worktree>/tests/integration/double-paid-bonus-report.test.ts
+      at finalizeResolution (node:internal/modules/esm/resolve:272:11)
+      at moduleResolve (node:internal/modules/esm/resolve:879:10)
+      at defaultResolve (node:internal/modules/esm/resolve:1006:11)
+      at #cachedDefaultResolve (node:internal/modules/esm/loader:705:20)
+      at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:725:38)
+      at nextStep (node:internal/modules/customization_hooks:189:26)
+      at resolveBaseSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:9102)
+      at resolveDirectorySync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:10315)
+      at resolveTsPathsSync (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:11547)
+      at resolve (file://~/Claude/Future%20Modern/BUILD.Store/node_modules/tsx/dist/register-zZ7SWseA.mjs:2:13365) {
+    code: 'ERR_MODULE_NOT_FOUND',
+    url: 'file://~/Claude/Future%20Modern/wt/f11/scripts/double-paid-bonus-report'
+  }

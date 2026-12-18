@@ -1,0 +1,9 @@
+roster of one decides again -> integration ℹ fail 2 | unit ℹ fail 3
+attribution re-addresses a named row -> integration ℹ fail 2 | unit ℹ fail 0
+attribution to someone off the engagement -> integration ℹ fail 1 | unit ℹ fail 0
+attribution without a reason -> integration ℹ fail 1 | unit ℹ fail 0
+attribution of a decided row -> integration ℹ fail 1 | unit ℹ fail 0
+0070 trusts a decider who disagrees -> integration ℹ fail 1 | unit ℹ fail 0
+0070 ignores the compose entry -> integration ℹ fail 1 | unit ℹ fail 0
+0070 touches decided rows -> integration ℹ fail 1 | unit ℹ fail 0
+edit falls back to the roster -> integration ℹ fail 2 | unit ℹ fail 0

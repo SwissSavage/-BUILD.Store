@@ -1,0 +1,25 @@
+✔ compose addresses the terms to the Builder it was composed for (96.255208ms)
+✔ another member on the roster can neither accept nor decline; the addressed Builder can (15.814208ms)
+✔ the addressed Builder can decline while another member cannot (8.414917ms)
+✔ an amendment stays addressed to the same Builder and only they hear about it (18.08925ms)
+✔ a row that names nobody fails closed on any roster, a roster of one included (13.659291ms)
+✔ a replacement does not inherit an old amendment put to the Builder they replaced (Bayu, PR 365) (15.558875ms)
+✔ an edit after a row that names nobody is refused, with what to do, and writes nothing (31.225458ms)
+✔ an admin attributes terms that name nobody, on the record, and only then can that Builder decide (12.148ms)
+✔ an admin cannot re-address terms that already name a Builder, or terms already decided (11.607ms)
+✔ the migration addresses legacy rows by who decided them, else by a roster of one, once (30.15475ms)
+✔ 0070 re-addresses pending rows from the record, never from the roster, once (39.362167ms)
+ℹ pass 11
+ℹ fail 0
+✔ terms that name a Builder are theirs alone, whoever else is on the roster (0.5075ms)
+✔ the named Builder must still be on the engagement (0.0725ms)
+✔ a row that names nobody is nobody's, even on a roster of one (Bayu, PR 365) (0.06325ms)
+✔ a row that names nobody fails closed for everyone, with what to do (0.087ms)
+✔ the panel tells only the addressed Builder that amended terms wait on them (0.111375ms)
+✔ another Builder on the roster sees neither the pay, nor 'waiting on you', nor the review link (0.070667ms)
+✔ the panel and the decision agree for every roster member (0.112ms)
+✔ terms that name nobody on a shared roster show the pay to nobody on it (0.067375ms)
+✔ admins see the chain; somebody off the engagement sees no numbers (0.078667ms)
+✔ nothing the panel says to a reader carries an em-dash (0.146958ms)
+ℹ pass 10
+ℹ fail 0

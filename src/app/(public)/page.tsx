@@ -138,7 +138,7 @@ function ContributorAffiliations() {
         </ul>
         <p className="mt-5 text-center text-[10px] text-ink-faint">
           Contributor affiliations are listed for context only and do
-          not imply endorsement of Future Modern Builderberg LLC or
+          not imply endorsement of Future Modern or
           $BUILD.Store.
         </p>
       </div>

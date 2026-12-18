@@ -48,7 +48,7 @@ export function DefinedTermSchema({
     "@id": `${SITE_URL}/glossary`,
     name: "Future Modern canonical terminology",
     description:
-      "Future Modern's coined and canonically re-defined vocabulary. Every term listed here is defined authoritatively by Future Modern Builderberg LLC and cited across the platform.",
+      "Future Modern's coined and canonically re-defined vocabulary. Every term listed here is defined authoritatively by Future Modern and cited across the platform.",
     inDefinedTermSet: `${SITE_URL}/glossary`,
     ...(pageUrl && { mainEntityOfPage: pageUrl }),
     hasDefinedTerm: entries.map((entry) => ({

@@ -1,0 +1,111 @@
+GET /admin/engagements/prj_dc52de0a-3d72-4533-868f-3e1ab4aa056e/edit (named) -> 200
+
+=== before-named
+ADMIN · ENGAGEMENT
+Edit terms
+← Back to the engagement
+
+NORTHWIND
+
+ENGAGEMENT NAME
+SCOPE
+
+TERMS
+
+Hourly
+Fixed price
+CLIENT PAYS
+The Builder sees this. Changing it sends them amended terms.
+BUILDER IS PAID (PER HOUR)
+Stays as it is unless you change it here.
+NOT TO EXCEED (HOURS)
+Charge under the standard rate
+
+REFERENCE MATERIAL
+
+What the work runs on. Named, so the Builder reads the name and not the URL.
+
+×
+Add another link
+ATTACHMENTS
+Attach a file
+Up to 6, 4 MB each. Link anything larger.
+Save changes
+The Builder has not responded yet, so this updates what they will see.
+GET /admin/engagements/prj_9d41dd34-e6e2-40a5-b52f-54a8f4073d13/edit (alone) -> 200
+
+=== before-alone
+ADMIN · ENGAGEMENT
+Edit terms
+← Back to the engagement
+
+CONTOSO
+
+ENGAGEMENT NAME
+SCOPE
+
+TERMS
+
+Hourly
+Fixed price
+CLIENT PAYS
+The Builder sees this. Changing it sends them amended terms.
+BUILDER IS PAID (PER HOUR)
+Stays as it is unless you change it here.
+NOT TO EXCEED (HOURS)
+Charge under the standard rate
+
+REFERENCE MATERIAL
+
+What the work runs on. Named, so the Builder reads the name and not the URL.
+
+×
+Add another link
+ATTACHMENTS
+Attach a file
+Up to 6, 4 MB each. Link anything larger.
+Save changes
+The Builder has not responded yet, so this updates what they will see.
+GET /admin/engagements/prj_aa6d12d7-9c7d-40f2-b54d-a024f41cde5e/edit (blank) -> 200
+
+=== before-blank
+ADMIN · ENGAGEMENT
+Edit terms
+← Back to the engagement
+Who these terms are for
+
+Version 1 of these terms does not name the Builder it was offered to, and nothing on record says. Until you do, nobody can accept or decline it, and the terms cannot be edited. Being on the engagement now is not the same as being the person it was offered to: if that person has left, compose new terms for whoever is doing the work instead.
+
+OFFERED TO
+Pick the Builder
+Ozy B.
+Bea O.
+HOW YOU KNOW
+Record who they are for
+Goes on the audit log with your reason. The Builder is told the terms are waiting.
+
+FABRIKAM
+
+ENGAGEMENT NAME
+SCOPE
+
+TERMS
+
+Hourly
+Fixed price
+CLIENT PAYS
+The Builder sees this. Changing it sends them amended terms.
+BUILDER IS PAID (PER HOUR)
+Stays as it is unless you change it here.
+NOT TO EXCEED (HOURS)
+Charge under the standard rate
+
+REFERENCE MATERIAL
+
+What the work runs on. Named, so the Builder reads the name and not the URL.
+
+×
+Add another link
+ATTACHMENTS
+Attach a file
+Up to 6, 4 MB each. Link anything larger.

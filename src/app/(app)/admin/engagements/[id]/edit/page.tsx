@@ -69,9 +69,10 @@ export default async function EditEngagementPage({
 
   // Terms that name nobody are locked until an admin says who they were
   // offered to (attributeEngagementTerms). Only people on the
-  // engagement now are offered: nobody else could decide them.
-  const unattributed = pending && !pending.talentUserId ? pending : null;
-  const roster = unattributed
+  // engagement now are offered: nobody else could decide them. Terms
+  // that already name someone can be re-addressed the same way
+  // (2026-12-18), so the panel shows for any pending row.
+  const roster = pending
     ? (
         await Promise.all(
           ((project.assignedMemberIds ?? []) as string[]).map(async (memberId) => {
@@ -81,6 +82,11 @@ export default async function EditEngagementPage({
         )
       ).filter((m): m is { id: string; name: string } => m !== null)
     : [];
+
+  const addressee = pending?.talentUserId ? await getUserById(pending.talentUserId) : null;
+  const current = pending?.talentUserId
+    ? { id: pending.talentUserId, name: addressee ? publicName(addressee) : "a Builder whose account is gone" }
+    : null;
 
   const files = ((project.engagementAttachments ?? []) as EngagementAttachment[]).map(
     (f) => ({ name: f.name, sizeBytes: f.sizeBytes }),
@@ -103,13 +109,14 @@ export default async function EditEngagementPage({
         </Link>
       </div>
 
-      {unattributed && (
+      {pending && (
         <div className="mt-8">
           <AttributeTermsForm
             projectId={project.id}
-            termsId={unattributed.id}
-            termsVersion={unattributed.version}
+            termsId={pending.id}
+            termsVersion={pending.version}
             roster={roster}
+            current={current}
           />
         </div>
       )}

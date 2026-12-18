@@ -1,0 +1,5 @@
+Brand refresh|u_bea
+Catalog shoot|(nobody)
+Launch site|u_bea
+contract.terms_attributed|u_ozy|u_bea|admin|Checked with Northwind on the kickoff call: this version was put to Bea.
+u_bea|Terms waiting on you: Brand refresh

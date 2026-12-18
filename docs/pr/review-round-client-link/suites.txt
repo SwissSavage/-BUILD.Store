@@ -1,0 +1,11 @@
+Local, Postgres 14.21, fresh database migrated with all 76 migrations, branch on main a9e3c6a. 2026-12-18.
+
+typecheck exit=0 (every guard, then tsc)
+unit: ℹ tests 67 ℹ pass 67 ℹ fail 0
+integration run1 exit=0 ℹ tests 187 ℹ pass 187 ℹ fail 0
+integration run2 exit=0 ℹ tests 187 ℹ pass 187 ℹ fail 0
+
+The new file alone:
+  ✔ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✔ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut

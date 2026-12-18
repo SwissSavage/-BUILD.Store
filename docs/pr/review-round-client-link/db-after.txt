@@ -1,0 +1,11 @@
+    customer_email     | overall_stars | met_expectations | communication 
+-----------------------+---------------+------------------+---------------
+ pat@northwind.example |            10 |               10 |             8
+(1 row)
+
+    recipient_email    |   tok    | spent | revoked_at 
+-----------------------+----------+-------+------------
+ pat@northwind.example | cfq_g7rX | t     | 
+ sam@northwind.example | cfq_YkTH | f     | 
+(2 rows)
+

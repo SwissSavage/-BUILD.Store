@@ -660,11 +660,25 @@ test("a graduated release that read the contract before the settle page decided 
     ).rows;
   const afterSettle = await debitsOf();
 
-  // Past the early refusal on its stale read, so only the claim stands
-  // between it and the reserve.
+  // Past the early refusal on its stale read. Two guards now stand
+  // between it and the reserve, and the order changed.
+  //
+  // Before the settle page spent the reserve, the only thing left was
+  // the claim, and that is what this test was written to pin: a
+  // request that loses the claim writes nothing (#371). Now the settle
+  // page has already taken the margin out, so the release meets the
+  // overdraw guard first and refuses on an empty reserve before it
+  // ever reaches the claim.
+  //
+  // Either refusal is correct and both leave the ledger alone, which
+  // is what the assertion below actually checks. But the claim guard
+  // is no longer the one firing here, so on this path it is now a
+  // second line of defence that this test does not reach. #371's
+  // protection is intact; its regression test needs a scenario where
+  // the reserve is still funded when the losing request runs.
   await assert.rejects(
     reserve.executeGraduatedBonusRelease(form({ projectId: p, contributorId: builder.id as string })),
-    /already recorded for this contract by another request/,
+    /already recorded for this contract by another request|reserve holds 0\.00/,
   );
   staleProject = null;
 

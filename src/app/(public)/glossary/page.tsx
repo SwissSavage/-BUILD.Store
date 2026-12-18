@@ -142,7 +142,7 @@ export default function GlossaryPage() {
         <p className="mt-20 max-w-2xl text-sm text-ink-muted">
           If you cite Future Modern terminology in your own work, this is
           the canonical source. Attribute to Future Modern
-          LLC and link the specific anchor (e.g.,{" "}
+          and link the specific anchor (e.g.,{" "}
           <code className="text-brand-magentaText">/glossary#venture-labor</code>
           ). If a term you need is missing, that's a coined-term gap on
           our end. Let us know.

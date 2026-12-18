@@ -17,8 +17,20 @@
  * Runs the real ensureReviewRound, openReviewRound, issueFeedbackToken,
  * resolveFeedbackToken, the feedback page and submitCustomerFeedbackByLink.
  * Only the edges are stubbed: next/headers, next/cache, next/navigation,
- * the session, the mailer (which records what it was asked to send)
- * and HubSpot's contact list.
+ * the session, the mailer (which records what it was asked to send),
+ * and HubSpot itself, at the network.
+ *
+ * HUBSPOT AT THE NETWORK, NOT THE MODULE
+ *
+ * The first version replaced contactEmailsForCompany with mock.module.
+ * It passed on Node 24 and failed in CI, which runs Node 22. On Node 22
+ * a module mock reaches static imports but not a dynamic import(), and
+ * openReviewRound loads crm-stub with `await import(...)` inside the
+ * function. So the real function ran with no token, returned [], and
+ * the HubSpot contact silently dropped out of the round. Here crm-stub
+ * stays real, a placeholder token makes it call out, and fetch answers
+ * the two HubSpot calls it makes. That works on either Node, and it
+ * runs the real parsing of HubSpot's reply rather than skipping it.
  *
  * Needs TEST_DATABASE_URL pointing at a throwaway, migrated database.
  *
@@ -39,6 +51,11 @@ process.env.DATABASE_URL = url;
 // openReviewRound builds its links from this.
 const ORIGIN = "https://fm.test";
 process.env.AUTH_URL = ORIGIN;
+// Not a credential. crm-stub reads this at import and only calls
+// HubSpot when it is set; every call it makes is answered by the fetch
+// stub below and never leaves the machine.
+process.env.HUBSPOT_ACCESS_TOKEN = "test-placeholder-not-a-token";
+const HUBSPOT = "https://api.hubapi.com";
 
 const pool = new Pool({ connectionString: url });
 const run = randomBytes(4).toString("hex");
@@ -62,6 +79,8 @@ let sendFailsFor = new Set<string>();
 let mintFailsFor = new Set<string>();
 /** What HubSpot answers for the client company's contacts. */
 let hubspotContacts: string[] = [];
+/** HubSpot calls the fetch stub did not recognise. Should stay empty. */
+let unexpectedHubspot: string[] = [];
 
 let rounds: typeof import("@/lib/review-round-actions");
 let feedback: typeof import("@/lib/customer-feedback-actions");
@@ -135,13 +154,26 @@ before(async () => {
       },
     },
   });
-  const realCrm = await import("@/lib/crm-stub");
-  mock.module("@/lib/crm-stub", {
-    namedExports: {
-      ...realCrm,
-      contactEmailsForCompany: async () => hubspotContacts,
-    },
-  });
+  // HubSpot, answered at the network. The association list gives one
+  // contact id per address, and the batch read returns their emails.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!u.startsWith(HUBSPOT)) return realFetch(input, init);
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (/\/crm\/v3\/objects\/companies\/[^/]+\/associations\/contacts/.test(u)) {
+      return json({ results: hubspotContacts.map((_, i) => ({ id: `hs_contact_${i}` })) });
+    }
+    if (u.endsWith("/crm/v3/objects/contacts/batch/read")) {
+      const ids = (JSON.parse(String(init?.body)).inputs as { id: string }[]).map((x) => x.id);
+      return json({
+        results: ids.map((cid) => ({ id: cid, properties: { email: hubspotContacts[Number(cid.split("_").pop())] } })),
+      });
+    }
+    unexpectedHubspot.push(`${init?.method ?? "GET"} ${u}`);
+    return new Response("not stubbed", { status: 404 });
+  }) as typeof fetch;
   // A pass-through: the real issue, resolve and spend run every time.
   // Only a recipient named in mintFailsFor has the mint refused, the
   // way a database error inside issueFeedbackToken would refuse it.
@@ -205,6 +237,7 @@ beforeEach(() => {
   sendFailsFor = new Set();
   mintFailsFor = new Set();
   hubspotContacts = [];
+  unexpectedHubspot = [];
 });
 
 // ── helpers ──────────────────────────────────────────────────────
@@ -310,6 +343,7 @@ test("each client contact is emailed their own link, and following it opens the 
   const { pid, title } = await completedContract("Client link", primary);
 
   await openRound(pid);
+  assert.deepEqual(unexpectedHubspot, [], "a HubSpot call the stub does not answer");
 
   // Who was written to: both Builders, the admin, both client contacts.
   const to = sent.map((m) => m.to).sort();

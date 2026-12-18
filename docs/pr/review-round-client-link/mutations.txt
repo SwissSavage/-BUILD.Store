@@ -1,5 +1,8 @@
 Each mutation applied to the real source, the new test file run against a fresh migrated database, then the source restored with git checkout.
 M0 replaces review-round-actions.ts with the version on main before #388 (2d43159).
+Run under both Node 22.22.3 (what CI uses) and Node 24.22.2, with HubSpot answered at fetch.
+
+===== Node v22.22.3
 
 M0 review-round-actions.ts as it was before #388 (2d43159)
   exit=1  failing tests: 2/3
@@ -49,6 +52,55 @@ M7 the client is sent the members' reviews page
   ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
   ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
 
+===== Node v24.22.2
+
+M0 review-round-actions.ts as it was before #388 (2d43159)
+  exit=1  failing tests: 2/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M1 token minted but left off the client's URL
+  exit=1  failing tests: 2/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M2 mint moved outside the try, so a failure escapes instead of marking the row
+  exit=1  failing tests: 1/3
+  ✔ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M3 a failed send or mint still recorded delivered
+  exit=1  failing tests: 2/3
+  ✔ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✖ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M4 recipient not passed to the mint (one shared link per contract)
+  exit=1  failing tests: 2/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M5 issueFeedbackToken revokes every live link for the contract again
+  exit=1  failing tests: 1/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✔ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M6 feedback page accepts any link without checking the token
+  exit=1  failing tests: 1/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✔ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+M7 the client is sent the members' reviews page
+  exit=1  failing tests: 2/3
+  ✖ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
+  ✖ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
+  ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
 
 First assertions hit by M0 (pre-#388):
   test 1: no token in https://fm.test/contracts/<id>/feedback

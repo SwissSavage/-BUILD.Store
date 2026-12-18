@@ -2,10 +2,14 @@ Local, Postgres 14.21, fresh database migrated with all 76 migrations, branch on
 
 typecheck exit=0 (every guard, then tsc)
 unit: ℹ tests 67 ℹ pass 67 ℹ fail 0
-integration run1 exit=0 ℹ tests 187 ℹ pass 187 ℹ fail 0
-integration run2 exit=0 ℹ tests 187 ℹ pass 187 ℹ fail 0
+integration, Node 22.22.1 (CI runs 22), run1 exit=0 # tests 187 # pass 187 # fail 0
+integration, Node 22.22.1 (CI runs 22), run2 exit=0 # tests 187 # pass 187 # fail 0
+integration, Node 24.22.2, exit=0 ℹ tests 187 ℹ pass 187 ℹ fail 0
 
-The new file alone:
+The new file alone passes on Node 22.22.3 and Node 24.22.2:
   ✔ each client contact is emailed their own link, and following it opens the questionnaire and takes an answer
   ✔ a client link that cannot be minted marks that contact failed with the reason, sends them nothing, and keeps the round shut
   ✔ a client invitation the mail server refuses is recorded failed with its reason, and the round stays shut
+
+Earlier, superseded: the first push (921ec13) passed 187/187 twice locally on Node 24 and failed 2 tests in CI on Node 22.
+See "The first CI run failed" in PR.md.

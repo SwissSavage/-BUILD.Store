@@ -1,0 +1,23 @@
+R1 old rule back: only rows that name nobody
+  ℹ pass 10 ℹ fail 2
+  failing: a stale or repeated re-address changes nothing, and decided terms cannot be re-addressed; an admin re-addresses pending terms that already name a Builder, on the record, and only the new addressee can decide
+
+R2 no stale-form guard: any pending row is overwritten
+  ℹ pass 10 ℹ fail 2
+  failing: a stale or repeated re-address changes nothing, and decided terms cannot be re-addressed; an admin attributes terms that name nobody, on the record, and only then can that Builder decide
+
+R3 audit before forgets who it replaced
+  ℹ pass 11 ℹ fail 1
+  failing: an admin re-addresses pending terms that already name a Builder, on the record, and only the new addressee can decide
+
+R4 naming the same person is logged as a change
+  ℹ pass 11 ℹ fail 1
+  failing: an admin re-addresses pending terms that already name a Builder, on the record, and only the new addressee can decide
+
+R5 roster check dropped
+  ℹ pass 10 ℹ fail 2
+  failing: an admin attributes terms that name nobody, on the record, and only then can that Builder decide; an admin re-addresses pending terms that already name a Builder, on the record, and only the new addressee can decide
+
+R6 decided rows re-addressable (pending guard dropped)
+  ℹ pass 11 ℹ fail 1
+  failing: a stale or repeated re-address changes nothing, and decided terms cannot be re-addressed

@@ -1121,6 +1121,27 @@ export type AttributeEngagementTermsResult =
  * reason, which goes on the audit log with who was chosen. The guarded
  * update means a second click, or a row the migration already filled,
  * changes nothing.
+ *
+ * RE-ADDRESSING A ROW THAT ALREADY NAMES SOMEONE (2026-12-18)
+ *
+ * This used to act only on rows that name nobody. That left one kind
+ * of row nobody could correct: a pending row that keeps a name nothing
+ * on record vouches for (0068 named it from a roster of one, 0070
+ * could not confirm it and left it). Jamar, after #369: "Relax that
+ * guard so an admin can re-address a pending row that already names
+ * someone, with a reason, same audit entry."
+ *
+ * So a named row can be re-addressed under every rule above: pending,
+ * this engagement, somebody on it now, a reason. The audit entry is
+ * the same contract.terms_attributed, and its before carries the name
+ * it replaced. The new addressee is told; the old one is not.
+ *
+ * The form carries the addressee it showed (currentTalentUserId) and
+ * the update is guarded on the row still naming exactly that. A second
+ * click, or a form opened before someone else changed the row, finds a
+ * different addressee and changes nothing, so re-addressing cannot
+ * undo a correction it never saw. Naming the person already named is
+ * refused rather than logged as a change.
  * ─────────────────────────────────────────────────────────────
  */
 export async function attributeEngagementTerms(
@@ -1131,6 +1152,9 @@ export async function attributeEngagementTerms(
   const projectId = String(formData.get("projectId") ?? "").trim();
   const termsId = String(formData.get("termsId") ?? "").trim();
   const talentUserId = String(formData.get("talentUserId") ?? "").trim();
+  // Who the form showed the terms addressed to: blank for a row that
+  // named nobody. The update only applies if that is still true.
+  const shownTalentUserId = String(formData.get("currentTalentUserId") ?? "").trim() || null;
   const reason = String(formData.get("reason") ?? "").trim();
 
   if (!talentUserId) return { ok: false, error: "Pick the Builder these terms were offered to." };
@@ -1155,6 +1179,9 @@ export async function attributeEngagementTerms(
           "That person is not on this engagement, so they could not decide these terms anyway. If the offer was theirs and they have left, compose new terms for whoever is doing the work.",
       };
     }
+    if (talentUserId === shownTalentUserId) {
+      return { error: "These terms are already addressed to that Builder. Nothing changed." };
+    }
     const [row] = await tx
       .update(engagementTerms)
       .set({ talentUserId })
@@ -1163,13 +1190,16 @@ export async function attributeEngagementTerms(
           eq(engagementTerms.id, termsId),
           eq(engagementTerms.projectId, projectId),
           eq(engagementTerms.status, "pending"),
-          isNull(engagementTerms.talentUserId),
+          shownTalentUserId === null
+            ? isNull(engagementTerms.talentUserId)
+            : eq(engagementTerms.talentUserId, shownTalentUserId),
         ),
       )
       .returning({ version: engagementTerms.version });
     if (!row) {
       return {
-        error: "These terms already name a Builder, or they are no longer waiting. Reload to see where they stand.",
+        error:
+          "These terms changed since this page was opened: they name someone else now, or they are no longer waiting. Nothing was saved. Reload to see where they stand.",
       };
     }
     return { version: row.version, title: project.title };
@@ -1182,12 +1212,13 @@ export async function attributeEngagementTerms(
     action: "contract.terms_attributed",
     resourceKind: "project",
     resourceId: projectId,
-    before: { termsId, termsVersion: outcome.version, talentUserId: null },
+    before: { termsId, termsVersion: outcome.version, talentUserId: shownTalentUserId },
     after: { termsId, termsVersion: outcome.version, talentUserId, attributedBy: "admin" },
     reason: reason.slice(0, 500),
   });
 
   const talent = await getUserById(talentUserId);
+  const previous = shownTalentUserId ? await getUserById(shownTalentUserId) : null;
   await notify({
     userId: talentUserId,
     kind: "engagement_terms_review",
@@ -1200,7 +1231,9 @@ export async function attributeEngagementTerms(
   revalidatePath(`/admin/engagements/${projectId}/edit`);
   return {
     ok: true,
-    message: `Recorded. These terms are now addressed to ${talent ? publicName(talent) : "that Builder"}, and they have been told.`,
+    message: shownTalentUserId
+      ? `Recorded. These terms are now addressed to ${talent ? publicName(talent) : "that Builder"} instead of ${previous ? publicName(previous) : "the Builder they named"}, and ${talent ? publicName(talent) : "they"} has been told.`
+      : `Recorded. These terms are now addressed to ${talent ? publicName(talent) : "that Builder"}, and they have been told.`,
   };
 }
 

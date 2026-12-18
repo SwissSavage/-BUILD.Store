@@ -1,0 +1,88 @@
+GET /admin/engagements/prj_8548bea2-eab6-4a21-86d2-4eb20e96ae88/edit -> 200
+
+$BUILD.Store
+world-$BUILDing people+products.
+world-$BUILDing people+products.
+Dashboard
+Jobs
+▾
+Store
+▾
+Orders
+Portfolio
+Community
+Admin
+▾
+AA
+▾
+ADMIN · ENGAGEMENT
+Edit terms
+← Back to the engagement
+Who these terms are for
+
+Version 1 of these terms does not name the Builder it was offered to, and nothing on record says. Until you do, nobody can accept or decline it, and the terms cannot be edited. Being on the engagement now is not the same as being the person it was offered to: if that person has left, compose new terms for whoever is doing the work instead.
+
+OFFERED TO
+Pick the Builder
+Ozy B.
+Bea O.
+HOW YOU KNOW
+Record who they are for
+Goes on the audit log with your reason. The Builder is told the terms are waiting.
+
+NORTHWIND
+
+ENGAGEMENT NAME
+SCOPE
+
+TERMS
+
+Hourly
+Fixed price
+CLIENT PAYS
+The Builder sees this. Changing it sends them amended terms.
+BUILDER IS PAID (PER HOUR)
+Stays as it is unless you change it here.
+NOT TO EXCEED (HOURS)
+Charge under the standard rate
+
+REFERENCE MATERIAL
+
+What the work runs on. Named, so the Builder reads the name and not the URL.
+
+×
+Add another link
+ATTACHMENTS
+Attach a file
+Up to 6, 4 MB each. Link anything larger.
+Save changes
+The Builder has not responded yet, so this updates what they will see.
+$BUILD.Store
+
+$BUILD.Store is where Future Modern organizes, staffs, and delivers work.
+
+Explore our work →
+Explore
+About
+Portfolio
+Spotlights
+Articles
+Partners
+Work with us
+Open RFPs
+Schedule a call
+Jobs
+Store
+Get started
+Contact
+Future Modern
+STEM
+Creative Media
+Professional Services
+Trust & security
+Governance
+© 2026 $BUILD.Store · A creative technology cooperative. All rights reserved.
+Privacy
+Terms
+Code of conduct
+Color clarity

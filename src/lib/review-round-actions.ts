@@ -38,6 +38,7 @@ import { getEngagementRoles, getReviewSlots, safely } from "@/lib/readers";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { sendTransactionalEmail } from "@/lib/email";
 import { reviewInviteEmail } from "@/lib/review-emails";
+import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
 import { publicName } from "@/lib/types";
 
 export interface RoundResult {
@@ -253,13 +254,39 @@ export async function openReviewRound(
 
   for (const t of targets) {
     const id = `rcp_${randomUUID()}`;
-    const url =
-      t.kind === "member"
-        ? `${origin}/projects/${projectId}/reviews`
-        : `${origin}/contracts/${projectId}/feedback`;
     let status: "delivered" | "failed" = "delivered";
     let error: string | null = null;
+    let url = `${origin}/projects/${projectId}/reviews`;
     try {
+      // ── The client's link needs a token (2026-12-18) ─────────
+      //
+      // This sent /contracts/<id>/feedback with nothing after it. That
+      // page resolves a token from the query string and shows "This
+      // link isn't valid" without one, so every client who followed
+      // the invitation hit a dead end, and the recipient row said
+      // delivered.
+      //
+      // Which is worse than a broken link. The gate opens once every
+      // row is delivered, so reviewing started, the client could never
+      // answer, and their slot carries 0.4 of the blend. The margin
+      // was then decided on the two slots that could reply.
+      //
+      // Nobody saw it because until the round panel shipped there was
+      // no caller for this function at all. The first real round is
+      // the first time this email goes out.
+      //
+      // Minted per recipient, so each contact gets their own link and
+      // a reply stays attributable. issueFeedbackToken revokes
+      // narrowly, so one client contact's link does not kill another's.
+      if (t.kind !== "member") {
+        const { token } = await issueFeedbackToken({
+          contextId: projectId,
+          contextKind: "contract",
+          issuedByUserId: user.id,
+          recipientEmail: t.email,
+        });
+        url = `${origin}/contracts/${projectId}/feedback?token=${encodeURIComponent(token)}`;
+      }
       // The words come from review-emails.ts, which is also what the
       // configure screen previews. Writing them inline here is how a
       // preview and a send drift apart, and a preview that drifts is

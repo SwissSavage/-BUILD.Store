@@ -1,0 +1,14 @@
+M0 no mutation: 0/8 fail
+M1 original Smithsonian file (sun painted over the disc, stacked): 2/8 fail
+     ✖ each declared aspect matches its SVG, so a swapped logo cannot keep a stale size
+     ✖ the Smithsonian sunburst is cut out of the disc, so the one-grey filter keeps it
+M2 every logo in one 112x40 box again: 1/8 fail
+     ✖ logos are balanced by area: none reads more than 15% heavier or lighter than the target
+M3 six columns at sm (the 6 over 2 wrap): 1/8 fail
+     ✖ every grid column count divides the logos evenly, so the strip never leaves an orphan row
+M4 Amazon optical nudge removed: 1/8 fail
+     ✖ only optical offsets that are small, and only where declared
+M5 a ninth logo file added but not listed: 1/8 fail
+     ✖ every listed logo has a file, and every file in the folder is listed
+M6 WebMD aspect left stale after a file swap: 1/8 fail
+     ✖ each declared aspect matches its SVG, so a swapped logo cannot keep a stale size

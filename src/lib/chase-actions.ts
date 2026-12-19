@@ -1,20 +1,24 @@
 /**
- * Rater chase workflow — reminder dispatch for missing ratings.
+ * Chasing the ratings a round is still waiting on.
  *
- * When a contract closes and admin wants to trigger graduated
- * bonus release, three ratings need to be on file: PM (admin),
- * peer (per contributor), and client. When any of them isn't
- * captured yet, admin can fire a targeted reminder from
- * /admin/reserve to nudge the specific rater. Reminders are
- * lightweight — an in-app notification for peers/PM, a fresh
- * magic-link email (or the intent thereof, MVP) for the client.
+ * Three slots feed the blend: the admin who ran it, the peers on it,
+ * and the client. When one has not answered, an admin nudges that
+ * rater from /admin/contracts/[id]/reviews.
  *
- * Writes notifications + audit log. Production
- * dispatches real email through Postmark and the notification
- * inserter goes to the notifications table.
+ * Two channels, deliberately. Members get an in-app notification,
+ * because they are signed in and the work is in the app. The client
+ * gets an email with a fresh tokenised feedback link, because an
+ * email is the only way we reach them.
  *
- * All three reminder actions live in one module so the reserve
- * surface can import them together.
+ * What the reviews page previews under "If they haven't answered" is
+ * reviewNudgeEmail, and for the client that is now the function this
+ * module calls. The member preview is labelled as the in-app notice
+ * it is. A preview that drifts from the send is worse than none: it
+ * shows an admin something reassuring and puts something else, or
+ * nothing at all, in front of the person being chased.
+ *
+ * All three actions live in one module so the reviews surface can
+ * import them together.
  */
 "use server";
 
@@ -24,6 +28,9 @@ import { getProjectById } from "@/lib/readers/projects";
 import { getUserById } from "@/lib/readers/users";
 import { notify } from "@/lib/writers/notifications";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
+import { sendTransactionalEmail } from "@/lib/email";
+import { reviewNudgeEmail } from "@/lib/review-emails";
+import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
 import type { Notification } from "@/lib/types";
 
 function nextNotifId(prefix: string): string {
@@ -84,8 +91,8 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
   await logAuditEvent({
     actorUserId: admin.id,
     actorRoleSnapshot: snapshotActorRole(admin),
-    action: "reserve.credited", // reuse until chase.reminder verb added
-    resourceKind: "reserve_pool",
+    action: "contract.review_nudge_sent",
+    resourceKind: "project",
     resourceId: projectId,
     before: null,
     after: {
@@ -96,7 +103,7 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
     reason: `Chase reminder: ${targets.length} admin(s) nudged to capture PM engagement rating.`,
   });
 
-  revalidatePath(`/admin/reserve`);
+  revalidatePath(`/admin/contracts/${projectId}/reviews`);
 }
 
 /**
@@ -143,8 +150,8 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
   await logAuditEvent({
     actorUserId: admin.id,
     actorRoleSnapshot: snapshotActorRole(admin),
-    action: "reserve.credited",
-    resourceKind: "reserve_pool",
+    action: "contract.review_nudge_sent",
+    resourceKind: "project",
     resourceId: projectId,
     before: null,
     after: {
@@ -155,15 +162,13 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
     reason: `Chase reminder: ${peers.length} peer(s) nudged to review ${targetName}.`,
   });
 
-  revalidatePath(`/admin/reserve`);
+  revalidatePath(`/admin/contracts/${projectId}/reviews`);
 }
 
 /**
- * (Re-)send the client the magic-link to submit feedback. MVP logs
- * the intent + drops an audit trail row; production dispatches a
- * real email via Postmark. Client email captured from the
- * client-facing invoice recipient / project client contact when
- * one is on file.
+ * Email the client a fresh feedback link, because they have not
+ * answered. The address comes from the client-facing invoice
+ * recipient or the project's client contact, whichever is on file.
  */
 export async function remindClientForFeedback(
   formData: FormData,
@@ -180,19 +185,49 @@ export async function remindClientForFeedback(
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found.");
 
-  // Sandbox: just log the intent. Production wires the actual
-  // Postmark dispatch + regenerates a fresh single-use token
-  // pointing at /contracts/[id]/feedback?token=<token>.
-  // eslint-disable-next-line no-console
-  console.log(
-    `[chase] client-feedback magic-link intent: /contracts/${projectId}/feedback → ${clientEmail}`,
-  );
+  // ── The nudge now sends what the page previews (2026-12-18) ─
+  //
+  // This logged a line to the server console and wrote an audit row,
+  // and that was all. An admin pressed "nudge", saw it succeed, and
+  // believed a client had been chased. Nothing left the building.
+  //
+  // The reviews page previews reviewNudgeEmail as "the exact message,
+  // from the same function that sends them". For the client that was
+  // not true of any function: nothing sent it. It is this one now.
+  //
+  // Same tokenised link as the invitation (#388). Without the token
+  // the feedback page answers "This link isn't valid", so a nudge
+  // carrying the bare path would have chased somebody to a dead end,
+  // which is worse than not chasing them.
+  const { token } = await issueFeedbackToken({
+    contextId: projectId,
+    contextKind: "contract",
+    issuedByUserId: admin.id,
+    recipientEmail: clientEmail,
+  });
+  const origin = (
+    process.env.AUTH_URL ?? process.env.NEXTAUTH_URL ?? ""
+  ).replace(/\/$/, "");
+  const message = reviewNudgeEmail({
+    audience: "client",
+    projectTitle: project.title,
+    url: `${origin}/contracts/${projectId}/feedback?token=${encodeURIComponent(token)}`,
+    recipientName: null,
+  });
+  // Thrown rather than swallowed. A chase that silently failed is the
+  // bug this commit exists to fix, and an admin who sees an error will
+  // try again or check the address.
+  await sendTransactionalEmail({
+    to: clientEmail,
+    subject: message.subject,
+    text: message.text,
+  });
 
   await logAuditEvent({
     actorUserId: admin.id,
     actorRoleSnapshot: snapshotActorRole(admin),
-    action: "reserve.credited",
-    resourceKind: "reserve_pool",
+    action: "contract.review_nudge_sent",
+    resourceKind: "project",
     resourceId: projectId,
     before: null,
     after: {
@@ -200,8 +235,8 @@ export async function remindClientForFeedback(
       clientEmail,
       project: project.title,
     },
-    reason: `Chase reminder: client-feedback magic-link fired to ${clientEmail}.`,
+    reason: `Review nudge emailed to ${clientEmail} with a fresh feedback link.`,
   });
 
-  revalidatePath(`/admin/reserve`);
+  revalidatePath(`/admin/contracts/${projectId}/reviews`);
 }

@@ -4,6 +4,12 @@
  * whole app lives on one visual system.
  */
 import Image from "next/image";
+import {
+  AFFILIATIONS,
+  AFFILIATION_GRID,
+  LOGO_ROW_HEIGHT,
+  logoSize,
+} from "@/lib/contributor-affiliations";
 import Link from "next/link";
 import { ButtonLink } from "@/components/Button";
 import { CohortDeck } from "@/components/CohortDeck";
@@ -108,33 +114,38 @@ function HomepageBackdrop({ tone }: { tone: HomepageTone }) {
  *
  */
 function ContributorAffiliations() {
-  const AFFILIATIONS = [
-    { name: "Microsoft", logo: "microsoft" },
-    { name: "Amazon", logo: "amazon" },
-    { name: "Caltech", logo: "caltech" },
-    { name: "Cal Berkeley", logo: "berkeley" },
-    { name: "Smithsonian", logo: "smithsonian" },
-    { name: "Columbia Records", logo: "columbia-records" },
-    { name: "WebMD", logo: "webmd" },
-    { name: "Complex", logo: "complex" },
-  ] as const;
-
   return (
     <div className="relative w-full border-t border-[var(--surface-border)]">
       <div className="mx-auto max-w-app px-6 py-7 md:py-8">
         <p className="text-center text-[11px] uppercase tracking-[0.18em] text-ink-muted">
           Contributors have shipped work at
         </p>
-        <ul className="mt-5 flex flex-wrap items-center justify-center gap-x-7 gap-y-5">
-          {AFFILIATIONS.map(({ name, logo }) => (
-            <li key={name} className="flex h-10 w-28 items-center justify-center">
-              <img
-                src={`/images/affiliations/${logo}.svg`}
-                alt={name}
-                className="max-h-full max-w-full object-contain [filter:grayscale(1)_brightness(0)_invert(.7)]"
-              />
-            </li>
-          ))}
+        <ul
+          className={`mx-auto mt-5 grid max-w-2xl place-items-center gap-x-8 gap-y-5 xl:max-w-none ${AFFILIATION_GRID.className}`}
+        >
+          {AFFILIATIONS.map(({ name, logo, aspect, nudgeY }) => {
+            const { width, height } = logoSize(aspect);
+            return (
+              <li
+                key={name}
+                className="flex w-full items-center justify-center"
+                style={{ height: LOGO_ROW_HEIGHT }}
+              >
+                <img
+                  src={`/images/affiliations/${logo}.svg`}
+                  alt={name}
+                  width={width}
+                  height={height}
+                  style={{
+                    width,
+                    height,
+                    transform: nudgeY ? `translateY(${(nudgeY * height).toFixed(1)}px)` : undefined,
+                  }}
+                  className="[filter:grayscale(1)_brightness(0)_invert(.7)]"
+                />
+              </li>
+            );
+          })}
         </ul>
         <p className="mt-5 text-center text-[10px] text-ink-faint">
           Contributor affiliations are listed for context only and do

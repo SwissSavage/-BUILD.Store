@@ -3,12 +3,19 @@
  *
  * All cooperative-facing policies live here. Public route (no auth
  * gate) — SOC 2 P1.1 / ISO 27001 A.5.1 require published policies
- * available to any data subject on request. The index lists status +
- * last-reviewed date + version so a reader can tell what's current.
+ * available to any data subject on request. The index lists status and
+ * version so a reader can tell where each one stands.
  *
- * Sandbox: policies are drafted with SANDBOX DRAFT banners so nobody
- * mistakes them for executed documents. Production replaces the
- * banner with a signed + counter-signed effective-date footer.
+ * A policy that counsel has not read says "Pending counsel review", so
+ * nobody mistakes it for an executed document. It said "Sandbox draft"
+ * until 2026-12-20, which read as a test environment rather than a
+ * document awaiting review, on the pages where a sceptical reader goes
+ * first. Once counsel has read one and the Members have countersigned,
+ * the label is replaced by a signed effective-date footer.
+ *
+ * The last-reviewed date came off the index on the same day. It read
+ * 2026-07-01 on every policy, which on a page about currency said the
+ * opposite of what it was there to say.
  */
 import Link from "next/link";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
@@ -59,7 +66,7 @@ const POLICIES: PolicyEntry[] = [
 ];
 
 const STATUS_LABEL: Record<PolicyEntry["status"], string> = {
-  draft: "Sandbox draft",
+  draft: "Pending counsel review",
   review: "In legal review",
   effective: "Effective",
 };
@@ -77,8 +84,9 @@ export default function PoliciesIndex() {
         Cooperative policies
       </h1>
       <p className="mt-2 max-w-2xl text-sm text-ink-muted">
-        What we bind ourselves to. Sandbox drafts labeled. Production
-        versions carry a signed effective-date footer, reviewed annually.
+        What we bind ourselves to. Anything still waiting on counsel
+        says so. A reviewed version carries a signed effective-date
+        footer and is read again every year.
       </p>
 
       <div className="mt-8 space-y-3">
@@ -109,7 +117,6 @@ export default function PoliciesIndex() {
             <p className="mt-2 text-sm text-ink-muted">{p.purpose}</p>
             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink-faint">
               <span>Version {p.version}</span>
-              <span>Last reviewed {p.lastReviewed}</span>
             </div>
           </Card>
         ))}
@@ -117,12 +124,13 @@ export default function PoliciesIndex() {
 
       <div className="mt-10 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-5 py-4">
         <p className="text-[11px] uppercase tracking-wider text-ink-muted">
-          Sandbox draft posture
+          Where these stand
         </p>
         <p className="mt-2 text-sm text-ink-muted">
-          Drafts stay <strong>Sandbox draft</strong> until counsel review
-          and Member counter-signature at production. Draft language
-          matches the code; production is calibration, not rewrite.
+          A policy reads <strong>Pending counsel review</strong> until
+          counsel has read it and the Members have countersigned. The
+          wording is what changes, not the shape: the language here
+          already matches what the code does.
         </p>
       </div>
     </div>

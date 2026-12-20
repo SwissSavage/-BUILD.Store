@@ -1,5 +1,5 @@
 /**
- * /policies/subprocessors — Subprocessor Registry sandbox draft.
+ * /policies/subprocessors — Subprocessor Registry.
  *
  * The list of third parties that process cooperative data. ISO 27001
  * A.15.1 (Supplier security) + GDPR Art. 28 (Processors) evidence.
@@ -9,6 +9,25 @@
  * 30-day advance notice pattern: adding a new subprocessor requires
  * a 30-day advance notice period during which Members can raise
  * objections. Removal or replacement follows the same window.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * REWRITTEN AGAINST THE REAL STACK (2026-12-20)
+ *
+ * This listed Vercel for hosting, a managed Postgres provider still
+ * to be chosen, an auth provider still to be chosen and an email
+ * provider still to be chosen, and told the reader that "sandbox
+ * routes no data to any of these. All state is in-memory locally."
+ *
+ * None of that had been true for weeks. The app runs on Hetzner
+ * through Dokploy, against a Postgres on that same box holding real
+ * client and member records, with files in Cloudflare R2 and
+ * agreements in a self-hosted Documenso.
+ *
+ * This is the one page where being wrong is not a copy problem. It is
+ * the GDPR Art. 28 record a data subject reads before deciding whether
+ * to hand us anything, and it was naming processors we do not use
+ * while omitting the ones that hold their data.
+ * ─────────────────────────────────────────────────────────────
  */
 import { Card, CardEyebrow } from "@/components/Card";
 
@@ -25,98 +44,92 @@ interface Subprocessor {
 
 const SUBPROCESSORS: Subprocessor[] = [
   {
-    name: "Vercel (Inc.)",
-    purpose: "Application hosting, edge network, image optimization.",
-    dataCategories: ["Identity + contact", "Usage telemetry"],
-    jurisdiction: "United States (SOC 2 Type II attested)",
-    dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
-  },
-  {
-    name: "Managed Postgres provider (TBD)",
-    purpose: "Primary datastore for all cooperative records.",
-    dataCategories: [
-      "Identity + contact",
-      "Contribution record",
-      "Financial",
-      "Audit log",
-    ],
-    jurisdiction: "United States (provider selection pending: Neon / RDS / Vercel Postgres candidates)",
-    dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
-  },
-  {
-    name: "Stripe",
+    name: "Hetzner Online GmbH",
     purpose:
-      "Payment processing for client contracts + Stripe Connect for talent payouts.",
+      "Application hosting and the database host. The app, its Postgres and the self-hosted Documenso instance all run here.",
     dataCategories: [
-      "Financial (payout destinations, contract amounts)",
-      "Identity + contact (name, email, tax ID for 1099 reporting)",
+      "Everything the cooperative stores: identity and contact, engagement and contract records, timesheets and invoices, ratings and reviews, notifications, audit log",
     ],
-    jurisdiction: "United States + Ireland (SOC 1 + SOC 2 attested)",
+    jurisdiction: "Germany",
     dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
+    addedAt: "2026-12-20 (recorded; in use before this date)",
   },
   {
-    name: "HubSpot",
-    purpose: "CRM for client relationships + deal pipeline.",
+    name: "Cloudflare, Inc. (R2 object storage)",
+    purpose:
+      "Files Members and clients upload: portfolio pieces, engagement attachments, signed copies, media served from media.afuturemodern.com.",
     dataCategories: [
-      "Identity + contact (client contacts, submitter contacts)",
-      "Contribution record (deal notes, engagement history)",
+      "Uploaded file content and its filenames",
+      "Anything a Member chose to put in a portfolio piece or an attachment",
+    ],
+    jurisdiction: "United States (storage region to confirm)",
+    dpaStatus: "planned",
+    addedAt: "2026-12-20 (recorded; in use before this date)",
+  },
+  {
+    name: "HubSpot, Inc.",
+    purpose: "CRM for client companies, contacts and the deal pipeline.",
+    dataCategories: [
+      "Client contact details (name, email, company)",
+      "Deal records tied to engagements",
     ],
     jurisdiction: "United States (SOC 2 Type II attested)",
     dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
+    addedAt: "2026-12-20 (recorded; in use before this date)",
   },
   {
-    name: "Auth provider (TBD)",
-    purpose: "Authentication + session management.",
-    dataCategories: ["Identity + contact (email, hashed password)"],
-    jurisdiction:
-      "Provider selection pending: Clerk / Auth.js / WorkOS candidates",
-    dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
-  },
-  {
-    name: "Email delivery (TBD)",
+    name: "Transactional email provider (SMTP)",
     purpose:
-      "Transactional email (auth, order confirmations, notifications, milestone deadlines).",
-    dataCategories: ["Identity + contact (email, notification body)"],
-    jurisdiction:
-      "Provider selection pending: Resend / Postmark / SendGrid candidates",
+      "Delivery of sign-in links, notification emails, review invitations and the client feedback link. Sent from mail.afuturemodern.com.",
+    dataCategories: [
+      "Recipient email address",
+      "Message content, which can name an engagement and what is waiting on the person",
+    ],
+    jurisdiction: "To confirm",
     dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
+    addedAt: "2026-12-20 (recorded; in use before this date)",
   },
   {
     name: "Meeting transcript providers (member-configured)",
     purpose:
-      "Ingestion of meeting recordings + transcripts for the internal minutes rail. Only when a Member chooses to connect their own account.",
+      "Ingestion of meeting recordings and transcripts for the internal minutes rail. Only when a Member connects their own account.",
     dataCategories: [
       "Meeting content (audio, transcript text, attendee list) for meetings the Member uploads",
     ],
     jurisdiction:
-      "Varies by provider (Otter, Granola, Fireflies, Zoom Cloud Recording)",
+      "Varies by provider, and by whose account it is (Otter, Granola, Fireflies, Zoom Cloud Recording)",
     dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
+    addedAt: "2026-07-01",
   },
   {
-    name: "Phygital print partner (TBD)",
+    name: "Stripe, Inc.",
     purpose:
-      "Fulfillment of physical canonization cards when Members request the phygital extension.",
+      "Card payments and payouts. Not in use yet: no card payment or payout has been processed through the platform.",
     dataCategories: [
-      "Identity + contact (shipping address, name)",
-      "Contribution record (card art, tier, year; non-personal beyond name)",
+      "Payment and payout details, once this is in use",
     ],
-    jurisdiction: "Provider selection pending",
+    jurisdiction: "United States and Ireland (SOC 1 and SOC 2 attested)",
     dpaStatus: "planned",
-    addedAt: "2026-07-01 (planned at production launch)",
+    addedAt: "Listed ahead of use, not yet processing",
+  },
+  {
+    name: "Phygital print partner (not yet chosen)",
+    purpose:
+      "Fulfilment of physical canonization cards, when a Member asks for one.",
+    dataCategories: [
+      "Identity and contact (shipping address, name)",
+      "Contribution record (card art, tier, year)",
+    ],
+    jurisdiction: "Provider not chosen",
+    dpaStatus: "planned",
+    addedAt: "Listed ahead of use, not yet processing",
   },
 ];
 
 const DPA_LABEL: Record<Subprocessor["dpaStatus"], string> = {
   signed: "DPA signed",
   pending: "DPA in negotiation",
-  planned: "Signed at production onboarding",
+  planned: "Not yet executed",
 };
 const DPA_COLOR: Record<Subprocessor["dpaStatus"], string> = {
   signed: "#007048",
@@ -132,7 +145,7 @@ export default function SubprocessorRegistry() {
         Subprocessor Registry
       </h1>
       <p className="mt-2 text-xs text-ink-faint">
-        Version 0.1 · Last reviewed 2026-07-01 · Sandbox draft
+        Version 0.2 · Pending counsel review
       </p>
 
       <div
@@ -146,12 +159,12 @@ export default function SubprocessorRegistry() {
           className="text-[11px] uppercase tracking-wider"
           style={{ color: "var(--fm-blue-text)" }}
         >
-          Sandbox draft
+          Pending counsel review
         </p>
         <p className="mt-1 text-sm text-ink">
-          Intended production subprocessors with DPAs at production
-          onboarding. Sandbox routes no data to any of these. All state
-          is in-memory locally.
+          These are the third parties that process cooperative data
+          today, not a plan. Where a DPA has not been executed yet, the
+          entry says so rather than implying one is in place.
         </p>
       </div>
 

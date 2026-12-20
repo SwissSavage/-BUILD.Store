@@ -386,9 +386,8 @@ export default function GovernancePage() {
 
       <div className="mt-12 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-5 py-4 text-xs text-ink-muted">
         <p>
-          Version 0.1 · Last reviewed 2026-07-01 · Sandbox draft. Shape
-          locked. Wording lands with counsel review + Member counter-
-          signature at production.
+          Version 0.1 · Shape locked · Wording pending counsel review
+          and Member countersignature.
         </p>
       </div>
 
@@ -435,7 +434,7 @@ function FaqSection() {
     {
       question: "Can the Covenant change?",
       answer:
-        "Yes, by Member-body vote. The covenant is existential — hard to reverse, sets the terms everyone signs — so it routes through the Member body, not the Partner body. Proposed changes are posted at least 30 days before the vote so Members have time to read, discuss, and weigh in. Voting is one-person-one-vote; token holdings do not weight the vote.\n\nSandbox has admin-only proposal for testing. Production runs on the real vote.",
+        "Yes, by Member-body vote. The covenant is existential — hard to reverse, sets the terms everyone signs — so it routes through the Member body, not the Partner body. Proposed changes are posted at least 30 days before the vote so Members have time to read, discuss, and weigh in. Voting is one-person-one-vote; token holdings do not weight the vote.\n\nProposing a change is admin-only today. The Member vote itself is not built yet, and this says so rather than implying a ballot nobody can cast.",
     },
   ];
 

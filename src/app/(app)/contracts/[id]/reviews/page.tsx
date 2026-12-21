@@ -112,6 +112,7 @@ export default async function ParticipantReviewsPage({
         <div className="mt-6 space-y-6">
           <PeerReviewSection project={project} user={user} />
           <AdminReviewSection project={project} user={user} />
+          <EngagementRatingSection project={project} user={user} />
         </div>
       )}
 

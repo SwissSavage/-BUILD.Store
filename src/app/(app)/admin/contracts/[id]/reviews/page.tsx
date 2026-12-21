@@ -316,7 +316,7 @@ export default async function ContractReviewsPage({
               projectTitle: project.title,
               url:
                 audience === "member"
-                  ? `${origin}/projects/${project.id}/reviews`
+                  ? `${origin}/contracts/${project.id}/reviews`
                   : `${origin}/contracts/${project.id}/feedback`,
               recipientName: audience === "member" ? "Sam" : null,
             });
@@ -325,7 +325,7 @@ export default async function ContractReviewsPage({
               projectTitle: project.title,
               url:
                 audience === "member"
-                  ? `${origin}/projects/${project.id}/reviews`
+                  ? `${origin}/contracts/${project.id}/reviews`
                   : `${origin}/contracts/${project.id}/feedback`,
               recipientName: audience === "member" ? "Sam" : null,
             });

@@ -238,16 +238,28 @@ const mineOnly = <T extends { title: string }>(xs: T[]) => xs.filter((x) => x.ti
 
 test("lists reconciled contracts with bonus_release, peer_coverage or recovery_pool debits, and nothing else", async () => {
   // 1-3. Reconciled on the settle page, then a debit of each reason.
+  //
+  // The pause before each second debit is the same point as the one
+  // below: created_at is stamped to the millisecond and the report
+  // breaks ties on a random id, so two entries written inside one
+  // millisecond come back in either order. Settlement writes its own
+  // debit during reconcile, and the assertions read both in a fixed
+  // order. The gap makes that order a fact rather than a race.
+  const settled = () => new Promise((r) => setTimeout(r, 5));
+
   const rel = await paidContract("Reconciled then released");
   await reconcile(rel.p, "8");
+  await settled();
   await debit(rel.p, "bonus_release", rel.perHour * 40, builder.id as string);
 
   const peer = await paidContract("Reconciled then peer covered");
   await reconcile(peer.p, "8");
+  await settled();
   await debit(peer.p, "peer_coverage", peer.perHour * 40, admin.id as string);
 
   const rec = await paidContract("Reconciled then routed to recovery");
   await reconcile(rec.p); // no ratings: the margin is paid in full
+  await settled();
   await debit(rec.p, "recovery_pool", rec.perHour * 40, null);
 
   // 4. The older order: the graduated release paid out of the reserve
@@ -255,8 +267,15 @@ test("lists reconciled contracts with bonus_release, peer_coverage or recovery_p
   // see the header in reserve-actions.ts), then the settle page reconciled it.
   const first = await paidContract("Released first, reconciled after");
   await debit(first.p, "bonus_release", first.perHour * 30, builder.id as string);
+  // Far enough apart to land in different milliseconds. appendReserveEntry
+  // stamps created_at to the millisecond and the report orders on
+  // created_at then id, and that id is a random uuid. Two debits written
+  // inside one millisecond therefore come back in either order, and the
+  // assertion below reads them in a fixed one. It had been winning the
+  // toss since #379 rather than being deterministic.
+  await settled();
   await debit(first.p, "peer_coverage", first.perHour * 10, admin.id as string);
-  await new Promise((r) => setTimeout(r, 5));
+  await settled();
   await reconcile(first.p, "8");
 
   // 5. Reconciled, no reserve debit: paid once, not listed.

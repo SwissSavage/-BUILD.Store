@@ -14,7 +14,7 @@
  * and reviews are at least as consequential, because the blend they
  * produce decides what share of the Bonus Margin is earned.
  *
- * So this is a pointer. The forms are at /projects/[id]/reviews.
+ * So this is a pointer. The forms are at /contracts/[id]/reviews.
  *
  * ─────────────────────────────────────────────────────────────
  * THE PATHWAY IS ALWAYS HERE
@@ -122,7 +122,7 @@ export async function ReviewsDoor({
       <div className="mt-4 flex flex-wrap gap-2">
         {open && (
           <Link
-            href={`/projects/${project.id}/reviews`}
+            href={`/contracts/${project.id}/reviews`}
             className="rounded-full px-5 py-2 text-sm font-medium text-white"
             style={{ backgroundColor: "#5070F0" }}
           >

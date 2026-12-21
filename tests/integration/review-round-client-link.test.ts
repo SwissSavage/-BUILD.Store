@@ -350,8 +350,10 @@ test("each client contact is emailed their own link, and following it opens the 
   assert.deepEqual(to, [admin.email, builderA.email, builderB.email, primary, second].sort());
 
   // Members are sent to the reviews page, which their session gates.
+  // Under /contracts since 2026-12-21: a contract is not a project, and
+  // its sub routes stopped being filed under one.
   for (const m of sent.filter((s) => !s.to.endsWith("@client.example"))) {
-    assert.equal(linkIn(m.text).href, `${ORIGIN}/projects/${pid}/reviews`);
+    assert.equal(linkIn(m.text).href, `${ORIGIN}/contracts/${pid}/reviews`);
   }
 
   // Each client gets the feedback page with a token of their own.

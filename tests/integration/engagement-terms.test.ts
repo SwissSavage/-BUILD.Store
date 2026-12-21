@@ -495,7 +495,7 @@ test("changing only the client rate on running terms, even raising it, is an ame
   assert.equal(Number((await projectRow(projectId)).engagement_rate), was, "the agreed rate stands meanwhile");
   const { rows: notes } = await pool.query(
     `SELECT body FROM notifications WHERE user_id = $1 AND href = $2 AND title LIKE 'Amended terms:%'`,
-    [builder.id, `/projects/${projectId}/review`],
+    [builder.id, `/contracts/${projectId}/terms`],
   );
   assert.equal(notes.length, 1);
   assert.match(notes[0].body, /what the client pays/);

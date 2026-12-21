@@ -256,7 +256,7 @@ export async function openReviewRound(
     const id = `rcp_${randomUUID()}`;
     let status: "delivered" | "failed" = "delivered";
     let error: string | null = null;
-    let url = `${origin}/projects/${projectId}/reviews`;
+    let url = `${origin}/contracts/${projectId}/reviews`;
     try {
       // ── The client's link needs a token (2026-12-18) ─────────
       //
@@ -459,7 +459,7 @@ export async function closeReviewRound(
   });
 
   revalidatePath(`/admin/contracts/${projectId}/reviews`);
-  revalidatePath(`/projects/${projectId}/reviews`);
+  revalidatePath(`/contracts/${projectId}/reviews`);
   revalidatePath(`/projects/${projectId}`);
   return {
     ok: true,

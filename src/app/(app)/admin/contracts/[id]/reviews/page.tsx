@@ -168,6 +168,24 @@ export default async function ContractReviewsPage({
         it was run. Scores are visible; who gave them is not.
       </p>
 
+      {/*
+        The round's own controls, first on the page.
+
+        They used to sit below the blend and the Outstanding list, so
+        the first thing in reach was a Nudge button for a round that
+        did not exist yet. Jamar pressed through from "Set up
+        reviews", found the nudges, used them, and the people he
+        nudged landed on "No review round has been opened yet". The
+        control that starts the thing goes above the controls that
+        chase it.
+
+        Until this panel landed at all, ensureReviewRound and
+        openReviewRound had no caller anywhere in the app, so a round
+        could never start and every peer submission was refused by a
+        gate that could not be satisfied.
+      */}
+      <ReviewRoundPanel project={project} />
+
       {/* ── What the slots currently hold ───────────────────────── */}
       <Card className="mt-6">
         <CardEyebrow>Collected so far</CardEyebrow>
@@ -261,14 +279,6 @@ export default async function ContractReviewsPage({
           </ul>
         </Card>
       )}
-
-      {/*
-        The round's own controls. Until this landed, ensureReviewRound
-        and openReviewRound had no caller anywhere in the app, so a
-        round could never start and every peer submission was refused
-        by a gate that could not be satisfied.
-      */}
-      <ReviewRoundPanel project={project} />
 
       {/* ── Who still owes an answer ────────────────────────────── */}
       <section className="mt-8">

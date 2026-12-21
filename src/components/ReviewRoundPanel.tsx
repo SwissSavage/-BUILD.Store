@@ -26,6 +26,7 @@
  * A control that did "the next thing" would make both of those one
  * press away from each other.
  */
+import Link from "next/link";
 import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { StatusPill } from "@/components/StatusPill";
@@ -77,11 +78,28 @@ export async function ReviewRoundPanel({ project }: { project: Project }) {
         </StatusPill>
       </div>
 
+      {/*
+        The dead end. "Set up reviews" lands an admin here, and if the
+        contract is not marked complete there is nothing on the page
+        to press and nothing saying why. It named the rule without
+        naming the status, so the reading was that the page was
+        broken. It says where it stands and where to change it now.
+      */}
       {project.status !== "completed" && round === null && (
-        <p className="mt-3 text-sm text-ink-muted">
-          A round starts once the engagement is marked complete. Reviews
-          are about work that has finished.
-        </p>
+        <>
+          <p className="mt-3 text-sm text-ink-muted">
+            A round starts once the engagement is marked complete, so
+            that reviews are about work that has finished. This
+            contract is{" "}
+            <strong className="text-ink">{project.status}</strong>.
+          </p>
+          <Link
+            href={`/admin/projects/${project.id}/edit`}
+            className="mt-4 inline-block rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
+          >
+            Mark it complete
+          </Link>
+        </>
       )}
 
       {round === null && project.status === "completed" && (

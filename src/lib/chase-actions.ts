@@ -23,6 +23,7 @@
 "use server";
 
 import { reviewsHref } from "@/lib/notification-href";
+import { reviewGateState } from "@/lib/readers/review-rounds";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
@@ -57,6 +58,35 @@ async function pushNotification(input: {
     body: input.body,
     href: input.href,
   });
+}
+
+/**
+ * A nudge may not point at a shut door.
+ *
+ * ─────────────────────────────────────────────────────────────
+ * WHY (2026-12-21)
+ *
+ * Jamar nudged, followed the link and got "No review round has been
+ * opened yet". The nudges never asked whether reviewing was open.
+ * They sent people to the questionnaire while the gate the
+ * questionnaire checks was shut, so the chase produced a dead end and
+ * the admin doing the chasing had no idea.
+ *
+ * The round is opened from /admin/contracts/[id]/reviews. Until it
+ * is, there is nothing to chase, so the nudge refuses here and says
+ * so, instead of mailing people to a page that turns them away.
+ * ─────────────────────────────────────────────────────────────
+ */
+async function requireOpenRound(projectId: string): Promise<void> {
+  const gate = await reviewGateState(projectId);
+  if (gate.open) return;
+  const why =
+    gate.reason === "closed"
+      ? "This review round is closed. Its answers are final, so there is nothing left to chase."
+      : gate.reason === "awaiting_delivery"
+        ? `${gate.waitingOn.length} recipient(s) still do not hold the link, so reviewing has not opened for anybody yet. Retry those deliveries first.`
+        : "No review round is open on this contract. Open one on the reviews page first, so everybody is asked at the same time.";
+  throw new Error(why);
 }
 
 /**
@@ -125,6 +155,8 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
   ).trim();
   if (!projectId) throw new Error("Project id required.");
   if (!targetContributorId) throw new Error("Contributor id required.");
+
+  await requireOpenRound(projectId);
 
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found.");
@@ -209,9 +241,10 @@ export async function remindClientForFeedback(
   if (!projectId) throw new Error("Project id required.");
   if (!clientEmail) {
     throw new Error(
-      "Client email required — the magic-link needs a destination.",
+      "Client email required. The magic link needs a destination.",
     );
   }
+  await requireOpenRound(projectId);
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found.");
 

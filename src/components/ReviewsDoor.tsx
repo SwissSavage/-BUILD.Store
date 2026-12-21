@@ -51,14 +51,46 @@
  * review process" as a visibility rule when it is a participation
  * rule.
  *
- * Server component: the reads happen here.
+ * ─────────────────────────────────────────────────────────────
+ * THE STEPS HAPPEN HERE TOO (2026-12-21)
+ *
+ * Jamar: "Everything needs to be intuitive and accessible directly
+ * from the contract page. I've said this numerous times."
+ *
+ * The door pointed at the admin dashboard and stopped. So an admin
+ * standing on the deal pressed "Set up reviews", arrived somewhere
+ * else, and the thing to press there was below the blend and below
+ * three nudge buttons for a round that did not exist. Four screens to
+ * answer one question, and the first three of them look broken.
+ *
+ * The lifecycle runs from here now: mark complete, start the draft,
+ * open the round, answer. Each state shows the one control that moves
+ * it forward, on the contract. The admin dashboard is still there for
+ * roles, slots and chasing, which are the parts that genuinely need a
+ * surface of their own, and it is a link beside the action rather
+ * than instead of it.
+ *
+ * And the door no longer waits for completed. An engagement that has
+ * not finished says so, which is a state, not a reason to render
+ * nothing.
  * ─────────────────────────────────────────────────────────────
  */
 import Link from "next/link";
+import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
-import { getReviewRound } from "@/lib/readers/review-rounds";
+import {
+  ensureReviewRoundForm,
+  openReviewRoundForm,
+} from "@/lib/review-round-actions";
+import { reviewGateState } from "@/lib/readers/review-rounds";
 import { safely } from "@/lib/readers";
+import { formatStars } from "@/lib/ratings";
 import type { Project, User } from "@/lib/types";
+
+const PRIMARY =
+  "rounded-full px-5 py-2 text-sm font-medium text-white";
+const SECONDARY =
+  "rounded-full border border-[var(--surface-border)] px-4 py-2 text-sm hover:border-brand-magenta hover:text-brand-magentaText";
 
 export async function ReviewsDoor({
   project,
@@ -67,8 +99,6 @@ export async function ReviewsDoor({
   project: Project;
   user: User;
 }) {
-  if (project.status !== "completed") return null;
-
   // Everyone the split pays. Same union the review surfaces use,
   // because an engagement's membership is whoever the money reaches.
   const onEngagement = new Set([
@@ -76,22 +106,26 @@ export async function ReviewsDoor({
     ...(project.adminUserIds ?? []),
   ]);
   const participant = onEngagement.has(user.id);
+  const isAdmin = user.isAdmin === true;
 
-  const round = await safely(() => getReviewRound(project.id), null);
-
-  const status = round?.status ?? null;
-  const closed = status === "closed";
-  const open = status === "open";
+  const gate = await safely(() => reviewGateState(project.id), {
+    open: false,
+    round: null,
+    waitingOn: [],
+    reason: "no_round" as const,
+  });
+  const status = gate.round?.status ?? null;
+  const done = project.status === "completed";
 
   // The cursory view: the stage, and nothing a score or a person
   // could be read out of.
   if (!participant) {
-    if (!status) return null;
+    if (!status || !done) return null;
     return (
       <Card className="mt-6">
         <CardEyebrow>Reviews</CardEyebrow>
         <CardTitle className="mt-2">
-          {closed ? "Reviewed" : "In review"}
+          {status === "closed" ? "Reviewed" : "In review"}
         </CardTitle>
         <p className="mt-2 text-sm text-ink-muted">
           Everyone who worked on this was asked about it together.
@@ -101,45 +135,105 @@ export async function ReviewsDoor({
     );
   }
 
+  // One line of truth about where the round stands, and the single
+  // control that moves it on. Written as a ladder because the steps
+  // are a ladder: a person should never have to work out which rung
+  // they are on.
+  const title = !done
+    ? "Reviews open when the work is done"
+    : status === null
+      ? "Reviews have not been set up yet"
+      : status === "draft"
+        ? "Set up, not sent"
+        : status === "closed"
+          ? "Reviews are closed"
+          : gate.open
+            ? "Reviews are open"
+            : "Going out now";
+
+  const line = !done
+    ? `Reviews are about work that has finished. This contract is ${project.status}.`
+    : status === null
+      ? "Nobody has been asked yet. Starting a draft lets you set who answers what before anything goes out."
+      : status === "draft"
+        ? "Roles and slots are set. Opening sends the link to every contributor, every admin on the deal, and the client, in one pass. It cannot be undone."
+        : status === "closed"
+          ? "This round is finished. Scores are visible to the person rated; who said what is not."
+          : gate.open
+            ? "Everyone on this engagement was asked at the same time. Scores reach the person rated; who said what does not."
+            : `Waiting on ${gate.waitingOn.length} ${gate.waitingOn.length === 1 ? "person" : "people"} to receive the link. Reviewing stays shut until everyone holds it, so nobody is rated by a partial room.`;
+
   return (
     <Card className="mt-6 border-[#5070F0]/40">
       <CardEyebrow>Reviews</CardEyebrow>
-      <CardTitle className="mt-2">
-        {closed
-          ? "Reviews are closed"
-          : open
-            ? "Reviews are open"
-            : "Reviews have not gone out yet"}
-      </CardTitle>
-      <p className="mt-2 text-sm text-ink-muted">
-        {closed
-          ? "This round is finished. Scores are visible to the person rated; who said what is not."
-          : open
-            ? "Everyone on this engagement was asked at the same time. Scores reach the person rated; who said what does not."
-            : "An admin opens the round once this is wrapped, and everyone is asked at once."}
-      </p>
+      <CardTitle className="mt-2">{title}</CardTitle>
+      <p className="mt-2 text-sm text-ink-muted">{line}</p>
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        {open && (
-          <Link
-            href={`/contracts/${project.id}/reviews`}
-            className="rounded-full px-5 py-2 text-sm font-medium text-white"
-            style={{ backgroundColor: "#5070F0" }}
-          >
-            Leave your reviews →
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {/* The rung they are on, as a control, not a signpost. */}
+        {!done && isAdmin && (
+          <Link href={`/admin/projects/${project.id}/edit`} className={SECONDARY}>
+            Mark the engagement complete →
           </Link>
         )}
-        {/*
-          The admin route. Without this an admin standing on the deal
-          had nowhere to go: every entry point to the review dashboard
-          was on the admin side of the app.
-        */}
-        {user.isAdmin && (
+
+        {done && status === null && isAdmin && (
+          <form action={ensureReviewRoundForm}>
+            <input type="hidden" name="projectId" value={project.id} />
+            <Button
+              type="submit"
+              className={PRIMARY}
+              style={{ backgroundColor: "#5070F0" }}
+            >
+              Start the review round
+            </Button>
+          </form>
+        )}
+
+        {status === "draft" && isAdmin && (
+          <form action={openReviewRoundForm}>
+            <input type="hidden" name="projectId" value={project.id} />
+            <Button
+              type="submit"
+              className={PRIMARY}
+              style={{ backgroundColor: "#5070F0" }}
+            >
+              Open it and ask everyone
+            </Button>
+          </form>
+        )}
+
+        {gate.open && (
           <Link
-            href={`/admin/contracts/${project.id}/reviews`}
-            className="rounded-full border border-[var(--surface-border)] px-4 py-2 text-sm hover:border-brand-magenta hover:text-brand-magentaText"
+            href={`/contracts/${project.id}/reviews`}
+            className={PRIMARY}
+            style={{ backgroundColor: "#5070F0" }}
           >
-            {status ? "Manage reviews" : "Set up reviews"} →
+            Answer the questionnaire →
+          </Link>
+        )}
+
+        {/*
+          The admin's own rating of the engagement is not a peer
+          review and does not wait on the round, so the way to it
+          stands whatever the round is doing.
+        */}
+        {isAdmin && done && (
+          <Link href={`/contracts/${project.id}/reviews`} className={SECONDARY}>
+            {project.pmEngagementRating
+              ? `Your rating: ${formatStars(project.pmEngagementRating)}★`
+              : "Rate this engagement →"}
+          </Link>
+        )}
+
+        {/*
+          Roles, slots and chasing. A genuine second surface, so it
+          stays a link, but it is beside the action now instead of
+          standing in for it.
+        */}
+        {isAdmin && (
+          <Link href={`/admin/contracts/${project.id}/reviews`} className={SECONDARY}>
+            {status ? "Manage the round" : "Roles and slots"} →
           </Link>
         )}
       </div>

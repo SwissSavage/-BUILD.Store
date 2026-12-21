@@ -94,6 +94,19 @@ export default async function ParticipantReviewsPage({
                 ? `${gate.waitingOn.length} ${gate.waitingOn.length === 1 ? "person has" : "people have"} not received it yet. Reviewing opens for everybody together, so nobody is rated by a partial room.`
                 : "An admin opens the round once the engagement is wrapped, and everyone is asked at once."}
           </p>
+          {/*
+            An admin landing here needs the next step, not just the
+            news. Nudges refuse while the round is shut now, but a
+            person who arrives by any other route still ends up here.
+          */}
+          {user.isAdmin && gate.reason !== "closed" && (
+            <Link
+              href={`/admin/contracts/${project.id}/reviews`}
+              className="mt-4 inline-block rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
+            >
+              Open the round
+            </Link>
+          )}
         </Card>
       ) : (
         <div className="mt-6 space-y-6">
@@ -102,6 +115,19 @@ export default async function ParticipantReviewsPage({
           <EngagementRatingSection project={project} user={user} />
         </div>
       )}
+
+      {/*
+        Outside the gate on purpose. The round gates reviews OF
+        PEOPLE, which have to be asked of everyone at once or the
+        blend is computed from whoever the mail server reached. This
+        is the admin's own reading of how the engagement went, it
+        names nobody, and settlement needs it whether or not a round
+        was ever opened. Leaving it inside the gate is what produced
+        a rating notification that opened a page with no form on it.
+      */}
+      <div className="mt-6">
+        <EngagementRatingSection project={project} user={user} />
+      </div>
     </div>
   );
 }

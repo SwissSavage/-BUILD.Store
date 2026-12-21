@@ -360,7 +360,7 @@ test("an edit after a row that names nobody is refused, with what to do, and wri
     const { rows: notes } = await pool.query(
       `SELECT 1 FROM notifications
         WHERE href = $1 AND (title LIKE 'Amended terms:%' OR title LIKE 'Updated:%')`,
-      [`/projects/${projectId}/review`],
+      [`/contracts/${projectId}/terms`],
     );
     assert.equal(notes.length, 0, "nobody was told about a change that was not made");
   }
@@ -420,7 +420,7 @@ test("an admin attributes terms that name nobody, on the record, and only then c
   assert.equal(audit[0].reason, "Checked with the client on the call.");
   const { rows: notes } = await pool.query(
     `SELECT user_id FROM notifications WHERE href = $1 AND title LIKE 'Terms waiting on you:%'`,
-    [`/projects/${projectId}/review`],
+    [`/contracts/${projectId}/terms`],
   );
   assert.deepEqual(notes.map((n) => n.user_id), [builderA.id]);
 
@@ -477,7 +477,7 @@ test("an admin re-addresses pending terms that already name a Builder, on the re
   assert.equal(audit[0].reason, "The client confirmed on the call it was put to B.");
   const { rows: notes } = await pool.query(
     `SELECT user_id FROM notifications WHERE href = $1 AND title LIKE 'Terms waiting on you:%'`,
-    [`/projects/${projectId}/review`],
+    [`/contracts/${projectId}/terms`],
   );
   assert.deepEqual(notes.map((n) => n.user_id), [builderB.id], "the new addressee is told");
 

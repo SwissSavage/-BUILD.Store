@@ -32,6 +32,7 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import { safely } from "@/lib/readers";
 import { PeerReviewSection } from "@/components/PeerReviewSection";
 import { AdminReviewSection } from "@/components/AdminReviewSection";
+import { EngagementRatingSection } from "@/components/EngagementRatingSection";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
 export default async function ParticipantReviewsPage({
@@ -64,7 +65,7 @@ export default async function ParticipantReviewsPage({
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">
       <Link
-        href={`/projects/${project.id}`}
+        href={`/contracts/${project.id}`}
         className="text-xs text-ink-muted hover:text-brand-magentaText"
       >
         ← {project.title}
@@ -98,6 +99,7 @@ export default async function ParticipantReviewsPage({
         <div className="mt-6 space-y-6">
           <PeerReviewSection project={project} user={user} />
           <AdminReviewSection project={project} user={user} />
+          <EngagementRatingSection project={project} user={user} />
         </div>
       )}
     </div>

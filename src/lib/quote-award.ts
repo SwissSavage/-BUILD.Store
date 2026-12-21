@@ -46,6 +46,7 @@
  * list and nothing else.
  * ─────────────────────────────────────────────────────────────
  */
+import { engagementHref } from "@/lib/notification-href";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
@@ -454,7 +455,8 @@ export async function notifyQuoteAward(
       body: isLead
         ? `${quote.clientDisplayName} accepted the crew's proposal and chose you to lead. Future Modern will send the statement of work next. Work starts once it is signed.`
         : `${quote.clientDisplayName} accepted the crew's proposal. ${leadName} is leading. Future Modern will send the statement of work next. Work starts once it is signed.`,
-      href: `/projects/${quote.projectId}`,
+      // Awarded off a quote, so it is a contract by definition.
+      href: engagementHref({ id: quote.projectId, kind: "contract" }),
     });
   }
   if (record.notThisRoundApplicationIds.length === 0) return;

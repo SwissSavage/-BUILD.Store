@@ -142,7 +142,10 @@ export async function ProjectMilestonesSection({
             {(isAdmin ? milestones : mine).map((m) => (
               <div
                 key={m.id}
-                className="rounded-lg border border-[var(--surface-border)] p-3"
+                // Milestone notifications link to #milestone-<id>, so
+                // a ping about one opens on that one.
+                id={`milestone-${m.id}`}
+                className="scroll-mt-24 rounded-lg border border-[var(--surface-border)] p-3"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <strong className="text-sm">{m.title}</strong>

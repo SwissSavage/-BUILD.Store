@@ -38,6 +38,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { projectMilestones } from "@/db/schema";
 import { getAllProjects, getProjectById } from "@/lib/readers/projects";
+import { milestoneHref } from "@/lib/notification-href";
 import { getMilestonesForProject, milestoneReader } from "@/lib/readers";
 import { getUserById } from "@/lib/readers/users";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
@@ -157,7 +158,7 @@ export async function createMilestone(formData: FormData) {
     kind: "milestone_status_changed",
     title: `New milestone on ${project.title}`,
     body: `You have a new milestone: "${title}". Due ${dueAt.slice(0, 10)}.`,
-    href: `/projects/${projectId}`,
+    href: milestoneHref(project, row.id),
   });
 
   revalidatePath(`/admin/contracts/${projectId}/tracker`);
@@ -272,7 +273,7 @@ export async function pingMilestoneOwner(formData: FormData) {
     kind: "milestone_due_soon",
     title: `Ping: ${row.title}`,
     body: `Admin nudge on "${row.title}" (${project.title}). ${dueCopy}`,
-    href: `/projects/${row.projectId}`,
+    href: milestoneHref({ id: row.projectId, kind: project?.kind }, row.id),
   });
   row.lastDueSoonNoticeAt = new Date().toISOString();
   await db
@@ -301,13 +302,15 @@ export async function resolveBlocker(formData: FormData) {
   row.status = "in_progress";
   row.blockerNote = null;
   row.updatedAt = resolvedAt;
+  // Kind decides /contracts vs /projects for the link below.
+  const blockedProject = await getProjectById(row.projectId);
 
   await pushNotification({
     userId: row.ownerUserId,
     kind: "milestone_status_changed",
     title: `Blocker cleared on "${row.title}"`,
     body: "An admin marked the blocker resolved. Back to in-progress.",
-    href: `/projects/${row.projectId}`,
+    href: milestoneHref({ id: row.projectId, kind: blockedProject?.kind }, row.id),
   });
 
   revalidatePath(`/admin/contracts/${row.projectId}/tracker`);
@@ -449,7 +452,7 @@ export async function editMilestone(formData: FormData) {
       kind: "milestone_status_changed",
       title: `Milestone updated: ${title}`,
       body: `${project?.title ?? "A project"}. ${await ownerName(admin.id)} corrected ${Object.keys(changes).join(", ")}. Due ${dueAt.slice(0, 10)}.`,
-      href: `/projects/${row.projectId}`,
+      href: milestoneHref({ id: row.projectId, kind: project?.kind }, row.id),
     });
   }
 
@@ -582,7 +585,7 @@ export async function updateMilestoneStatus(formData: FormData) {
       next === "blocked"
         ? `${project.title} — ${row.blockerNote}`
         : `${project.title}. ${await ownerName(user.id)} moved this from ${prev.replace("_", " ")} to ${next.replace("_", " ")}.`,
-    href: `/projects/${row.projectId}`,
+    href: milestoneHref({ id: row.projectId, kind: project.kind }, row.id),
   });
 
   revalidatePath(`/admin/contracts/${row.projectId}/tracker`);

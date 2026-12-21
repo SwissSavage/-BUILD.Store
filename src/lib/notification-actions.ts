@@ -50,7 +50,16 @@ export async function markNotificationRead(formData: FormData) {
   revalidatePath("/dashboard");
   revalidatePath("/", "layout");
 
-  if (next && next !== "/notifications") {
+  // Relative paths on this app only. `next` arrives on the form, so
+  // without this a crafted POST could bounce somebody off-site, and a
+  // notification is exactly the thing a person clicks without reading
+  // where it goes. A leading "//" is a protocol-relative URL, hence
+  // the second test. The #fragment survives, which is what makes a
+  // milestone notification land on its own milestone.
+  const sameSite =
+    next.startsWith("/") && !next.startsWith("//") && !next.includes("\\");
+
+  if (next && next !== "/notifications" && sameSite) {
     redirect(next);
   }
 }

@@ -81,7 +81,6 @@ import {
   type RatingSignals,
 } from "@/lib/bonus-reconciliation";
 import {
-  HALF_STEPS,
   formatStarValue,
   formatStars,
   isHalfStep,
@@ -89,7 +88,6 @@ import {
 } from "@/lib/ratings";
 import {
   executeBonusDecision,
-  setPmEngagementRating,
 } from "@/lib/bonus-release-actions";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { AdminAllocator } from "@/components/AdminAllocator";
@@ -1085,40 +1083,26 @@ async function BonusReleasePanel({
       {project.bonusDecision === "pending" && (
         <>
           {/*
-            PM rating capture. Weighted 0.2 in the blend, down from the
-            0.6 the old composite gave it, because it is the one slot
-            filled by a party to the outcome. Half-steps like every
-            other rating since drizzle/0054.
+            The rating itself is asked on the reviews questionnaire,
+            with the peer and client questions it blends with. This
+            page is the money. It shows whether the slot is filled and
+            links to where it gets filled, because a notification that
+            says "rating needed" has to open a form, not an audit view.
           */}
-          <form action={setPmEngagementRating} className="mt-5 flex flex-wrap items-end gap-2 text-xs">
-            <input type="hidden" name="projectId" value={project.id} />
-            <label className="flex flex-col">
-              <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-                PM engagement rating · 0.2 of the blend
-              </span>
-              <select
-                name="rating"
-                defaultValue={project.pmEngagementRating ?? ""}
-                required
-                className="mt-1 rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-2 py-1"
-              >
-                <option value="" disabled>
-                  Select…
-                </option>
-                {HALF_STEPS.map((n) => (
-                  <option key={n} value={n}>
-                    {formatStars(n)}★
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button
-              type="submit"
+          <div className="mt-5 flex flex-wrap items-center gap-3 text-xs">
+            <span className="text-ink-muted">
+              Your engagement rating · 0.2 of the blend ·{" "}
+              {project.pmEngagementRating
+                ? `${formatStars(project.pmEngagementRating)}★ captured`
+                : "not captured"}
+            </span>
+            <Link
+              href={`/contracts/${project.id}/reviews`}
               className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
             >
-              Capture PM rating
-            </Button>
-          </form>
+              {project.pmEngagementRating ? "Change it" : "Answer it"}
+            </Link>
+          </div>
 
           {totals.ok && (
           <form action={executeBonusDecision} className="mt-3">

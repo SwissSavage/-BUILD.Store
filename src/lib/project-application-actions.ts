@@ -18,6 +18,7 @@
  */
 "use server";
 
+import { engagementHref } from "@/lib/notification-href";
 import { requireAdmin } from "@/lib/auth-stub";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -226,8 +227,8 @@ async function decideProjectApplication(
       body:
         adminNote.length > 0
           ? `Approved as "${app.proposedRole}". Note from admin: ${adminNote}`
-          : `Approved as "${app.proposedRole}". Pick up the thread on the project page.`,
-      href: `/projects/${project.id}`,
+          : `Approved as "${app.proposedRole}". Pick up the thread on the engagement page.`,
+      href: engagementHref(project),
     });
   } else {
     await db
@@ -252,7 +253,7 @@ async function decideProjectApplication(
         adminNote.length > 0
           ? `Not this round. Note from admin: ${adminNote}`
           : `Not this round. The team's gone in another direction; keep your eye out for the next one.`,
-      href: `/projects/${project.id}`,
+      href: engagementHref(project),
     });
   }
 

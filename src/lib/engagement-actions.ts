@@ -47,6 +47,7 @@
  */
 "use server";
 
+import { engagementHref } from "@/lib/notification-href";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { and, desc, eq, isNull, max, ne } from "drizzle-orm";
@@ -738,7 +739,7 @@ export async function decideEngagementTerms(
       body: amendment
         ? `${publicName(user)}: ${reason.slice(0, 160)}. The engagement continues on the terms already agreed.`
         : `${publicName(user)}: ${reason.slice(0, 160)}`,
-      href: amendment ? `/projects/${projectId}` : `/admin/projects`,
+      href: amendment ? engagementHref(project) : `/admin/projects`,
     });
     revalidateEngagement(projectId);
     return { ok: true, state: "declined" };
@@ -749,7 +750,7 @@ export async function decideEngagementTerms(
       kind: "engagement_terms_accepted",
       title: `Amendment accepted: ${project.title}`,
       body: `${publicName(user)} accepted the amended terms. They are in force now.`,
-      href: `/projects/${projectId}`,
+      href: engagementHref(project),
     });
     revalidateEngagement(projectId);
     return { ok: true, state: "accepted" };

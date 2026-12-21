@@ -494,7 +494,7 @@ export async function composeEngagement(
     kind: "engagement_terms_review",
     title: `${client.displayName} wants you on ${title}`,
     body: `${terms} Read the terms and accept or decline. Nothing starts until you do.`,
-    href: `/projects/${projectId}/review`,
+    href: `/contracts/${projectId}/terms`,
   });
 
   // Best-effort. The in-app notification is already written, so a mail
@@ -513,7 +513,7 @@ export async function composeEngagement(
         terms,
         links,
         files,
-        reviewUrl: `${appBaseUrl()}/projects/${projectId}/review`,
+        reviewUrl: `${appBaseUrl()}/contracts/${projectId}/terms`,
       }),
     });
     emailed = true;
@@ -831,7 +831,7 @@ function revalidateEngagement(projectId: string) {
   revalidatePath("/admin/contracts");
   revalidatePath(`/admin/contracts/${projectId}`);
   revalidatePath(`/projects/${projectId}`);
-  revalidatePath(`/projects/${projectId}/review`);
+  revalidatePath(`/contracts/${projectId}/terms`);
 }
 
 /**
@@ -1224,7 +1224,7 @@ export async function attributeEngagementTerms(
     kind: "engagement_terms_review",
     title: `Terms waiting on you: ${outcome.title}`,
     body: "An admin confirmed these terms are yours to accept or decline. Have a look.",
-    href: `/projects/${projectId}/review`,
+    href: `/contracts/${projectId}/terms`,
   });
 
   revalidateEngagement(projectId);
@@ -1624,7 +1624,7 @@ export async function updateEngagement(
           : saved.outcome === "withdrawn"
             ? "The proposed change was taken back. The terms you accepted stand."
             : `The terms changed before you responded: ${changed}. Have another look.`,
-      href: `/projects/${projectId}/review`,
+      href: `/contracts/${projectId}/terms`,
     });
   }
 

@@ -350,7 +350,7 @@ export default async function DashboardPage() {
                 </p>
               </div>
               <Link
-                href={`/projects/${p.id}/review`}
+                href={`/contracts/${p.id}/terms`}
                 className="fm-btn-primary self-start rounded-full px-5 py-2.5 text-sm font-medium md:self-auto"
               >
                 Review the terms →
@@ -378,7 +378,7 @@ export default async function DashboardPage() {
                 </p>
               </div>
               <Link
-                href={`/projects/${p.id}/review`}
+                href={`/contracts/${p.id}/terms`}
                 className="self-start rounded-full border border-[var(--surface-border)] px-5 py-2.5 text-sm hover:border-brand-magenta md:self-auto"
               >
                 Review the change →

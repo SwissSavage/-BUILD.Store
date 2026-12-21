@@ -32,15 +32,21 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import { safely } from "@/lib/readers";
 import { PeerReviewSection } from "@/components/PeerReviewSection";
 import { AdminReviewSection } from "@/components/AdminReviewSection";
+import { ReviewProgress } from "@/components/ReviewProgress";
 import { EngagementRatingSection } from "@/components/EngagementRatingSection";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
 export default async function ParticipantReviewsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ edit?: string }>;
 }) {
   const { id } = await params;
+  // Which answered review is open for changing. A submitted review
+  // renders as the answer; this is how you reopen one.
+  const editing = (await searchParams)?.edit ?? null;
   const user = await getCurrentUser();
   if (!user) redirect("/signin");
 
@@ -110,8 +116,9 @@ export default async function ParticipantReviewsPage({
         </Card>
       ) : (
         <div className="mt-6 space-y-6">
-          <PeerReviewSection project={project} user={user} />
+          <PeerReviewSection project={project} user={user} editing={editing} />
           <AdminReviewSection project={project} user={user} />
+          <ReviewProgress project={project} user={user} />
         </div>
       )}
 

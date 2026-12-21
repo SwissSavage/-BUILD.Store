@@ -42,6 +42,7 @@ import { EngagementRolePicker } from "@/components/EngagementRolePicker";
 import { axesFor, describeRoles } from "@/lib/engagement-roles";
 import { getAllUsers } from "@/lib/readers/users";
 import { publicName, type Project, type User } from "@/lib/types";
+import { StatusPill } from "@/components/StatusPill";
 
 export async function AdminReviewSection({
   project,
@@ -108,7 +109,8 @@ export async function AdminReviewSection({
         {people.map((person) => (
           <div
             key={person.id}
-            className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-inset)] p-4"
+            id={`admin-review-${person.id}`}
+            className="scroll-mt-24 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-inset)] p-4"
           >
             <div className="mb-3 font-medium">{publicName(person)}</div>
             {(() => {
@@ -116,10 +118,16 @@ export async function AdminReviewSection({
               const axes = axesFor(theirRoles);
 
               if (alreadyReviewed.has(person.id)) {
+                // Submitted says so plainly. It already did here,
+                // which is why this section read as finished while
+                // the peer forms beside it read as untouched.
                 return (
-                  <p className="text-sm text-ink-muted">
-                    Submitted. Thanks — it is in the aggregate now.
-                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <StatusPill tone="good">Submitted</StatusPill>
+                    <span className="text-sm text-ink-muted">
+                      In the aggregate now.
+                    </span>
+                  </div>
                 );
               }
 

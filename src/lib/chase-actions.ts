@@ -82,8 +82,12 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
     await pushNotification({
       userId: targetId,
       kind: "contract_stage",
-      title: `PM engagement rating needed — ${project.title}`,
-      body: `Graduated bonus release is waiting on your PM rating. Capture it on the settle page.`,
+      title: `Your rating of ${project.title} is still open`,
+      // The settle page is right: the admin engagement rating is a
+      // field on it, not on the reviews page. The old copy named the
+      // graduated release, which is on its way out and was never the
+      // reason to capture this. The blend is.
+      body: `The blend is waiting on how you rate this engagement. The field is on the settle page.`,
       href: `/admin/contracts/${projectId}/settle`,
     });
   }
@@ -128,12 +132,32 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
     ? `${targetUser.firstName} ${targetUser.lastName ?? ""}`.trim()
     : targetContributorId;
 
-  const peers = project.assignedMemberIds.filter(
-    (id) => id !== targetContributorId,
+  // ── Everyone the split pays (2026-12-20) ────────────────────
+  //
+  // This read assignedMemberIds alone, which holds contributors only.
+  // On an engagement with one contributor and two admins that makes
+  // the contributor their own entire roster, so nudging anyone to
+  // review them threw "is the only assigned member. No peers to
+  // nudge" while two people who worked on the deal sat there able to
+  // review and never asked.
+  //
+  // Jamar: "there are no solo engagements. Ozy isn't operating in a
+  // vacuum, Rob and I are on the deal." PeerReviewSection and
+  // submitPeerReview were both moved onto this definition in #377;
+  // this one was missed, and it surfaced on the first real round.
+  //
+  // Being paid out of a contract is the definition of having been on
+  // it, and it is the only definition that needs no special case.
+  const onEngagement = Array.from(
+    new Set([
+      ...(project.assignedMemberIds ?? []),
+      ...(project.adminUserIds ?? []),
+    ]),
   );
+  const peers = onEngagement.filter((id) => id !== targetContributorId);
   if (peers.length === 0) {
     throw new Error(
-      `${targetName} is the only assigned member. No peers to nudge.`,
+      `${targetName} is the only person on this engagement. Nobody else can review them.`,
     );
   }
 
@@ -141,9 +165,14 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
     await pushNotification({
       userId: peerId,
       kind: "peer_review_requested",
-      title: `Peer review needed for ${targetName}`,
-      body: `Their bonus release is waiting on your review. Head to the project page to leave one.`,
-      href: `/projects/${projectId}`,
+      title: `Review needed for ${targetName}`,
+      // Where the round's own invitation sends people, and where the
+      // questionnaire actually is. This said "head to the project
+      // page" and linked to /projects/[id], which is the engagement,
+      // not the form. Somebody chased to leave a review arrived
+      // somewhere they could not leave one.
+      body: `Your review of ${targetName} on this engagement is still open.`,
+      href: `/projects/${projectId}/reviews`,
     });
   }
 

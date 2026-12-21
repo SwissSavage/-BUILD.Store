@@ -172,7 +172,7 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
       // not the form. Somebody chased to leave a review arrived
       // somewhere they could not leave one.
       body: `Your review of ${targetName} on this engagement is still open.`,
-      href: `/projects/${projectId}/reviews`,
+      href: `/contracts/${projectId}/reviews`,
     });
   }
 

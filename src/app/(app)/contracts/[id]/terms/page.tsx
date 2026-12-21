@@ -49,7 +49,7 @@ export default async function EngagementReviewPage({
 }) {
   const { id } = await params;
   const user = await getCurrentUser();
-  if (!user) redirect(`/signin?next=/projects/${id}/review`);
+  if (!user) redirect(`/signin?next=/contracts/${id}/terms`);
 
   const [project] = await db
     .select()

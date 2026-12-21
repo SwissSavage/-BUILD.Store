@@ -8,6 +8,31 @@ const nextConfig = {
   async redirects() {
     return [
       { source: "/showcase", destination: "/portfolio", permanent: true },
+
+      /**
+       * Contracts moved out of /projects on 2026-12-21. One row in
+       * `projects` carries both kinds, so a contract was reachable at
+       * /projects/[id] for a Builder, /admin/contracts/[id] for an
+       * admin and /contracts/[id] for a client: three names for one
+       * engagement. Worse, its sub routes were named for the wrong
+       * one, and /projects/[id]/review (the terms you accept) sat one
+       * letter from /projects/[id]/reviews (where you rate people).
+       *
+       * Every link already sent keeps working. Not permanent: the
+       * /projects/[id] route still serves internal work, and a
+       * permanent redirect on a path that still has a live meaning is
+       * how a browser cache outlives the decision.
+       */
+      {
+        source: "/projects/:id/review",
+        destination: "/contracts/:id/terms",
+        permanent: false,
+      },
+      {
+        source: "/projects/:id/reviews",
+        destination: "/contracts/:id/reviews",
+        permanent: false,
+      },
     ];
   },
 

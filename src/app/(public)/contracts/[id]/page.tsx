@@ -17,6 +17,16 @@ import { FileText, Send, Tags } from "lucide-react";
 import { getProjectById } from "@/lib/readers/projects";
 import { INDUSTRY_LABELS } from "@/lib/types";
 import { getCurrentUser } from "@/lib/auth-stub";
+import { EngagementTermsPanel } from "@/components/EngagementTermsPanel";
+import { PaperworkNotice } from "@/components/PaperworkNotice";
+import { ProjectMilestonesSection } from "@/components/ProjectMilestonesSection";
+import { ReviewsDoor } from "@/components/ReviewsDoor";
+import { engagementPanelView } from "@/lib/engagement-terms";
+import {
+  getLatestTermsAddressee,
+  hasPendingAmendment,
+} from "@/lib/readers/engagement-terms";
+import { paperworkFor } from "@/lib/sow-gate";
 import { JobPostingJsonLd } from "@/components/JobPostingJsonLd";
 import { Brief, briefHeadings, briefPlainText } from "@/components/Brief";
 import { BriefTableOfContents } from "@/components/BriefTableOfContents";
@@ -86,6 +96,16 @@ export default async function ContractDetailPage({
 
   const currentUser = await getCurrentUser();
   const isSignedIn = !!currentUser;
+
+  // Everyone the split pays is on the engagement: contributors and the
+  // admins who ran it. The same definition submitPeerReview and the
+  // review section use, so the three agree about who was on a deal.
+  const onEngagement = currentUser
+    ? [
+        ...(project.assignedMemberIds ?? []),
+        ...(project.adminUserIds ?? []),
+      ].includes(currentUser.id)
+    : false;
 
   // This viewer's current proposal, so the form opens as an editor
   // rather than pretending they have not bid. Without it a second
@@ -290,6 +310,58 @@ export default async function ContractDetailPage({
           <div className="hidden lg:block" aria-hidden="true" />
         </div>
 
+        {/* ── For the people on this engagement (2026-12-21) ──────
+            This page used to be the public skeleton and nothing more.
+            Everything a Builder or an admin needed sat at
+            /projects/[id], which named a contract a project and put
+            its terms under /review and its ratings under /reviews, one
+            letter apart.
+
+            Contracts are contracts. One URL, and what you see on it
+            depends on who you are, not on which door you came through.
+            Signed out, the skeleton above is still all there is. */}
+        {onEngagement && currentUser && (
+          <div className="mt-10 space-y-8">
+            {project.engagementState && (
+              <EngagementTermsPanel
+                project={project}
+                clientDisplayName={project.clientId}
+                view={engagementPanelView({
+                  userId: currentUser.id,
+                  isAdmin: currentUser.isAdmin === true,
+                  assignedMemberIds: project.assignedMemberIds,
+                  terms: await safely(
+                    () => getLatestTermsAddressee(project.id),
+                    null,
+                  ),
+                  amendmentPending: await safely(
+                    () => hasPendingAmendment(project.id),
+                    false,
+                  ),
+                })}
+              />
+            )}
+
+            {!(
+              project.assignedMemberIds.includes(currentUser.id) &&
+              project.engagementBasis === "hourly"
+            ) && (
+              <PaperworkNotice
+                state={await safely(() => paperworkFor(project.id), null)}
+                audience={currentUser.isAdmin === true ? "admin" : "builder"}
+                contractHref={`/admin/contracts/${project.id}`}
+              />
+            )}
+
+            <ProjectMilestonesSection
+              project={project}
+              user={currentUser}
+              onTeam={project.assignedMemberIds.includes(currentUser.id)}
+            />
+
+            <ReviewsDoor project={project} user={currentUser} />
+          </div>
+        )}
       </div>
     </>
   );

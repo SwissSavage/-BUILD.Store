@@ -160,7 +160,7 @@ export function EngagementTermsPanel({
           {view.amendment.linkLabel && (
             <>
               {" "}
-              <Link href={`/projects/${project.id}/review`} className="text-brand-magentaText hover:underline">
+              <Link href={`/contracts/${project.id}/terms`} className="text-brand-magentaText hover:underline">
                 {view.amendment.linkLabel}
               </Link>
             </>
@@ -245,7 +245,7 @@ export function EngagementTermsPanel({
           </Link>
           {state === "awaiting_talent" && (
             <Link
-              href={`/projects/${project.id}/review`}
+              href={`/contracts/${project.id}/terms`}
               className="text-ink-muted hover:text-brand-magentaText"
             >
               See what the Builder sees →

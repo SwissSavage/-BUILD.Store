@@ -34,6 +34,7 @@ import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { sendTransactionalEmail } from "@/lib/email";
 import { reviewNudgeEmail } from "@/lib/review-emails";
 import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
+import { markDelivery } from "@/lib/writers/feedback-dispatch";
 import type { Notification } from "@/lib/types";
 
 function nextNotifId(prefix: string): string {
@@ -284,12 +285,24 @@ export async function remindClientForFeedback(
   // Thrown rather than swallowed. A chase that silently failed is the
   // bug this commit exists to fix, and an admin who sees an error will
   // try again or check the address.
-  await sendTransactionalEmail({
-    to: clientEmail,
-    subject: message.subject,
-    text: message.text,
-    html: message.html,
-  });
+  try {
+    await sendTransactionalEmail({
+      to: clientEmail,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    });
+    // Same as the round: a minted token sits at "pending" until
+    // something records the send, and the reviews page reads pending
+    // as undelivered.
+    await markDelivery(token, { ok: true });
+  } catch (err) {
+    await markDelivery(token, {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
 
   await logAuditEvent({
     actorUserId: admin.id,

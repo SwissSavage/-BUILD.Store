@@ -196,7 +196,15 @@ export async function dispatchFeedbackRequest(input: {
 }
 
 /** Record what the mail server actually said. */
-async function markDelivery(
+/**
+ * Record how a send went, on the token.
+ *
+ * Exported since 2026-12-21: the review round and the client chase
+ * both mint tokens and send them, and neither said so, which left
+ * every one of their rows at "pending" with zero attempts and listed
+ * on the reviews page as a request that did not arrive.
+ */
+export async function markDelivery(
   token: string,
   result: { ok: boolean; error?: string },
 ): Promise<void> {

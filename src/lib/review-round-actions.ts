@@ -39,6 +39,7 @@ import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { sendTransactionalEmail } from "@/lib/email";
 import { reviewInviteEmail } from "@/lib/review-emails";
 import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
+import { markDelivery } from "@/lib/writers/feedback-dispatch";
 import { publicName } from "@/lib/types";
 
 export interface RoundResult {
@@ -256,6 +257,8 @@ export async function openReviewRound(
     const id = `rcp_${randomUUID()}`;
     let status: "delivered" | "failed" = "delivered";
     let error: string | null = null;
+    // Kept out here so the catch can mark it failed too.
+    let mintedToken: string | null = null;
     let url = `${origin}/contracts/${projectId}/reviews`;
     try {
       // ── The client's link needs a token (2026-12-18) ─────────
@@ -285,6 +288,7 @@ export async function openReviewRound(
           issuedByUserId: user.id,
           recipientEmail: t.email,
         });
+        mintedToken = token;
         url = `${origin}/contracts/${projectId}/feedback?token=${encodeURIComponent(token)}`;
       }
       // The words come from review-emails.ts, which is also what the
@@ -304,9 +308,23 @@ export async function openReviewRound(
         text: message.text,
         html: message.html,
       });
+      // ── Tell the token it was sent (2026-12-21) ──────────────
+      //
+      // A minted token starts at "pending", and only the milestone
+      // dispatch ever marked one. This path minted and sent and said
+      // nothing, so the row sat pending with zero attempts forever
+      // and /admin/contracts/[id]/reviews listed the client under
+      // "did not arrive" for an invitation that did arrive.
+      //
+      // Jamar: "why does it say Brian's request didn't arrive?" It
+      // had not failed. Nothing had told it that it worked.
+      if (mintedToken) await markDelivery(mintedToken, { ok: true });
     } catch (err) {
       status = "failed";
       error = err instanceof Error ? err.message : String(err);
+      if (mintedToken) {
+        await markDelivery(mintedToken, { ok: false, error });
+      }
     }
     await db.insert(engagementReviewRecipients).values({
       id,

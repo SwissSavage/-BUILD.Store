@@ -52,7 +52,10 @@ import { EngagementRolePicker } from "@/components/EngagementRolePicker";
 import { ContributorRolePicker } from "@/components/ContributorRolePicker";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { blendRating } from "@/lib/bonus-reconciliation";
-import { buildRatingSignals } from "@/lib/readers/rating-signals";
+import {
+  buildRatingSignals,
+  buildRatingSources,
+} from "@/lib/readers/rating-signals";
 import { formatStarValue, isHalfStep } from "@/lib/ratings";
 import { describeRoles } from "@/lib/engagement-roles";
 import { reviewInviteEmail, reviewNudgeEmail } from "@/lib/review-emails";
@@ -142,6 +145,10 @@ export default async function ContractReviewsPage({
   // than the blend that decides the Bonus Margin — and the display
   // was the stale one, which is the worse way round.
   const signals = await buildRatingSignals(project);
+  // The same readings with their provenance, so a chip can say whose
+  // they are. Jamar: "Does this mean Rob's review came in or is this
+  // just 2 of mine?"
+  const sources = await buildRatingSources(project, admin.id);
   const blend = blendRating(signals);
   const hasMargin = Number(project.talentBonusAmount ?? 0) > 0;
   const contributorIds = new Set(project.assignedMemberIds ?? []);
@@ -217,6 +224,49 @@ export default async function ContractReviewsPage({
               <div className="text-[11px] text-ink-faint">
                 {values.length} reading{values.length === 1 ? "" : "s"}
               </div>
+
+              {/*
+                Whose. A count alone cannot answer the only question
+                an admin has in front of it, which is whether anybody
+                is still owed a chase.
+              */}
+              {values.length > 0 && (
+                <ul className="mt-2 space-y-1 border-t border-[var(--surface-border)] pt-2">
+                  {sources
+                    .filter(
+                      (src) =>
+                        src.slot ===
+                        (label === "Client"
+                          ? "client"
+                          : label === "Peer"
+                            ? "peer"
+                            : "pm"),
+                    )
+                    .map((src, i) => (
+                      <li
+                        key={`${label}-${i}`}
+                        className="flex items-baseline justify-between gap-2 text-[11px]"
+                      >
+                        <span className="text-ink-muted">
+                          {src.slot === "client"
+                            ? src.about
+                            : src.about === "the engagement itself"
+                              ? "Rating of the engagement"
+                              : src.reviewerId
+                                ? `${publicName(byId.get(src.reviewerId))} on ${
+                                    src.about === "you"
+                                      ? "you"
+                                      : publicName(byId.get(src.about))
+                                  }`
+                                : "A review of you, anonymous"}
+                        </span>
+                        <span className="tabular-nums text-ink-faint">
+                          {formatStarValue(src.stars)}★
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
             </div>
           ))}
         </div>

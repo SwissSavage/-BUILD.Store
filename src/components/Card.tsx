@@ -7,12 +7,16 @@ import { cn } from "@/lib/cn";
 export function Card({
   children,
   className,
+  id,
 }: {
   children: React.ReactNode;
   className?: string;
+  /** For in-page anchors, so a link can land on one card. */
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       className={cn(
         "rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] p-6",
         className,

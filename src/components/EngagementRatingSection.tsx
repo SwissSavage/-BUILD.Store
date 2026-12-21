@@ -44,7 +44,7 @@ export function EngagementRatingSection({
   const already = project.pmEngagementRating;
 
   return (
-    <Card>
+    <Card id="engagement-rating" className="scroll-mt-24">
       <CardEyebrow>How it was run</CardEyebrow>
       <CardTitle className="mt-2">Your rating of this engagement</CardTitle>
       <p className="mt-2 text-sm text-ink-muted">

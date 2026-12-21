@@ -19,7 +19,10 @@ import { getAllUsers } from "@/lib/readers/users";
 import { getReviewsBy, safely } from "@/lib/readers";
 
 import { submitPeerReview } from "@/lib/peer-review-actions";
+import Link from "next/link";
+import { StatusPill } from "@/components/StatusPill";
 import { StarPicker } from "@/components/StarPicker";
+import { StarsStatic } from "@/components/StarsStatic";
 import {
   publicName,
   type PeerReview,
@@ -46,9 +49,16 @@ import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 export async function PeerReviewSection({
   project,
   user,
+  editing,
 }: {
   project: Project;
   user: User;
+  /**
+   * The reviewee whose submitted review is open for editing, from
+   * ?edit= on the reviews page. Everything else that has been
+   * answered renders as the answer.
+   */
+  editing?: string | null;
 }) {
   // ── Everyone the split pays (2026-11-23) ────────────────────
   //
@@ -107,21 +117,96 @@ export async function PeerReviewSection({
 
       <div className="mt-5 space-y-4">
         {/*
-          A submitted review renders as the same form, filled in.
-          Ratings stay editable until the round closes, and the
-          read-only stub made a correction look impossible when it is
-          only unsaved.
+          Answered renders as the answer, open renders as the form.
+          It used to render as the form either way, which read as an
+          unsubmitted draft forever: Jamar, looking at a review he had
+          already left, "I can't tell if this is posting for Ozy."
+
+          Ratings do stay editable until the round closes. That is
+          what the Edit control is for, and it is a step rather than
+          the default state, so the page can say where you are.
         */}
-        {teammates.map((teammate) => (
-          <ReviewForm
-            key={teammate.id}
-            teammate={teammate}
-            projectId={project.id}
-            existing={myReviews.find((r) => r.revieweeId === teammate.id)}
-          />
-        ))}
+        {teammates.map((teammate) => {
+          const existing = myReviews.find(
+            (r) => r.revieweeId === teammate.id,
+          );
+          return existing && editing !== teammate.id ? (
+            <SubmittedReview
+              key={teammate.id}
+              teammate={teammate}
+              review={existing}
+            />
+          ) : (
+            <ReviewForm
+              key={teammate.id}
+              teammate={teammate}
+              projectId={project.id}
+              existing={existing}
+              revising={Boolean(existing)}
+            />
+          );
+        })}
       </div>
     </Card>
+  );
+}
+
+/**
+ * A review already left: what was said, not a form that looks like
+ * it was never touched.
+ */
+function SubmittedReview({
+  teammate,
+  review,
+}: {
+  teammate: User;
+  review: PeerReview;
+}) {
+  const axes: [string, number | null][] = [
+    ["Overall", review.stars],
+    ["Collaboration", review.collaboration ?? null],
+    ["Craft", review.craft ?? null],
+    ["Reliability", review.reliability ?? null],
+    ["Professionalism", review.professionalism ?? null],
+    ["Communication", review.communication ?? null],
+  ];
+  return (
+    <div
+      id={`review-${teammate.id}`}
+      className="scroll-mt-24 rounded-lg border border-[#007048]/40 bg-[var(--surface-elevated)] p-4"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-sm font-medium">
+          Your review of {publicName(teammate)}
+        </span>
+        <StatusPill tone="good">Submitted</StatusPill>
+      </div>
+
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        {axes.map(([label, value]) => (
+          <StarsStatic key={label} label={label} value={value} size="sm" />
+        ))}
+      </div>
+
+      {review.prose && (
+        <p className="mt-3 rounded-lg bg-[var(--surface)] px-3 py-2 text-sm text-ink-muted">
+          {review.prose}
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Link
+          href={`?edit=${encodeURIComponent(teammate.id)}#review-${teammate.id}`}
+          className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
+        >
+          Change this review
+        </Link>
+        <span className="text-[11px] text-ink-faint">
+          Editable until the round closes. {publicName(teammate)} sees
+          the score, never who left it.
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -129,16 +214,20 @@ function ReviewForm({
   teammate,
   projectId,
   existing,
+  revising = false,
 }: {
   teammate: User;
   projectId: string;
   /** Their current review of this person, when there is one. */
   existing?: PeerReview;
+  /** Open because the reviewer asked to change an answer. */
+  revising?: boolean;
 }) {
   return (
     <form
       action={submitPeerReview}
-      className="rounded-lg border border-[var(--surface-border)] p-4 space-y-3"
+      id={`review-${teammate.id}`}
+      className="scroll-mt-24 rounded-lg border border-[var(--surface-border)] p-4 space-y-3"
     >
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="revieweeId" value={teammate.id} />
@@ -188,13 +277,31 @@ function ReviewForm({
         />
       </div>
 
-      <Button
-        type="submit"
-        className="rounded-full px-4 py-1.5 text-xs font-medium text-white"
-        style={{ backgroundColor: "#5070F0" }}
-      >
-        Submit review
-      </Button>
+      {/*
+        The button names who it posts for. "Submit review" on a card
+        that happens to sit under a handle leaves the reader working
+        out which person they are about to rate, and the answer is
+        not reversible once the round closes.
+      */}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          className="rounded-full px-4 py-1.5 text-xs font-medium text-white"
+          style={{ backgroundColor: "#5070F0" }}
+        >
+          {revising
+            ? `Save your review of ${publicName(teammate)}`
+            : `Submit your review of ${publicName(teammate)}`}
+        </Button>
+        {revising && (
+          <Link
+            href={`?#review-${teammate.id}`}
+            className="text-[11px] text-ink-faint hover:text-ink-muted"
+          >
+            Cancel
+          </Link>
+        )}
+      </div>
     </form>
   );
 }

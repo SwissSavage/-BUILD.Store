@@ -680,7 +680,7 @@ test("admin peer reviews: shows stars, not half-steps", async () => {
   assert.doesNotMatch(row, />10<span|Craft 7<|Collaboration 8</);
 });
 
-test("peer review section: a submitted review comes back as the form, on stars", async () => {
+test("peer review section: submitted reads as the answer, and editing brings back the form on the stored half-steps", async () => {
   const pid = await completedContract("Peer section display");
   await pool.query(
     `INSERT INTO peer_reviews (id, context_kind, context_id, reviewer_id, reviewee_id, stars,
@@ -694,28 +694,45 @@ test("peer review section: a submitted review comes back as the form, on stars",
   const { PeerReviewSection } = (await import("@/components/PeerReviewSection")) as unknown as {
     PeerReviewSection: (p: unknown) => Promise<unknown>;
   };
-  const html = await render(PeerReviewSection({ project, user: builderA }));
 
-  // The read-only "Submitted · N★" stub is gone. A submitted review
-  // renders as the same form, filled in, because ratings stay
-  // editable until the round closes and a stub made a correction look
-  // impossible when it was only unsaved.
-  assert.doesNotMatch(html, /Submitted ·/);
-  assert.match(html, /Displayed peer review for the scale test\./);
+  // ── Submitted is a state you can see (2026-12-21) ───────────
+  //
+  // This used to assert that a submitted review came back as the
+  // same open form, filled in, which was the fix for an older
+  // read-only stub that made corrections look impossible. It went
+  // too far the other way: Jamar, in front of a review he had
+  // already left, "I can't tell if this is posting for Ozy."
+  //
+  // So it reads as the answer, and the way back in is a control.
+  const submitted = await render(
+    PeerReviewSection({ project, user: builderA }),
+  );
+  assert.match(submitted, /Your review of/);
+  assert.match(submitted, /Submitted/);
+  assert.match(submitted, /Displayed peer review for the scale test\./);
+  assert.match(submitted, /Change this review/);
+  assert.match(
+    submitted,
+    new RegExp(`\\?edit=${builderB.id}`),
+    "the edit control carries the reviewee it reopens",
+  );
+  // No form while it is showing the answer.
+  assert.doesNotMatch(submitted, /name="prose"/);
+  // Stars are drawn, never printed as the stored number.
+  assert.doesNotMatch(submitted, />\s*(?:8|9|10)\s*of 5/);
+  assert.match(submitted, /4\.5 of 5/);
+  assert.match(submitted, /4 of 5/);
 
-  // ── The control is stars now, not a dropdown (2026-12-21) ──
+  // ── Editing brings the form back, on what was stored ─────────
   //
-  // This read the selected <option> of each axis and expected "4",
-  // because the form asked in whole stars and halved the stored
-  // value to pick an option. StarPicker carries the stored half-step
-  // itself, so the three axes stored as 8 come back as 8 and the
-  // overall stored as 9 comes back as 9 rather than as an empty
-  // field the old form could not express.
-  //
-  // That is the point of the change: a reviewer correcting a 4.5
-  // keeps their 4.5. The assertion that nothing renders a raw number
-  // to the reader still holds, so it moves to the visible text.
-  const posted = [...html.matchAll(/name="(?:stars|collaboration|craft|reliability|professionalism|communication)" value="(\d*)"/g)].map(
+  // The old dropdown asked in whole stars, so a stored 9 had no
+  // option to select and came back empty: a reviewer correcting a
+  // 4.5 lost it. StarPicker carries the half-step itself.
+  const editing = await render(
+    PeerReviewSection({ project, user: builderA, editing: builderB.id }),
+  );
+  assert.match(editing, /name="prose"/);
+  const posted = [...editing.matchAll(/name="(?:stars|collaboration|craft|reliability|professionalism|communication)" value="(\d*)"/g)].map(
     (m) => m[1],
   );
   assert.deepEqual(
@@ -723,8 +740,7 @@ test("peer review section: a submitted review comes back as the form, on stars",
     ["8", "8", "8", "9"],
     "each axis comes back on the half-step it was stored as",
   );
-  assert.doesNotMatch(html, /<option value="(?:8|9|10)"/);
-  assert.doesNotMatch(html, />\s*(?:8|9|10)\s*of 5/);
+  assert.doesNotMatch(editing, /<option value="(?:8|9|10)"/);
 });
 
 test("client patterns: a 3-star rating counts as low, a 3.5-star one does not", async () => {

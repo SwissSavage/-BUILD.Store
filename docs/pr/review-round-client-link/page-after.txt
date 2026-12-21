@@ -1,0 +1,63 @@
+GET http://localhost:3108/contracts/p_357/feedback?token=cfq_g7rXpkclnekE_tBEmsGM2g -> 200 (final URL http://localhost:3108/contracts/p_357/feedback?token=cfq_g7rXpkclnekE_tBEmsGM2g)
+=== after-pat-link
+$BUILD.STORE · PROJECT WRAP-UP
+How did Northwind launch site land?
+For Northwind. Your feedback helps the cooperative calibrate and helps the contributors who delivered for you. Quotes only get published with the contributor's name attached after our admin pulls a clean line.
+TWO MINUTES, EIGHT QUESTIONS
+Tell us how it went
+YOUR NAME
+YOUR EMAIL
+OVERALL
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+★★★ Solid
+★★ Mixed
+★ Did not work
+MET EXPECTATIONS
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+★★★ Solid
+★★ Mixed
+★ Did not work
+COMMUNICATION
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+
+GET http://localhost:3108/contracts/p_357/feedback?token=cfq_YkTHZvljqC1qGYerSnndHQ -> 200 (final URL http://localhost:3108/contracts/p_357/feedback?token=cfq_YkTHZvljqC1qGYerSnndHQ)
+=== after-sam-link
+$BUILD.STORE · PROJECT WRAP-UP
+How did Northwind launch site land?
+For Northwind. Your feedback helps the cooperative calibrate and helps the contributors who delivered for you. Quotes only get published with the contributor's name attached after our admin pulls a clean line.
+TWO MINUTES, EIGHT QUESTIONS
+Tell us how it went
+YOUR NAME
+YOUR EMAIL
+OVERALL
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+★★★ Solid
+★★ Mixed
+★ Did not work
+MET EXPECTATIONS
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+★★★ Solid
+★★ Mixed
+★ Did not work
+COMMUNICATION
+Pick 1–5
+★★★★★ Exceptional
+★★★★ Strong
+after submit: http://localhost:3108/contracts/p_357/feedback?token=cfq_g7rXpkclnekE_tBEmsGM2g
+This link has already been used
+We have your answers for this engagement. If you need to add or correct something, reply to the wrap-up email and an admin will sort it.
+← $BUILD.Store home
+=== reopened http://localhost:3108/contracts/p_357/feedback?token=cfq_g7rXpkclnekE_tBEmsGM2g
+This link has already been used
+We have your answers for this engagement. If you need to add or correct something, reply to the wrap-up email and an admin will sort it.
+← $BUILD.Store home

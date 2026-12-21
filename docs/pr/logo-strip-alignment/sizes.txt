@@ -1,0 +1,64 @@
+== BEFORE: each logo as rendered (CSS px). cy is the vertical centre on the page; equal cy = same row.
+-- viewport 390px
+   Microsoft           112 x 24  cy 869.5
+   Amazon              112 x 22  cy 869.5
+   Caltech             112 x 27  cy 929.5
+   Cal Berkeley        112 x 35  cy 929.5
+   Smithsonian          90 x 40  cy 989.5
+   Columbia Records    112 x 16  cy 989.5
+   WebMD               112 x 25  cy 1049.5
+   Complex             112 x 29  cy 1049.5
+   heights 16 to 40px, rows: 4
+-- viewport 997px
+   Microsoft           112 x 24  cy 765
+   Amazon              112 x 22  cy 765
+   Caltech             112 x 27  cy 765
+   Cal Berkeley        112 x 35  cy 765
+   Smithsonian          90 x 40  cy 765
+   Columbia Records    112 x 16  cy 765
+   WebMD               112 x 25  cy 825
+   Complex             112 x 29  cy 825
+   heights 16 to 40px, rows: 2
+-- viewport 1440px
+   Microsoft           112 x 24  cy 813
+   Amazon              112 x 22  cy 813
+   Caltech             112 x 27  cy 813
+   Cal Berkeley        112 x 35  cy 813
+   Smithsonian          90 x 40  cy 813
+   Columbia Records    112 x 16  cy 813
+   WebMD               112 x 25  cy 813
+   Complex             112 x 29  cy 813
+   heights 16 to 40px, rows: 1
+
+== AFTER: each logo as rendered (CSS px). cy is the vertical centre on the page; equal cy = same row.
+-- viewport 390px
+   Microsoft           104 x 22  cy 869.5
+   Amazon              109 x 21  cy 873.7
+   Caltech              98 x 24  cy 929.5
+   Cal Berkeley         86 x 27  cy 929.5
+   Smithsonian         124 x 18  cy 989.5
+   Columbia Records    124 x 17  cy 989.5
+   WebMD               101 x 23  cy 1049.5
+   Complex              95 x 24  cy 1049.5
+   heights 17 to 27px, rows: 4
+-- viewport 997px
+   Microsoft           104 x 22  cy 765
+   Amazon              109 x 21  cy 769.2
+   Caltech              98 x 24  cy 765
+   Cal Berkeley         86 x 27  cy 765
+   Smithsonian         124 x 18  cy 825
+   Columbia Records    124 x 17  cy 825
+   WebMD               101 x 23  cy 825
+   Complex              95 x 24  cy 825
+   heights 17 to 27px, rows: 2
+-- viewport 1440px
+   Microsoft           104 x 22  cy 813
+   Amazon              109 x 21  cy 817.2
+   Caltech              98 x 24  cy 813
+   Cal Berkeley         86 x 27  cy 813
+   Smithsonian         124 x 18  cy 813
+   Columbia Records    124 x 17  cy 813
+   WebMD               101 x 23  cy 813
+   Complex              95 x 24  cy 813
+   heights 17 to 27px, rows: 1
+

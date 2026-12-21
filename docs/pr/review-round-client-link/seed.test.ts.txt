@@ -1,0 +1,95 @@
+/**
+ * Seed for the #357 screenshots. Not a test: it uses the test harness
+ * only to call the real ensureReviewRound and openReviewRound with a
+ * stubbed session, mailer and HubSpot, and it leaves everything in
+ * place. Writes every email the round sent, the recipient rows and the
+ * gate state to SHOTS_OUT, so the screenshots follow the exact link
+ * the client was sent.
+ */
+import assert from "node:assert/strict";
+import { before, mock, test } from "node:test";
+import { writeFileSync } from "node:fs";
+import { Pool } from "pg";
+
+const url = process.env.TEST_DATABASE_URL!;
+process.env.DATABASE_URL = url;
+process.env.AUTH_URL = "http://localhost:3108";
+const pool = new Pool({ connectionString: url });
+
+const sent: { to: string; subject: string; text: string }[] = [];
+let actor: Record<string, unknown> | null = null;
+const admin = { id: "u_ada", isAdmin: true, firstName: "Ada", lastName: "Admin", membershipTier: "member" };
+
+before(async () => {
+  mock.module("next/headers", {
+    namedExports: {
+      headers: async () => new Headers({ "x-forwarded-for": "203.0.113.7" }),
+      cookies: async () => ({ get: () => undefined, set: () => {}, delete: () => {} }),
+    },
+  });
+  mock.module("next/cache", { namedExports: { revalidatePath: () => {}, revalidateTag: () => {} } });
+  const realAuth = await import("@/lib/auth-stub");
+  mock.module("@/lib/auth-stub", {
+    namedExports: { ...realAuth, getCurrentUser: async () => actor, requireAdmin: async () => actor },
+  });
+  const realEmail = await import("@/lib/email");
+  mock.module("@/lib/email", {
+    namedExports: {
+      ...realEmail,
+      sendTransactionalEmail: async (m: { to: string; subject: string; text: string }) => {
+        sent.push({ to: m.to, subject: m.subject, text: m.text });
+        return { id: "x" };
+      },
+    },
+  });
+  const realCrm = await import("@/lib/crm-stub");
+  mock.module("@/lib/crm-stub", {
+    namedExports: { ...realCrm, contactEmailsForCompany: async () => ["sam@northwind.example"] },
+  });
+});
+
+test("seed", async () => {
+  await pool.query(
+    `INSERT INTO users (id, email, handle, first_name, last_name, is_admin) VALUES
+       ('u_ada', 'ada@fm.example', 'u_ada', 'Ada', 'Admin', true),
+       ('u_ozy', 'ozy@fm.example', 'u_ozy', 'Ozy', 'Builder', false),
+       ('u_rae', 'rae@fm.example', 'u_rae', 'Rae', 'Builder', false)`,
+  );
+  await pool.query(
+    `INSERT INTO clients (id, display_name, hubspot_company_id, primary_contact_name, primary_contact_email, status, created_at)
+     VALUES ('cl_northwind', 'Northwind', 'hs_northwind', 'Pat Client', 'pat@northwind.example', 'active', now())`,
+  );
+  await pool.query(
+    `INSERT INTO projects (id, title, description, industry, budget, status, client_id, kind,
+                           assigned_member_ids, admin_user_ids, client_ref_id)
+     VALUES ('p_357', 'Northwind launch site', 'Build and ship the launch site.', 'software', 12000,
+             'completed', 'Northwind', 'contract', '["u_ozy","u_rae"]', '["u_ada"]', 'cl_northwind')`,
+  );
+
+  actor = admin;
+  const rounds = await import("@/lib/review-round-actions");
+  const f = new FormData();
+  f.set("projectId", "p_357");
+  assert.equal((await rounds.ensureReviewRound(f)).ok, true);
+  const opened = await rounds.openReviewRound(f);
+  assert.equal(opened.ok, true, opened.message);
+
+  const { rows: recipients } = await pool.query(
+    `SELECT r.email, r.kind, r.delivery_status, r.delivery_error
+       FROM engagement_review_recipients r JOIN engagement_review_rounds o ON o.id = r.round_id
+      WHERE o.project_id = 'p_357' ORDER BY r.kind, r.email`,
+  );
+  const { rows: tokens } = await pool.query(
+    `SELECT recipient_email, left(token, 8) AS token_prefix, revoked_at, used_at
+       FROM customer_feedback_tokens WHERE context_id = 'p_357' ORDER BY recipient_email`,
+  );
+  const { reviewGateState } = await import("@/lib/readers/review-rounds");
+  const g = await reviewGateState("p_357");
+  writeFileSync(
+    process.env.SHOTS_OUT!,
+    JSON.stringify({ opened, sent, recipients, tokens, gate: { open: g.open, reason: g.reason } }, null, 2),
+  );
+  await pool.end();
+  const { pool: appPool } = (await import("@/db/client")) as unknown as { pool?: { end: () => Promise<void> } };
+  await appPool?.end?.();
+});

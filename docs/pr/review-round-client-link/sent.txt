@@ -1,0 +1,23 @@
+What each round actually sent, captured from the mailer stub while the real openReviewRound ran.
+
+== BEFORE: main at 2d43159 (before #388)
+Opened. 5 people signalled. Reviewing stays shut until every one of them has it.
+  ozy@fm.example           http://localhost:3108/projects/p_357/reviews
+  rae@fm.example           http://localhost:3108/projects/p_357/reviews
+  ada@fm.example           http://localhost:3108/projects/p_357/reviews
+  sam@northwind.example    http://localhost:3108/contracts/p_357/feedback
+  pat@northwind.example    http://localhost:3108/contracts/p_357/feedback
+  recipients: pat@northwind.example=delivered, sam@northwind.example=delivered, ada@fm.example=delivered, ozy@fm.example=delivered, rae@fm.example=delivered
+  tokens: none
+  gate: open=True reason=open
+
+== AFTER: main at a9e3c6a
+Opened. 5 people signalled. Reviewing stays shut until every one of them has it.
+  ozy@fm.example           http://localhost:3108/projects/p_357/reviews
+  rae@fm.example           http://localhost:3108/projects/p_357/reviews
+  ada@fm.example           http://localhost:3108/projects/p_357/reviews
+  sam@northwind.example    http://localhost:3108/contracts/p_357/feedback?token=cfq_YkTHZvljqC1qGYerSnndHQ
+  pat@northwind.example    http://localhost:3108/contracts/p_357/feedback?token=cfq_g7rXpkclnekE_tBEmsGM2g
+  recipients: pat@northwind.example=delivered, sam@northwind.example=delivered, ada@fm.example=delivered, ozy@fm.example=delivered, rae@fm.example=delivered
+  tokens: pat@northwind.example=cfq_g7rX... live, sam@northwind.example=cfq_YkTH... live
+  gate: open=True reason=open

@@ -1,5 +1,5 @@
 /**
- * /policies/privacy — Privacy Policy sandbox draft.
+ * /policies/privacy — Privacy Policy, pending counsel review.
  *
  * Framework anchors: SOC 2 P1.1 (notice), P5.1 (access/correction/
  * erasure), GDPR Art. 13-14, CCPA §1798.100.
@@ -23,7 +23,7 @@ export default function PrivacyPolicy() {
         Privacy Policy
       </h1>
       <p className="mt-2 text-xs text-ink-faint">
-        Version 0.1 · Last reviewed 2026-07-01 · Sandbox draft
+        Version 0.1 · Pending counsel review
       </p>
 
       <div
@@ -37,7 +37,7 @@ export default function PrivacyPolicy() {
           className="text-[11px] uppercase tracking-wider"
           style={{ color: "var(--fm-blue-text)" }}
         >
-          Sandbox draft
+          Pending counsel review
         </p>
         <p className="mt-1 text-sm text-ink">
           Working draft. Production version carries counsel review and a
@@ -228,12 +228,11 @@ export default function PrivacyPolicy() {
           Contact
         </h2>
         <p className="mt-2 text-sm">
-          Privacy questions: <code>privacy@buildstore</code> (production).
-          Sandbox: use the{" "}
+          Privacy questions go through the{" "}
           <Link href="/contact" className="text-brand-magentaText hover:underline">
-            /contact
-          </Link>{" "}
-          form.
+            contact form
+          </Link>
+          , which reaches the people who can answer them.
         </p>
       </section>
     </div>

@@ -1,5 +1,5 @@
 /**
- * /policies/covenant — Cooperative Covenant sandbox draft.
+ * /policies/covenant — Cooperative Covenant, pending counsel review.
  *
  * The behavior expected of every Member and Partner, and the
  * consequences for departing from it. Public route because the
@@ -35,7 +35,7 @@ export default function CovenantPolicy() {
         Cooperative Covenant
       </h1>
       <p className="mt-2 text-xs text-ink-faint">
-        Version 0.1 · Last reviewed 2026-07-01 · Sandbox draft
+        Version 0.1 · Pending counsel review
       </p>
 
       <div
@@ -49,7 +49,7 @@ export default function CovenantPolicy() {
           className="text-[11px] uppercase tracking-wider"
           style={{ color: "var(--fm-blue-text)" }}
         >
-          Sandbox draft
+          Pending counsel review
         </p>
         <p className="mt-1 text-sm text-ink">
           Working draft. Production version carries counsel review and a
@@ -247,8 +247,9 @@ export default function CovenantPolicy() {
             are posted at least 30 days before the vote so Members
             have time to read, discuss, and weigh in. Voting is
             one-person-one-vote; token holdings do not weight the
-            vote. Sandbox runs admin-only proposal for testing;
-            production runs the real vote.
+            vote. Proposing a change is admin-only today. The Member
+            vote itself is not built yet, and this says so rather than
+            implying a ballot nobody can cast.
           </p>
         </div>
 

@@ -22,6 +22,7 @@
  * the way the three admin nav lists did.
  * ─────────────────────────────────────────────────────────────
  */
+import { engagementHref } from "@/lib/notification-href";
 import Link from "next/link";
 import { SubmitButton } from "@/components/SubmitButton";
 import {
@@ -102,7 +103,7 @@ export function PendingRow({
           </p>
         </div>
         <Link
-          href={project ? `/projects/${project.id}` : "/projects"}
+          href={project ? engagementHref(project) : "/projects"}
           className="text-xs text-brand-magentaText hover:underline"
         >
           {project ? project.title : "Project missing"} →
@@ -307,7 +308,7 @@ export function DecidedRow({
           </span>
           {project && (
             <Link
-              href={`/projects/${project.id}`}
+              href={engagementHref(project)}
               className="ml-2 text-xs text-brand-magentaText hover:underline"
             >
               {project.title} →

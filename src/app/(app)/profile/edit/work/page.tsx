@@ -5,6 +5,7 @@
  * 2026-09-02 so each menu item is its own page rather than an anchor
  * into a single enormous column.
  */
+import { engagementHref } from "@/lib/notification-href";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -166,7 +167,7 @@ export default async function WorkEditPage() {
                     className="flex items-baseline justify-between rounded-lg border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 py-2"
                   >
                     <Link
-                      href={`/projects/${p.id}`}
+                      href={engagementHref(p)}
                       className="text-sm font-medium hover:text-brand-magentaText"
                     >
                       {p.title}
@@ -191,7 +192,7 @@ export default async function WorkEditPage() {
                     className="flex items-baseline justify-between rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-2"
                   >
                     <Link
-                      href={`/projects/${p.id}`}
+                      href={engagementHref(p)}
                       className="text-sm hover:text-brand-magentaText"
                     >
                       {p.title}

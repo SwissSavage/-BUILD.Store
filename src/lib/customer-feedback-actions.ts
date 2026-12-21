@@ -41,7 +41,7 @@ import {
   resolveFeedbackToken,
 } from "@/lib/feedback-link-tokens";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
-import { formatStars, parseWholeStars } from "@/lib/ratings";
+import { formatStars, parseHalfStep, parseWholeStars } from "@/lib/ratings";
 import type {
   AttributionConsent,
   CustomerFeedback,
@@ -177,17 +177,36 @@ async function fanOutReviewOptIn(
 }
 
 /**
- * Both questionnaires ask in whole stars; customer_feedback stores
- * half-steps 2..10 since drizzle/0054. Saving the raw 1-5 recorded a
- * five-star client as 2.5 stars in the blend that moves the bonus, and
- * a one-star answer broke the CHECK and threw. See parseWholeStars.
+ * customer_feedback stores half-steps 2..10 since drizzle/0054, and
+ * since 2026-12-21 both questionnaires ask in them directly: the
+ * dropdown of whole stars is gone and StarPicker posts the storage
+ * unit. Saving a raw 1-5 recorded a five-star client as 2.5 stars in
+ * the blend that moves the bonus, and a one-star answer broke the
+ * CHECK and threw.
  */
-function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const halfSteps = parseWholeStars(raw);
-  if (halfSteps === null) {
+function clampStar(
+  raw: FormDataEntryValue | null,
+  field: string,
+  unit?: FormDataEntryValue | null,
+): number {
+  // The form says which unit it posted. See StarPicker.
+  if (String(unit ?? "") === "half") {
+    const half = parseHalfStep(raw);
+    if (half === null) {
+      throw new Error(`${field} must be a rating from 1 to 5, in half stars`);
+    }
+    return half;
+  }
+  // Half-steps, 2..10, which is what StarPicker posts and what the
+  // column stores. A whole-star value is still accepted and doubled,
+  // for a questionnaire sitting open in a client's tab from before
+  // the control changed: a stale form must not post a rating that
+  // silently halves in the blend that moves somebody's pay.
+  const legacy = parseWholeStars(raw);
+  if (legacy === null) {
     throw new Error(`${field} must be a whole number of stars, 1–5`);
   }
-  return halfSteps;
+  return legacy;
 }
 
 const ATTRIBUTION_CONSENT_VALUES: ReadonlyArray<AttributionConsent> = [
@@ -221,14 +240,20 @@ function parseSubmissionFields(formData: FormData) {
   if (customerName.length === 0) throw new Error("Name is required");
   if (!customerEmail.includes("@")) throw new Error("Email looks invalid");
 
-  const overallStars = clampStar(formData.get("overallStars"), "Overall stars");
+  const overallStars = clampStar(
+    formData.get("overallStars"),
+    "Overall stars",
+    formData.get("overallStars__unit"),
+  );
   const metExpectations = clampStar(
     formData.get("metExpectations"),
     "Met expectations",
+    formData.get("metExpectations__unit"),
   );
   const communication = clampStar(
     formData.get("communication"),
     "Communication",
+    formData.get("communication__unit"),
   );
   const wouldHireAgain =
     String(formData.get("wouldHireAgain") ?? "").toLowerCase() === "yes";
@@ -448,14 +473,20 @@ export async function submitBuyerFeedback(formData: FormData) {
     throw new Error("You already left feedback for this order");
   }
 
-  const overallStars = clampStar(formData.get("overallStars"), "Overall stars");
+  const overallStars = clampStar(
+    formData.get("overallStars"),
+    "Overall stars",
+    formData.get("overallStars__unit"),
+  );
   const metExpectations = clampStar(
     formData.get("metExpectations"),
     "Met expectations",
+    formData.get("metExpectations__unit"),
   );
   const communication = clampStar(
     formData.get("communication"),
     "Communication",
+    formData.get("communication__unit"),
   );
   const wouldHireAgain =
     String(formData.get("wouldHireAgain") ?? "").toLowerCase() === "yes";

@@ -11,6 +11,7 @@
  * unified event log written transactionally alongside each domain
  * action (or a materialized view over the domain tables).
  */
+import { engagementHref } from "@/lib/notification-href";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -154,7 +155,7 @@ async function collectEvents(): Promise<ActivityEvent[]> {
       userId: m.ownerUserId,
       title: `Milestone completed: ${m.title}`,
       body: `${project ? `${project.title} — ` : ""}${owner ? `${publicName(owner)} shipped step ${m.sequence / 10}.` : ""}`,
-      href: project ? `/projects/${project.id}` : null,
+      href: project ? engagementHref(project) : null,
       accent: "#007048",
     });
   }

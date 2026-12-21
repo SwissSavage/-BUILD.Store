@@ -28,6 +28,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
 import { getUserById } from "@/lib/readers/users";
+import { publicName } from "@/lib/types";
 import { notify } from "@/lib/writers/notifications";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { sendTransactionalEmail } from "@/lib/email";
@@ -161,9 +162,12 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
   const project = await getProjectById(projectId);
   if (!project) throw new Error("Project not found.");
   const targetUser = await getUserById(targetContributorId);
-  const targetName = targetUser
-    ? `${targetUser.firstName} ${targetUser.lastName ?? ""}`.trim()
-    : targetContributorId;
+  // publicName, not a hand-built first-plus-last. Ozy has no first
+  // name on file yet, so the hand-built version produced an empty
+  // string, fell through to the raw id, and the nudge read "Review
+  // needed for prj_…". publicName falls back to the handle, which
+  // the member chose and which is unique.
+  const targetName = publicName(targetUser);
 
   // ── Everyone the split pays (2026-12-20) ────────────────────
   //
@@ -284,6 +288,7 @@ export async function remindClientForFeedback(
     to: clientEmail,
     subject: message.subject,
     text: message.text,
+    html: message.html,
   });
 
   await logAuditEvent({

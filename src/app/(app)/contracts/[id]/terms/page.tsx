@@ -18,6 +18,7 @@
  * was the dominant bug class in this codebase and it is not repeated.
  * ─────────────────────────────────────────────────────────────
  */
+import { engagementHref } from "@/lib/notification-href";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
@@ -65,7 +66,7 @@ export default async function EngagementReviewPage({
   if (!isTalent && !isAdmin) notFound();
 
   // Not a direct engagement. Nothing here to review.
-  if (!project.engagementState) redirect(`/projects/${id}`);
+  if (!project.engagementState) redirect(engagementHref(project));
 
   const [client] = project.clientRefId
     ? await db
@@ -126,7 +127,7 @@ export default async function EngagementReviewPage({
             </p>
           )}
           <Link
-            href={`/projects/${id}`}
+            href={`/contracts/${id}`}
             className="mt-5 inline-block text-[11px] text-brand-magentaText hover:underline"
           >
             Open the engagement

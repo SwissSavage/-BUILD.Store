@@ -302,6 +302,7 @@ export async function openReviewRound(
         to: t.email,
         subject: message.subject,
         text: message.text,
+        html: message.html,
       });
     } catch (err) {
       status = "failed";

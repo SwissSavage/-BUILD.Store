@@ -28,7 +28,7 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import type { Notification, PeerReview, ReviewContextKind } from "@/lib/types";
 import { notify } from "@/lib/writers/notifications";
 import { recomputeMvpScore } from "@/lib/writers/mvp-score";
-import { formatStars, parseWholeStars } from "@/lib/ratings";
+import { formatStars, parseHalfStep, parseWholeStars } from "@/lib/ratings";
 
 async function pushNotification(
   partial: Omit<Notification, "id" | "createdAt" | "readAt">,
@@ -40,17 +40,34 @@ async function pushNotification(
 }
 
 /**
- * The form asks in whole stars; the column stores half-steps 2..10
- * since drizzle/0054. Saving the raw 1-5 recorded half the rating
- * somebody meant, and a one-star review broke the CHECK and threw.
- * See parseWholeStars.
+ * Half-steps, 2..10, which is what the column has stored since
+ * drizzle/0054 and what StarPicker now posts.
+ *
+ * The form used to ask in whole stars and this doubled them on the
+ * way in. That converter is gone with the dropdown: a reviewer who
+ * means 3.5 can say 3.5, and the unit never changes between the
+ * click and the column. A whole-star value from an older client is
+ * still accepted and doubled, because a form cached in somebody's
+ * tab should not post a rating that silently halves.
  */
-function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const halfSteps = parseWholeStars(raw);
-  if (halfSteps === null) {
+function clampStar(
+  raw: FormDataEntryValue | null,
+  field: string,
+  unit?: FormDataEntryValue | null,
+): number {
+  // The form says which unit it posted. See StarPicker.
+  if (String(unit ?? "") === "half") {
+    const half = parseHalfStep(raw);
+    if (half === null) {
+      throw new Error(`${field} must be a rating from 1 to 5, in half stars`);
+    }
+    return half;
+  }
+  const legacy = parseWholeStars(raw);
+  if (legacy === null) {
     throw new Error(`${field} must be a whole number of stars, 1–5`);
   }
-  return halfSteps;
+  return legacy;
 }
 
 export async function submitPeerReview(formData: FormData) {
@@ -151,20 +168,35 @@ export async function submitPeerReview(formData: FormData) {
   // person twice. Somebody correcting themselves is not a second
   // opinion.
 
-  const stars = clampStar(formData.get("stars"), "Overall stars");
+  const stars = clampStar(
+    formData.get("stars"),
+    "Overall stars",
+    formData.get("stars__unit"),
+  );
   const collaboration = clampStar(
     formData.get("collaboration"),
     "Collaboration",
+    formData.get("collaboration__unit"),
   );
-  const craft = clampStar(formData.get("craft"), "Craft");
-  const reliability = clampStar(formData.get("reliability"), "Reliability");
+  const craft = clampStar(
+    formData.get("craft"),
+    "Craft",
+    formData.get("craft__unit"),
+  );
+  const reliability = clampStar(
+    formData.get("reliability"),
+    "Reliability",
+    formData.get("reliability__unit"),
+  );
   const professionalism = clampStar(
     formData.get("professionalism"),
     "Professionalism",
+    formData.get("professionalism__unit"),
   );
   const communication = clampStar(
     formData.get("communication"),
     "Communication",
+    formData.get("communication__unit"),
   );
   const prose = String(formData.get("prose") ?? "").trim();
   if (prose.length < 20) {

@@ -24,7 +24,8 @@
 import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { setPmEngagementRating } from "@/lib/bonus-release-actions";
-import { HALF_STEPS, formatStars } from "@/lib/ratings";
+import { formatStars } from "@/lib/ratings";
+import { StarPicker } from "@/components/StarPicker";
 import type { Project, User } from "@/lib/types";
 
 export function EngagementRatingSection({
@@ -60,26 +61,7 @@ export function EngagementRatingSection({
         className="mt-5 flex flex-wrap items-end gap-3"
       >
         <input type="hidden" name="projectId" value={project.id} />
-        <label className="flex flex-col">
-          <span className="text-[11px] uppercase tracking-wider text-ink-muted">
-            Overall
-          </span>
-          <select
-            name="rating"
-            defaultValue={already ?? ""}
-            required
-            className="mt-1 rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-2 text-sm"
-          >
-            <option value="" disabled>
-              Pick 1–5
-            </option>
-            {[...HALF_STEPS].reverse().map((n) => (
-              <option key={n} value={n}>
-                {formatStars(n)}★
-              </option>
-            ))}
-          </select>
-        </label>
+        <StarPicker name="rating" label="Overall" defaultValue={already} required />
         <Button type="submit" variant="primary" size="compact">
           {already ? "Update rating" : "Submit rating"}
         </Button>

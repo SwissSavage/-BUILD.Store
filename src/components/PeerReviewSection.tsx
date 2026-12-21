@@ -19,6 +19,7 @@ import { getAllUsers } from "@/lib/readers/users";
 import { getReviewsBy, safely } from "@/lib/readers";
 
 import { submitPeerReview } from "@/lib/peer-review-actions";
+import { StarPicker } from "@/components/StarPicker";
 import {
   publicName,
   type PeerReview,
@@ -206,44 +207,20 @@ function StarSelect({
 }: {
   name: string;
   label: string;
-  autoFocus?: boolean;
   /**
-   * The stored half-steps, when this is a revision. The options are
-   * whole stars, so it halves back to pick the right one. A stored
-   * half-star has no option to select and leaves the field empty,
-   * which is honest: this form cannot express it.
+   * Accepted and ignored. The stars take focus in document order and
+   * a rating control that grabs focus on page load scrolls the
+   * reviewer past the question it belongs to.
    */
+  autoFocus?: boolean;
+  /** Stored half-steps, 2..10, when this is a revision. */
   defaultValue?: number | null;
 }) {
-  const selected =
-    defaultValue != null && defaultValue % 2 === 0
-      ? String(defaultValue / 2)
-      : "";
+  void autoFocus;
+  // Named StarSelect still, and it is no longer a select. The name
+  // stays because every call site below passes the same props and
+  // renaming them is a churnier diff than the change itself.
   return (
-    <div>
-      <label
-        htmlFor={`${name}-star`}
-        className="block text-[11px] uppercase tracking-wider text-ink-muted"
-      >
-        {label}
-      </label>
-      <select
-        id={`${name}-star`}
-        name={name}
-        required
-        defaultValue={selected}
-        autoFocus={autoFocus}
-        className="mt-1 w-full rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-1.5 text-sm"
-      >
-        <option value="" disabled>
-          Pick 1–5
-        </option>
-        <option value="5">★★★★★ Exceptional</option>
-        <option value="4">★★★★ Strong</option>
-        <option value="3">★★★ Solid</option>
-        <option value="2">★★ Mixed</option>
-        <option value="1">★ Did not work</option>
-      </select>
-    </div>
+    <StarPicker name={name} label={label} defaultValue={defaultValue ?? null} required />
   );
 }

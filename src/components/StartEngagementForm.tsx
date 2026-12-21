@@ -77,7 +77,9 @@ export function StartEngagementForm({
     FormData
   >(async (prev, formData) => {
     const result = await composeEngagement(prev, formData);
-    if (result.ok) router.push(`/projects/${result.projectId}`);
+    // composeEngagement writes kind: "contract", so the new row lives
+    // at /contracts. Pushing to /projects relied on the redirect.
+    if (result.ok) router.push(`/contracts/${result.projectId}`);
     return result;
   }, null);
 

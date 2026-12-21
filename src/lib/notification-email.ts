@@ -9,6 +9,7 @@
  * other's world.
  */
 import { createHmac, timingSafeEqual } from "crypto";
+import { brandedEmail } from "@/lib/email-shell";
 
 /**
  * Absolute base URL for links in email. Same env pair the invite and
@@ -95,15 +96,6 @@ export function unsubscribeUrl(userId: string): string | null {
   return `${base}/unsubscribe?u=${encodeURIComponent(userId)}&t=${token}`;
 }
 
-/** Minimal escaping for values interpolated into the HTML body. */
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 export interface NotificationEmailInput {
   /** Recipient's first name or handle, for the greeting. */
   recipientName: string | null;
@@ -140,47 +132,26 @@ export function composeNotificationEmail(
   const unsub = unsubscribeUrl(input.userId);
   const greeting = input.recipientName ? `Hey ${input.recipientName},` : "Hey,";
 
-  const textParts = [
+  // The shell this used to carry inline is shared now, so a
+  // notification, a review invitation and a client questionnaire all
+  // arrive looking like the same company sent them.
+  const composed = brandedEmail({
     greeting,
-    "",
-    input.body,
-    "",
-    link ? `Open it here: ${link}` : "Open $BUILD.Store to take a look.",
-    "",
-    "— Future Modern",
-  ];
-  if (unsub) {
-    textParts.push(
-      "",
-      `Don't want these by email? Turn them off: ${unsub}`,
-    );
-  }
-
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:24px;background:#0D0D0F;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#E8E8EA;">
-    <div style="max-width:520px;margin:0 auto;">
-      <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">${escapeHtml(greeting)}</p>
-      <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:#FFFFFF;">${escapeHtml(input.title)}</h1>
-      <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#B8B8BE;">${escapeHtml(input.body)}</p>
-      ${
-        link
-          ? `<p style="margin:0 0 28px;"><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#D828A0;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;">Open it in $BUILD.Store</a></p>`
-          : ""
-      }
-      <p style="margin:0;font-size:13px;color:#8A8A92;">— Future Modern</p>
-      ${
-        unsub
-          ? `<p style="margin:24px 0 0;font-size:12px;color:#6A6A72;">Don't want these by email? <a href="${escapeHtml(unsub)}" style="color:#8A8A92;">Turn them off</a>.</p>`
-          : ""
-      }
-    </div>
-  </body>
-</html>`;
+    heading: input.title,
+    paragraphs: [input.body],
+    action: link ? { label: "Open it in $BUILD.Store", url: link } : null,
+    footnote: unsub
+      ? {
+          text: "Don't want these by email?",
+          linkLabel: "Turn them off",
+          url: unsub,
+        }
+      : null,
+  });
 
   return {
     subject: input.title,
-    text: textParts.join("\n"),
-    html,
+    text: composed.text,
+    html: composed.html,
   };
 }

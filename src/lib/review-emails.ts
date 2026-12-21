@@ -28,14 +28,27 @@
  * about peer slots, blended ratings or the Bonus Margin, and telling
  * them their stars move somebody's pay would be a thumb on the scale.
  *
- * Plain text on purpose. These land in a lot of mail clients and a
- * review request that renders as broken HTML gets deleted.
+ * ─────────────────────────────────────────────────────────────
+ * BRANDED, AS OF 2026-12-21
+ *
+ * These were plain text only, on the reasoning that a review request
+ * which renders as broken HTML gets deleted. True, and the answer is
+ * a multipart message rather than no HTML: both parts are rendered
+ * here from the same inputs, so a client whose mail reader strips
+ * HTML reads exactly what a client who sees it reads.
+ *
+ * Jamar: "email looks good, but it needs our branding just like the
+ * Documenso sign up did." The invitation is the first thing a client
+ * sees after the work is done, and it was going out plainer than the
+ * notification about it.
  * ─────────────────────────────────────────────────────────────
  */
+import { brandedEmail } from "@/lib/email-shell";
 
 export interface ReviewEmail {
   subject: string;
   text: string;
+  html: string;
 }
 
 export type ReviewAudience = "member" | "client";
@@ -51,30 +64,37 @@ export function reviewInviteEmail(input: {
   /** Who the message is to, when known. Clients get no name. */
   recipientName?: string | null;
 }): ReviewEmail {
-  const greeting = input.recipientName ? `${input.recipientName},\n\n` : "";
+  // The shell owns the spacing now, so this is the line, not the line
+  // plus the blank one after it.
+  const greeting = input.recipientName ? `${input.recipientName},` : null;
 
   if (input.audience === "client") {
     return {
       subject: `How did ${input.projectTitle} go?`,
-      text:
-        `${greeting}${input.projectTitle} is wrapped, and we would like to know how it went from your side.\n\n` +
-        `It takes about two minutes:\n${input.url}\n\n` +
-        `If something could have gone better, that is the most useful thing you can tell us. ` +
-        `We would rather hear it now than not at all.\n\n` +
-        `Thank you,\nFuture Modern`,
+      ...brandedEmail({
+        greeting,
+        heading: `How did ${input.projectTitle} go?`,
+        paragraphs: [
+          `${input.projectTitle} is wrapped, and we would like to know how it went from your side. It takes about two minutes.`,
+          "If something could have gone better, that is the most useful thing you can tell us. We would rather hear it now than not at all.",
+        ],
+        action: { label: "Answer the questionnaire", url: input.url },
+      }),
     };
   }
 
   return {
     subject: `Reviews are open for ${input.projectTitle}`,
-    text:
-      `${greeting}${input.projectTitle} is wrapped. Everyone who worked on it is being asked at the same time, ` +
-      `so nobody is rated by a partial room.\n\n` +
-      `${input.url}\n\n` +
-      `The person you rate sees the score. They never see who gave it.\n\n` +
-      `Where you score below the top, you will be asked what would have been better. ` +
-      `If you cannot name it, the score should be higher.\n\n` +
-      `Future Modern`,
+    ...brandedEmail({
+      greeting,
+      heading: `Reviews are open for ${input.projectTitle}`,
+      paragraphs: [
+        `${input.projectTitle} is wrapped. Everyone who worked on it is being asked at the same time, so nobody is rated by a partial room.`,
+        "The person you rate sees the score. They never see who gave it.",
+        "Where you score below the top, you will be asked what would have been better. If you cannot name it, the score should be higher.",
+      ],
+      action: { label: "Leave your reviews", url: input.url },
+    }),
   };
 }
 
@@ -91,23 +111,30 @@ export function reviewNudgeEmail(input: {
   url: string;
   recipientName?: string | null;
 }): ReviewEmail {
-  const greeting = input.recipientName ? `${input.recipientName},\n\n` : "";
+  // The shell owns the spacing now, so this is the line, not the line
+  // plus the blank one after it.
+  const greeting = input.recipientName ? `${input.recipientName},` : null;
 
   if (input.audience === "client") {
     return {
       subject: `Still open: how did ${input.projectTitle} go?`,
-      text:
-        `${greeting}The questionnaire for ${input.projectTitle} is still open if you have a couple of minutes.\n\n` +
-        `${input.url}\n\n` +
-        `No reply is a fine answer too.\n\nFuture Modern`,
+      ...brandedEmail({
+        greeting,
+        heading: `The questionnaire for ${input.projectTitle} is still open`,
+        paragraphs: ["If you have a couple of minutes."],
+        action: { label: "Answer it", url: input.url },
+        footnote: { text: "No reply is a fine answer too." },
+      }),
     };
   }
 
   return {
     subject: `Still open: reviews for ${input.projectTitle}`,
-    text:
-      `${greeting}Your reviews for ${input.projectTitle} are still open.\n\n` +
-      `${input.url}\n\n` +
-      `Scores reach the person rated. Who gave them does not.\n\nFuture Modern`,
+    ...brandedEmail({
+      greeting,
+      heading: `Your reviews for ${input.projectTitle} are still open`,
+      paragraphs: ["Scores reach the person rated. Who gave them does not."],
+      action: { label: "Leave your reviews", url: input.url },
+    }),
   };
 }

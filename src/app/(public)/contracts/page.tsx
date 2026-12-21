@@ -16,6 +16,7 @@
  * for everyone. Full brief + bid form live
  * at /contracts/[id] and require sign-in.
  */
+import { engagementHref } from "@/lib/notification-href";
 import { PostListingButton } from "@/components/PostListingButton";
 import { getAllProjects } from "@/lib/readers/projects";
 import { publiclyListable } from "@/lib/public-visibility";
@@ -175,7 +176,7 @@ export default async function ContractsPage() {
             {placed.map((p) => (
               <ListingCard
                 key={p.id}
-                href={`/projects/${p.id}`}
+                href={engagementHref(p)}
                 imageUrl={p.featuredImageUrl}
                 fallbackLabel={INDUSTRY_LABELS[p.industry]}
               >

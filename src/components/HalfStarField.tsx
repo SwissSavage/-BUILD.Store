@@ -36,12 +36,8 @@
 "use client";
 
 import { useState } from "react";
-import {
-  HALF_STEPS,
-  HALF_STEP_MAX,
-  REASON_MIN_LENGTH,
-  formatStars,
-} from "@/lib/ratings";
+import { HALF_STEP_MAX, REASON_MIN_LENGTH } from "@/lib/ratings";
+import { StarPicker } from "@/components/StarPicker";
 
 export function HalfStarField({
   name,
@@ -87,38 +83,18 @@ export function HalfStarField({
       )}
 
       {/*
-        Half-steps rather than five buttons. 3.5 is a real grade and
-        the thing people most often mean, and rounding it away was
-        costing the scale most of its resolution.
+        One control, shared with peer review and the engagement
+        rating. It was a row of chips reading 1, 1.5, 2, 2.5: a scale
+        drawn as a number line, beside two dropdowns asking the same
+        question a third way.
       */}
-      <div className="mt-2 flex flex-wrap items-center gap-1">
-        {HALF_STEPS.map((hs) => (
-          <label
-            key={hs}
-            className="cursor-pointer rounded-md border border-[var(--surface-border)] px-2 py-1 text-xs tabular-nums hover:border-brand-magenta has-[:checked]:border-brand-magenta has-[:checked]:text-brand-magentaText"
-          >
-            <input
-              type="radio"
-              name={name}
-              value={hs}
-              checked={value === hs}
-              onChange={() => setValue(hs)}
-              className="sr-only"
-            />
-            {formatStars(hs)}
-          </label>
-        ))}
-        <label className="ml-1 cursor-pointer text-[11px] text-ink-faint hover:text-ink-muted">
-          <input
-            type="radio"
-            name={name}
-            value=""
-            checked={value === null}
-            onChange={() => setValue(null)}
-            className="sr-only"
-          />
-          skip
-        </label>
+      <div className="mt-2">
+        <StarPicker
+          name={name}
+          defaultValue={defaultValue}
+          allowSkip
+          onChangeValue={setValue}
+        />
       </div>
 
       {owesReason && (

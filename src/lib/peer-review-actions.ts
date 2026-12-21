@@ -28,7 +28,7 @@ import { reviewGateState } from "@/lib/readers/review-rounds";
 import type { Notification, PeerReview, ReviewContextKind } from "@/lib/types";
 import { notify } from "@/lib/writers/notifications";
 import { recomputeMvpScore } from "@/lib/writers/mvp-score";
-import { formatStars, parseWholeStars } from "@/lib/ratings";
+import { formatStars, parseHalfStep, parseWholeStars } from "@/lib/ratings";
 
 async function pushNotification(
   partial: Omit<Notification, "id" | "createdAt" | "readAt">,
@@ -40,17 +40,22 @@ async function pushNotification(
 }
 
 /**
- * The form asks in whole stars; the column stores half-steps 2..10
- * since drizzle/0054. Saving the raw 1-5 recorded half the rating
- * somebody meant, and a one-star review broke the CHECK and threw.
- * See parseWholeStars.
+ * Half-steps, 2..10, which is what the column has stored since
+ * drizzle/0054 and what StarPicker now posts.
+ *
+ * The form used to ask in whole stars and this doubled them on the
+ * way in. That converter is gone with the dropdown: a reviewer who
+ * means 3.5 can say 3.5, and the unit never changes between the
+ * click and the column. A whole-star value from an older client is
+ * still accepted and doubled, because a form cached in somebody's
+ * tab should not post a rating that silently halves.
  */
 function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const halfSteps = parseWholeStars(raw);
-  if (halfSteps === null) {
-    throw new Error(`${field} must be a whole number of stars, 1–5`);
-  }
-  return halfSteps;
+  const direct = parseHalfStep(raw);
+  if (direct !== null) return direct;
+  const legacy = parseWholeStars(raw);
+  if (legacy !== null) return legacy;
+  throw new Error(`${field} must be a rating from 1 to 5, in half stars`);
 }
 
 export async function submitPeerReview(formData: FormData) {

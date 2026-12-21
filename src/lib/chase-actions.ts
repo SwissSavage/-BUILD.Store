@@ -22,6 +22,7 @@
  */
 "use server";
 
+import { reviewsHref } from "@/lib/notification-href";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-stub";
 import { getProjectById } from "@/lib/readers/projects";
@@ -83,12 +84,12 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
       userId: targetId,
       kind: "contract_stage",
       title: `Your rating of ${project.title} is still open`,
-      // The settle page is right: the admin engagement rating is a
-      // field on it, not on the reviews page. The old copy named the
-      // graduated release, which is on its way out and was never the
-      // reason to capture this. The blend is.
-      body: `The blend is waiting on how you rate this engagement. The field is on the settle page.`,
-      href: `/admin/contracts/${projectId}/settle`,
+      // Goes to the questionnaire, which is where the form is. It
+      // used to point at the settle page, so an admin told a rating
+      // was needed landed on a read-only payout audit that does not
+      // even render the field once the contract is settled.
+      body: `One question, on how the engagement went. It carries 0.2 of the blend.`,
+      href: reviewsHref(projectId),
     });
   }
 
@@ -172,7 +173,7 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
       // not the form. Somebody chased to leave a review arrived
       // somewhere they could not leave one.
       body: `Your review of ${targetName} on this engagement is still open.`,
-      href: `/contracts/${projectId}/reviews`,
+      href: reviewsHref(projectId),
     });
   }
 

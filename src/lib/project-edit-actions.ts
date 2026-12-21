@@ -20,6 +20,7 @@
  */
 "use server";
 
+import { engagementHref } from "@/lib/notification-href";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, sql } from "drizzle-orm";
@@ -457,7 +458,7 @@ export async function assignMemberToProject(formData: FormData) {
     kind: "project_application_decision",
     title: `You're on — ${project.title}`,
     body: "An admin added you to this engagement directly. No application needed.",
-    href: `/projects/${projectId}`,
+    href: engagementHref(project),
   });
 
   revalidatePath(`/admin/projects/${projectId}/edit`);

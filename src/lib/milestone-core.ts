@@ -36,6 +36,7 @@ import { db } from "@/db/client";
 import { projectMilestones } from "@/db/schema";
 import { notify, notifyMany } from "@/lib/writers/notifications";
 import { getAllProjects, getProjectById } from "@/lib/readers/projects";
+import { engagementHref, milestoneHref } from "@/lib/notification-href";
 import { getMilestonesForProject, milestoneReader } from "@/lib/readers";
 import { getUserById } from "@/lib/readers/users";
 import {
@@ -234,7 +235,7 @@ export async function runMilestoneSweep(): Promise<{
       kind: BUCKET_KIND[bucket],
       title: `${BUCKET_LABEL[bucket]}: ${row.title}`,
       body: `${project.title}. ${timing}.`,
-      href: `/projects/${row.projectId}`,
+      href: milestoneHref({ id: row.projectId, kind: project.kind }, row.id),
     });
     row.lastDueSoonNoticeAt = `${new Date(now).toISOString()}|${bucket}`;
     await db
@@ -305,7 +306,7 @@ export async function runWeeklyProjectRollup(): Promise<{
       kind: "project_weekly_rollup",
       title: `Weekly rollup — ${project.title}`,
       body: `${dueLine}${slippedLine}`.trim(),
-      href: `/projects/${project.id}`,
+      href: engagementHref(project),
     });
     digestsSent += 1;
   }

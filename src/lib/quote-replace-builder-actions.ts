@@ -58,6 +58,7 @@
  * way the composer does it for any other Builder.
  * ─────────────────────────────────────────────────────────────
  */
+import { engagementHref } from "@/lib/notification-href";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db/client";
@@ -227,7 +228,7 @@ export async function replaceQuoteBuilder(
     kind: "rfp_status",
     title: "You have come off a draft quote",
     body: `The hand for this engagement changed while it was still in draft, so your line is no longer on it. Your application is untouched. Ask ${publicName(admin)} if you want the detail.`,
-    href: `/projects/${quote.projectId}`,
+    href: engagementHref({ id: quote.projectId, kind: "contract" }),
   });
 
   revalidatePath("/admin/cooperative-quotes");

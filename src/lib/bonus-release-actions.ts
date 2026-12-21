@@ -142,6 +142,9 @@ export async function setPmEngagementRating(formData: FormData) {
     })
     .where(eq(projectsTable.id, projectId));
 
+  // The form is on the reviews questionnaire now, not settle. Settle
+  // still reads the value back in the blend, so revalidate both.
+  revalidatePath(`/contracts/${projectId}/reviews`);
   revalidatePath(`/admin/contracts/${projectId}/settle`);
 }
 

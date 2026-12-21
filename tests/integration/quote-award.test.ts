@@ -540,6 +540,14 @@ test("#346: a revision racing the send stops the send instead of splitting the t
   await revision.query(`SELECT 1 FROM project_applications WHERE id = $1 FOR UPDATE`, [r.apps.jane]);
   // The admin sends: the quote is built from the bids as read now.
   const sending = compile.compileBidsIntoQuote(sendForm(r.projectId, [r.apps.jane, r.apps.marco, r.apps.ayo]));
+  // Handled from the moment it exists. assert.rejects does not attach
+  // until four awaits below, and the send rejects the instant the
+  // revision commits, so whether Node saw a handler in time was down
+  // to which of those two happened first. It failed in CI on
+  // 2026-12-21 as an unhandledRejection carrying the message the
+  // assertion was waiting for, which is the race, not the bug. The
+  // assertion below still reads the same settled promise.
+  sending.catch(() => {});
   await waitForLockWait("the send to reach Jane's bid");
   await revision.query(`UPDATE project_applications SET fixed_price_min = 12000 WHERE id = $1`, [r.apps.jane]);
   await revision.query("COMMIT");

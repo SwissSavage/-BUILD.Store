@@ -703,17 +703,28 @@ test("peer review section: a submitted review comes back as the form, on stars",
   assert.doesNotMatch(html, /Submitted ·/);
   assert.match(html, /Displayed peer review for the scale test\./);
 
-  // The three axes stored as 8 are 4 stars, so the 4-star option is
-  // the selected one. Nothing renders the stored number.
-  const selected = [...html.matchAll(/<option value="(\d*)"[^>]*selected/g)].map((m) => m[1]);
-  assert.deepEqual(selected.filter(Boolean).sort(), ["4", "4", "4"]);
+  // ── The control is stars now, not a dropdown (2026-12-21) ──
+  //
+  // This read the selected <option> of each axis and expected "4",
+  // because the form asked in whole stars and halved the stored
+  // value to pick an option. StarPicker carries the stored half-step
+  // itself, so the three axes stored as 8 come back as 8 and the
+  // overall stored as 9 comes back as 9 rather than as an empty
+  // field the old form could not express.
+  //
+  // That is the point of the change: a reviewer correcting a 4.5
+  // keeps their 4.5. The assertion that nothing renders a raw number
+  // to the reader still holds, so it moves to the visible text.
+  const posted = [...html.matchAll(/name="(?:stars|collaboration|craft|reliability|professionalism|communication)" value="(\d*)"/g)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual(
+    posted.filter(Boolean).sort((a, b) => Number(a) - Number(b)),
+    ["8", "8", "8", "9"],
+    "each axis comes back on the half-step it was stored as",
+  );
   assert.doesNotMatch(html, /<option value="(?:8|9|10)"/);
-
-  // Overall was stored as 9, a half-star. The form asks in whole
-  // stars and cannot express it, so that field comes back empty
-  // rather than silently rounded to something the reviewer did not
-  // say. Only admin and client forms can write a half-star today.
-  assert.equal(selected.filter((v) => v === "").length, 3);
+  assert.doesNotMatch(html, />\s*(?:8|9|10)\s*of 5/);
 });
 
 test("client patterns: a 3-star rating counts as low, a 3.5-star one does not", async () => {

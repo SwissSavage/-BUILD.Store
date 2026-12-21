@@ -191,6 +191,19 @@ export function StarPicker({
         Keyboard users get the radios below, visually hidden.
       */}
       <input type="hidden" name={name} value={value ?? ""} />
+      {/*
+        Which unit the value above is in.
+        ─────────────────────────────────────────────────────────
+        A posted 5 is a legal half-step (2.5 stars) and a legal whole
+        star (5 stars), so the number cannot say which was meant. The
+        readers used to infer it, which turned every integration test
+        posting whole stars red and, worse, would have halved a
+        rating posted by a form that was already open in somebody's
+        tab when this control shipped.
+        So the control states its unit, the readers believe it, and a
+        post without this field is read the old way.
+      */}
+      <input type="hidden" name={`${name}__unit`} value="half" />
       <div className="sr-only">
         {HALF_STEPS.map((hs) => (
           <label key={hs}>

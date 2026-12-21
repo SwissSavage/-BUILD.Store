@@ -50,12 +50,24 @@ async function pushNotification(
  * still accepted and doubled, because a form cached in somebody's
  * tab should not post a rating that silently halves.
  */
-function clampStar(raw: FormDataEntryValue | null, field: string): number {
-  const direct = parseHalfStep(raw);
-  if (direct !== null) return direct;
+function clampStar(
+  raw: FormDataEntryValue | null,
+  field: string,
+  unit?: FormDataEntryValue | null,
+): number {
+  // The form says which unit it posted. See StarPicker.
+  if (String(unit ?? "") === "half") {
+    const half = parseHalfStep(raw);
+    if (half === null) {
+      throw new Error(`${field} must be a rating from 1 to 5, in half stars`);
+    }
+    return half;
+  }
   const legacy = parseWholeStars(raw);
-  if (legacy !== null) return legacy;
-  throw new Error(`${field} must be a rating from 1 to 5, in half stars`);
+  if (legacy === null) {
+    throw new Error(`${field} must be a whole number of stars, 1–5`);
+  }
+  return legacy;
 }
 
 export async function submitPeerReview(formData: FormData) {
@@ -156,20 +168,35 @@ export async function submitPeerReview(formData: FormData) {
   // person twice. Somebody correcting themselves is not a second
   // opinion.
 
-  const stars = clampStar(formData.get("stars"), "Overall stars");
+  const stars = clampStar(
+    formData.get("stars"),
+    "Overall stars",
+    formData.get("stars__unit"),
+  );
   const collaboration = clampStar(
     formData.get("collaboration"),
     "Collaboration",
+    formData.get("collaboration__unit"),
   );
-  const craft = clampStar(formData.get("craft"), "Craft");
-  const reliability = clampStar(formData.get("reliability"), "Reliability");
+  const craft = clampStar(
+    formData.get("craft"),
+    "Craft",
+    formData.get("craft__unit"),
+  );
+  const reliability = clampStar(
+    formData.get("reliability"),
+    "Reliability",
+    formData.get("reliability__unit"),
+  );
   const professionalism = clampStar(
     formData.get("professionalism"),
     "Professionalism",
+    formData.get("professionalism__unit"),
   );
   const communication = clampStar(
     formData.get("communication"),
     "Communication",
+    formData.get("communication__unit"),
   );
   const prose = String(formData.get("prose") ?? "").trim();
   if (prose.length < 20) {

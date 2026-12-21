@@ -79,20 +79,7 @@ export default async function ContractDetailPage({
 }) {
   const { id } = await params;
   const project = await getProjectById(id);
-
-  if (
-    !project ||
-    project.kind !== "contract" ||
-    !project.isRfp ||
-    project.status !== "open" ||
-    !project.rfpApprovedAt ||
-    // A listing can come off the board and still be reachable by its
-    // URL, which is the half of stealth that matters: the link is
-    // already in somebody's history and in the index. drizzle/0069.
-    !publiclyListable(project)
-  ) {
-    notFound();
-  }
+  if (!project || project.kind !== "contract") notFound();
 
   const currentUser = await getCurrentUser();
   const isSignedIn = !!currentUser;
@@ -106,6 +93,44 @@ export default async function ContractDetailPage({
         ...(project.adminUserIds ?? []),
       ].includes(currentUser.id)
     : false;
+  const entitled = onEngagement || currentUser?.isAdmin === true;
+
+  // ── Two audiences, one URL (2026-12-21) ─────────────────────
+  //
+  // This page refused anything that was not an open, approved, listable
+  // RFP, because that is all it ever was: the indexable recruitment
+  // detail off the public board. That gate is still right for a
+  // stranger, and it still runs for one.
+  //
+  // It is wrong for the people on the engagement. Contracts moved here
+  // from /projects/[id], so a Builder opening their own placed work was
+  // sent to a page that answered 404, which is what happened to
+  // "AWS-Sales Collateral Redesign" the moment the rename shipped.
+  //
+  // Being on it, or being an admin, is what gets you past. Everything
+  // the stranger could not see is still gated below on the same
+  // conditions it always was: the brief, the budget, the bid form.
+  if (!entitled) {
+    if (
+      !project.isRfp ||
+      project.status !== "open" ||
+      !project.rfpApprovedAt ||
+      // A listing can come off the board and still be reachable by its
+      // URL, which is the half of stealth that matters: the link is
+      // already in somebody's history and in the index. drizzle/0069.
+      !publiclyListable(project)
+    ) {
+      notFound();
+    }
+  }
+
+  // The bid rail belongs to an open RFP. A placed contract shows the
+  // engagement below instead, and nobody is invited to bid on work
+  // that is already somebody's.
+  const biddable =
+    project.isRfp === true &&
+    project.status === "open" &&
+    !!project.rfpApprovedAt;
 
   // This viewer's current proposal, so the form opens as an editor
   // rather than pretending they have not bid. Without it a second
@@ -161,6 +186,9 @@ export default async function ContractDetailPage({
 
   return (
     <>
+      {/* A JobPosting is a thing somebody can apply to. Placed work is
+          not, so it does not claim to be one in the index. */}
+      {biddable && project.rfpApprovedAt && (
       <JobPostingJsonLd
         title={project.title}
         description={briefPlainText(project.description)}
@@ -173,6 +201,7 @@ export default async function ContractDetailPage({
         employmentType="CONTRACTOR"
         url={`${SITE_URL}/contracts/${project.id}`}
       />
+      )}
 
       <div className="mx-auto max-w-app px-6 py-12">
         <OpportunityHeader
@@ -238,13 +267,15 @@ export default async function ContractDetailPage({
               </CardTitle>
               <div className="mt-4 space-y-4">
                 {canSeeBudget && <Field label="Budget" value={compText} />}
-                <Field
-                  label="Posted"
-                  value={new Date(project.rfpApprovedAt).toLocaleDateString(
-                    undefined,
-                    { year: "numeric", month: "short", day: "numeric" },
-                  )}
-                />
+                {project.rfpApprovedAt && (
+                  <Field
+                    label="Posted"
+                    value={new Date(project.rfpApprovedAt).toLocaleDateString(
+                      undefined,
+                      { year: "numeric", month: "short", day: "numeric" },
+                    )}
+                  />
+                )}
               </div>
             </Card>
 
@@ -264,6 +295,7 @@ export default async function ContractDetailPage({
 
         <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)_20rem]">
           <div className="hidden lg:block" aria-hidden="true" />
+          {biddable && (
           <section id="your-proposal" className="min-w-0 scroll-mt-24">
             {existingProposal?.clientPresentedAt ? (
               <Card>
@@ -307,6 +339,7 @@ export default async function ContractDetailPage({
               </Card>
             )}
           </section>
+          )}
           <div className="hidden lg:block" aria-hidden="true" />
         </div>
 

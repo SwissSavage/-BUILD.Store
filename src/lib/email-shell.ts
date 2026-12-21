@@ -88,10 +88,14 @@ export function brandedEmail(input: BrandedEmailInput): BrandedEmail {
     );
   }
 
+  // A line break inside a paragraph is kept. Some of these messages
+  // carry a short labelled block (scope, terms, the files attached),
+  // and collapsing those into one run of prose loses the structure
+  // the writer put there.
   const paragraphs = input.paragraphs
     .map(
       (p) =>
-        `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${INK_MUTED};">${escapeHtml(p)}</p>`,
+        `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${INK_MUTED};">${escapeHtml(p).replace(/\n/g, "<br />")}</p>`,
     )
     .join("\n      ");
 

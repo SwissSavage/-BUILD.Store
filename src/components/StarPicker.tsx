@@ -35,15 +35,23 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { HALF_STEPS, formatStars } from "@/lib/ratings";
 
 const GOLD = "#F0B429";
 const EMPTY = "#3A3A42";
 
-/** One star, shaded none, half or full. A clip, not two glyphs. */
-function Star({ fill }: { fill: "none" | "half" | "full" }) {
-  const id = `half-${Math.random().toString(36).slice(2, 9)}`;
+/**
+ * One star, shaded none, half or full. A gradient stop at 50%, not
+ * two glyphs side by side.
+ *
+ * The gradient id comes from useId, not Math.random. A random id is a
+ * different string on the server than in the browser, so React
+ * reports a hydration mismatch and, worse, the two halves can end up
+ * pointing at a definition that is not there.
+ */
+function Star({ fill, idSeed }: { fill: "none" | "half" | "full"; idSeed: string }) {
+  const id = `half-${idSeed}`;
   const path =
     "M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z";
   return (
@@ -67,10 +75,16 @@ function Star({ fill }: { fill: "none" | "half" | "full" }) {
 export function StarPicker({
   name,
   defaultValue = null,
+  // Accepted so call sites read the same as the fields beside them.
+  // Not passed to an input: the only control carrying the value is
+  // hidden, and a hidden required field makes the browser refuse to
+  // submit while being unable to focus what it is complaining about.
+  // The actions validate the value and say so in words.
   required = false,
   allowSkip = false,
   onChangeValue,
   label,
+  autoFocus,
 }: {
   /** Form field name. Posts half-steps 2..10, or "" when skipped. */
   name: string;
@@ -80,9 +94,18 @@ export function StarPicker({
   allowSkip?: boolean;
   onChangeValue?: (value: number | null) => void;
   label?: string;
+  /**
+   * Accepted and ignored, so the feedback rails keep reading the way
+   * they did. A rating control that takes focus on load scrolls the
+   * reader past the question it answers.
+   */
+  autoFocus?: boolean;
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [value, setValue] = useState<number | null>(defaultValue);
   const [hover, setHover] = useState<number | null>(null);
+  void required;
+  void autoFocus;
   const shown = hover ?? value;
 
   function pick(next: number | null) {
@@ -116,7 +139,7 @@ export function StarPicker({
                   : "full";
             return (
               <span key={star} className="relative inline-block">
-                <Star fill={fill} />
+                <Star fill={fill} idSeed={`${uid}-${star}`} />
                 {/*
                   Two hit areas over one star. The left half is the
                   .5, which is the whole point of drawing it this way:
@@ -177,7 +200,6 @@ export function StarPicker({
               value={hs}
               checked={value === hs}
               onChange={() => pick(hs)}
-              required={required && value === null}
             />
             {formatStars(hs)} stars
           </label>

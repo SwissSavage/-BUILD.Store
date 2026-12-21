@@ -18,6 +18,7 @@ import { EditEngagementForm } from "@/components/EditEngagementForm";
 import { AttributeTermsForm } from "@/components/AttributeTermsForm";
 import { getUserById } from "@/lib/readers/users";
 import { publicName } from "@/lib/types";
+import { engagementHref } from "@/lib/notification-href";
 
 interface EngagementAttachment {
   name: string;
@@ -46,7 +47,7 @@ export default async function EditEngagementPage({
   // Not a direct engagement, or already sent back. Neither is editable
   // here; a declined engagement is composed fresh rather than revived.
   if (!project.engagementState || project.engagementState === "declined") {
-    redirect(`/projects/${id}`);
+    redirect(engagementHref(project));
   }
 
   const [client] = project.clientRefId
@@ -102,7 +103,7 @@ export default async function EditEngagementPage({
           </h1>
         </div>
         <Link
-          href={`/projects/${id}`}
+          href={engagementHref(project)}
           className="text-xs text-brand-magentaText hover:underline"
         >
           ← Back to the engagement

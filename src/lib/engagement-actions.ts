@@ -48,6 +48,7 @@
 "use server";
 
 import { engagementHref } from "@/lib/notification-href";
+import { brandedEmail } from "@/lib/email-shell";
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { and, desc, eq, isNull, max, ne } from "drizzle-orm";
@@ -503,10 +504,14 @@ export async function composeEngagement(
   // admin is told which of the two happened.
   let emailed = false;
   try {
-    await sendTransactionalEmail({
-      to: talent.email,
-      subject: `${client.displayName} — review and accept: ${title}`,
-      text: reviewEmailBody({
+    const reviewUrl = `${appBaseUrl()}/contracts/${projectId}/terms`;
+    // Through the house shell, like every other transactional
+    // message. This was the one a Builder reads before agreeing to
+    // terms, and it was going out as unstyled plain text.
+    const composed = brandedEmail({
+      greeting: `${talent.firstName ?? publicName(talent)},`,
+      heading: `Review and accept: ${title}`,
+      paragraphs: reviewEmailBody({
         talentName: talent.firstName ?? publicName(talent),
         clientDisplayName: client.displayName,
         title,
@@ -514,8 +519,18 @@ export async function composeEngagement(
         terms,
         links,
         files,
-        reviewUrl: `${appBaseUrl()}/contracts/${projectId}/terms`,
-      }),
+        reviewUrl,
+      })
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !p.includes(reviewUrl)),
+      action: { label: "Review the terms", url: reviewUrl },
+    });
+    await sendTransactionalEmail({
+      to: talent.email,
+      subject: `${client.displayName} — review and accept: ${title}`,
+      text: composed.text,
+      html: composed.html,
     });
     emailed = true;
   } catch (err) {

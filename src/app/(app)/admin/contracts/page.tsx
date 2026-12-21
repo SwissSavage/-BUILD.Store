@@ -7,6 +7,7 @@ import { Button } from "@/components/Button";
  * Lists every contract grouped by stage in the lifecycle so an admin can
  * pick the next thing that needs them. Internal projects don't appear here.
  */
+import { engagementHref } from "@/lib/notification-href";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -398,7 +399,7 @@ function ContractRow({
       {hideActions && (
         <div className="mt-4 border-t border-[var(--surface-border)] pt-4">
           <Link
-            href={`/projects/${project.id}`}
+            href={engagementHref(project)}
             className="text-xs text-brand-magentaText hover:underline"
           >
             Open the engagement →

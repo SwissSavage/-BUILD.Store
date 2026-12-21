@@ -6,43 +6,18 @@
  * file means the admin queue compares like with like.
  */
 
-export function StarPicker({
-  name,
-  label,
-  autoFocus,
-}: {
-  name: string;
-  label: string;
-  autoFocus?: boolean;
-}) {
-  return (
-    <div>
-      <label
-        htmlFor={`${name}-star`}
-        className="block text-[11px] uppercase tracking-wider text-ink-muted"
-      >
-        {label}
-      </label>
-      <select
-        id={`${name}-star`}
-        name={name}
-        required
-        defaultValue=""
-        autoFocus={autoFocus}
-        className="mt-1 w-full rounded-lg border border-[var(--surface-border)] bg-[var(--surface)] px-3 py-1.5 text-sm"
-      >
-        <option value="" disabled>
-          Pick 1–5
-        </option>
-        <option value="5">★★★★★ Exceptional</option>
-        <option value="4">★★★★ Strong</option>
-        <option value="3">★★★ Solid</option>
-        <option value="2">★★ Mixed</option>
-        <option value="1">★ Did not work</option>
-      </select>
-    </div>
-  );
-}
+/**
+ * The client's rating control, which is the shared one.
+ *
+ * It was a dropdown of whole stars reading "★★★★ Strong", so the
+ * client questionnaire asked in a different instrument from the peer
+ * and admin forms, and a client who meant 3.5 had to round. Jamar:
+ * "There should not be a mix of dropdown and click ratings."
+ *
+ * Re-exported under this name because both feedback rails import
+ * StarPicker from here and the call sites pass the same props.
+ */
+export { StarPicker } from "@/components/StarPicker";
 
 export function YesNoToggle({
   name,

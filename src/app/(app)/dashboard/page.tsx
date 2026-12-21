@@ -7,6 +7,7 @@
  *   - open RFPs matching the member's industry
  *   - recent activity
  */
+import { engagementHref } from "@/lib/notification-href";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -620,7 +621,7 @@ export default async function DashboardPage() {
               return (
                 <Link
                   key={a.id}
-                  href={`/projects/${project.id}`}
+                  href={engagementHref(project)}
                   className="block rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-5 py-4 transition-colors hover:border-brand-magenta/40"
                 >
                   <div className="flex items-baseline justify-between gap-3">

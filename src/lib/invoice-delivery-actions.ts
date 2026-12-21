@@ -36,6 +36,7 @@
  */
 "use server";
 
+import { brandedEmail } from "@/lib/email-shell";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { clients, invoices, projects } from "@/db/schema";
@@ -174,10 +175,18 @@ export async function sendInvoiceToClient(
   ].join("\n");
 
   try {
+    const composed = brandedEmail({
+      heading: `Invoice ${row.number}`,
+      paragraphs: text
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && p !== "Future Modern"),
+    });
     await sendTransactionalEmail({
       to,
       subject: `Invoice ${row.number} from Future Modern — ${total}`,
-      text,
+      text: composed.text,
+      html: composed.html,
     });
   } catch (err) {
     // eslint-disable-next-line no-console

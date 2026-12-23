@@ -1,0 +1,26 @@
+main fe575c6 plus this branch, fresh databases migrated with all 76 migrations
+
+npm run typecheck: exit 0
+✓ use-server exports clean (613 files scanned)
+✓ client components stay off the database (69 checked)
+✓ fixture usage holding at 15 files
+✓ member footprint covers every cascade off users.id (20 tables)
+✓ every inline server action authenticates (41 checked, 5 public by design)
+✓ src/lib server actions gated (269 checked, 6 public by design)
+✓ every admin page is reachable from the nav (52 destinations, 15 detail routes)
+✓ schema matches migrations (83 tables, 1088 columns)
+
+unit
+ℹ tests 75
+ℹ pass 75
+ℹ fail 0
+
+int-24
+ℹ tests 193
+ℹ pass 193
+ℹ fail 0
+
+int-22
+# tests 193
+# pass 193
+# fail 0

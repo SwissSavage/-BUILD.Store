@@ -1,0 +1,45 @@
+M0  3/6 fail  the three files as they are on main (fe575c6)
+      - the peer nudge reaches only people who still owe that review, in the words the page previewed
+      - once everyone has reviewed a Builder there is no button, no preview, and the action refuses
+      - the engagement rating nudge matches its preview and stops once the rating is in
+
+M1  3/6 fail  people who already answered are nudged again
+      - the peer nudge reaches only people who still owe that review, in the words the page previewed
+      - once everyone has reviewed a Builder there is no button, no preview, and the action refuses
+      - the engagement rating nudge matches its preview and stops once the rating is in
+
+M2  1/6 fail  a voided review counts as unanswered
+      - once everyone has reviewed a Builder there is no button, no preview, and the action refuses
+
+M3  1/6 fail  the action words the peer notice itself
+      - the peer nudge reaches only people who still owe that review, in the words the page previewed
+
+M4  1/6 fail  the rating nudge goes out after the rating is in
+      - the engagement rating nudge matches its preview and stops once the rating is in
+
+M5  2/6 fail  the panel offers Nudge when nobody owes a review
+      - once everyone has reviewed a Builder there is no button, no preview, and the action refuses
+      - the engagement rating nudge matches its preview and stops once the rating is in
+
+M6  3/6 fail  the preview overcounts who it reaches
+      - the peer nudge reaches only people who still owe that review, in the words the page previewed
+      - once everyone has reviewed a Builder there is no button, no preview, and the action refuses
+      - the engagement rating nudge matches its preview and stops once the rating is in
+
+M7  1/6 fail  peer notices are emailed as well
+      - the peer nudge reaches only people who still owe that review, in the words the page previewed
+
+M8  1/6 fail  nudges ignore whether the round is open
+      - no nudge goes out before the round is open
+
+M9  1/6 fail  the client link loses its token
+      - the client nudge sends the previewed email with a link that works
+
+M10  1/6 fail  the client email is not the previewed one
+      - the client nudge sends the previewed email with a link that works
+
+M11  1/6 fail  a refused client email is swallowed
+      - a client nudge the mail server refuses is reported to the admin and shown on the page
+
+M12  1/6 fail  a refused client email is recorded as sent
+      - a client nudge the mail server refuses is reported to the admin and shown on the page

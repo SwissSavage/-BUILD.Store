@@ -204,6 +204,18 @@ export function getReviewsForProject(projectId: string): Promise<PeerReview[]> {
   );
 }
 
+/**
+ * Reviews on one engagement, voided included.
+ *
+ * For "has this person answered", never for a score or a gate: those
+ * read getReviewsForProject above.
+ */
+export function getReviewsForProjectWithVoided(
+  projectId: string,
+): Promise<PeerReview[]> {
+  return peerReviewReader.where(eq(peerReviews.contextId, projectId));
+}
+
 /** Every live review in the system. */
 export function getLivePeerReviews(): Promise<PeerReview[]> {
   return peerReviewReader.where(isNull(peerReviews.voidedAt));

@@ -1,0 +1,39 @@
+Before: main (fe575c6), next dev
+
+2026-12-24T17:21:42.099Z mail server down
+2026-12-24T17:25:04.303Z Ada sent mia's kit back
+2026-12-24T17:25:12.572Z Ada sent oli's kit back
+2026-12-24T17:26:41.378Z Oli turned notification email off
+2026-12-24T17:26:41.459Z mail server up
+2026-12-24T17:42:15.535Z mailbox: []
+2026-12-24T17:42:18.886Z daily sweep 200 notificationEmailRetry=undefined
+2026-12-24T17:42:18.966Z daily sweep again notificationEmailRetry=undefined
+2026-12-24T17:42:18.969Z mailbox after two sweeps: []
+
+
+After: this branch, production build
+
+2026-12-24T17:35:07.595Z mail server down
+2026-12-24T17:35:16.374Z Ada sent mia's kit back
+2026-12-24T17:35:21.404Z Ada sent oli's kit back
+2026-12-24T17:35:27.496Z Oli turned notification email off
+2026-12-24T17:35:27.600Z mail server up
+2026-12-24T17:51:37.470Z mailbox: [{"at":"17:50:15 UTC","to":"mia@fm.example","subject":"EPK needs revision","text":"(see after-email.png)"}]
+2026-12-24T17:51:38.225Z daily sweep 200 notificationEmailRetry={"sent":0,"notWanted":1,"failed":0,"alreadyRead":0,"overtaken":0,"expired":0,"stillOwed":0}
+2026-12-24T17:51:38.635Z daily sweep again notificationEmailRetry={"sent":0,"notWanted":0,"failed":0,"alreadyRead":0,"overtaken":0,"expired":0,"stillOwed":0}
+2026-12-24T17:51:38.655Z mailbox after two sweeps: [{"at":"17:50:15 UTC","to":"mia@fm.example","subject":"EPK needs revision","text":"(see after-email.png)"}]
+
+
+After, with the app stopped and started again while it owed both emails
+
+2026-12-24T17:35:12.683Z mail server down
+2026-12-24T17:35:20.395Z Ada sent mia's kit back
+2026-12-24T17:35:26.154Z Ada sent oli's kit back
+2026-12-24T17:35:30.401Z Oli turned notification email off
+2026-12-24T17:35:30.418Z mail server up
+2026-12-24T17:35:44Z app stopped, still owing both emails
+2026-12-24T17:35:48Z app started again; nobody signs in
+2026-12-24T17:51:37.471Z mailbox: [{"at":"17:50:58 UTC","to":"mia@fm.example","subject":"EPK needs revision","text":"(see after-email.png)"}]
+2026-12-24T17:51:37.809Z daily sweep 200 notificationEmailRetry={"sent":0,"notWanted":0,"failed":0,"alreadyRead":0,"overtaken":0,"expired":0,"stillOwed":0}
+2026-12-24T17:51:37.942Z daily sweep again notificationEmailRetry={"sent":0,"notWanted":0,"failed":0,"alreadyRead":0,"overtaken":0,"expired":0,"stillOwed":0}
+2026-12-24T17:51:37.963Z mailbox after two sweeps: [{"at":"17:50:58 UTC","to":"mia@fm.example","subject":"EPK needs revision","text":"(see after-email.png)"}]

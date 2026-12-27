@@ -4918,6 +4918,8 @@ export type AuditLogAction =
   | "contract.bonus_reconciled"
   | "contract.review_slot_set"
   | "contract.disposition_set"
+  | "contract.listing_withdrawn"
+  | "contract.listing_relisted"
   | "contract.review_round_opened"
   | "contract.review_round_closed"
   | "contract.review_nudge_sent"
@@ -5129,6 +5131,8 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "contract.bonus_reconciled": "Bonus Margin reconciled",
   "contract.review_slot_set": "Review slot assigned",
   "contract.disposition_set": "Disposition set",
+  "contract.listing_withdrawn": "Listing taken down",
+  "contract.listing_relisted": "Listing put back",
   "contract.review_round_opened": "Review round opened",
   "contract.review_round_closed": "Review round closed",
   "contract.review_nudge_sent": "Review nudge sent",

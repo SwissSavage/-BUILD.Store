@@ -21,6 +21,7 @@ import { EngagementTermsPanel } from "@/components/EngagementTermsPanel";
 import { PaperworkNotice } from "@/components/PaperworkNotice";
 import { ProjectMilestonesSection } from "@/components/ProjectMilestonesSection";
 import { ReviewsDoor } from "@/components/ReviewsDoor";
+import { ListingTakedown } from "@/components/ListingTakedown";
 import { engagementPanelView } from "@/lib/engagement-terms";
 import {
   getLatestTermsAddressee,
@@ -181,6 +182,27 @@ export default async function ContractDetailPage({
   // client and administrators may see them.
   const canSeeBudget =
     currentUser?.isAdmin === true || currentUser?.id === project.clientId;
+  // Bids still waiting on an answer. The takedown control says how
+  // many people hear about it, because that is the cost of pulling a
+  // listing and an admin should see it before pressing the button.
+  const pendingBidCount = currentUser?.isAdmin
+    ? (
+        await safely(
+          () =>
+            db
+              .select({ id: projectApplications.id })
+              .from(projectApplications)
+              .where(
+                and(
+                  eq(projectApplications.projectId, project.id),
+                  eq(projectApplications.status, "pending"),
+                ),
+              ),
+          [] as { id: string }[],
+        )
+      ).length
+    : 0;
+
   const hasDisclosedBudget = Number(project.budget) > 0;
   const compText = formatBudget(project.budget);
 
@@ -353,6 +375,22 @@ export default async function ContractDetailPage({
             Contracts are contracts. One URL, and what you see on it
             depends on who you are, not on which door you came through.
             Signed out, the skeleton above is still all there is. */}
+        {/*
+          The takedown sits outside the on-the-engagement block on
+          purpose. A listing that never went anywhere has nobody on
+          it, so gating the control on membership would hide it in
+          exactly the case it exists for.
+        */}
+        {currentUser?.isAdmin === true && (
+          <div className="mt-10">
+            <ListingTakedown
+              project={project}
+              user={currentUser}
+              pendingBids={pendingBidCount}
+            />
+          </div>
+        )}
+
         {onEngagement && currentUser && (
           <div className="mt-10 space-y-8">
             {project.engagementState && (

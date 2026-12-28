@@ -28,7 +28,21 @@
  * Postgres keeps working.
  */
 import { randomUUID } from "crypto";
-import { inArray } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  lte,
+  or,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db/client";
 import { notifications as notificationsTable, users } from "@/db/schema";
 import { sendTransactionalEmail } from "@/lib/email";
@@ -36,52 +50,100 @@ import { composeNotificationEmail } from "@/lib/notification-email";
 import { EMAILED_NOTIFICATION_KINDS, type Notification } from "@/lib/types";
 
 /**
- * Recipients eligible for an emailed copy of `kind`.
+ * How long a failed or interrupted email waits before it is tried
+ * again. It is also how long a send in progress keeps the row to
+ * itself, so it has to be longer than the mailer can hang: nodemailer
+ * gives up after two minutes connecting and ten of silence.
+ */
+const RETRY_AFTER_MS = 15 * 60_000;
+/** Waits grow with the notice's age, up to this, so the daily sweep always finds it due. */
+const LONGEST_WAIT_MS = 12 * 60 * 60_000;
+/** A notice this old is not emailed any more. It stays in the app. */
+const TOO_OLD_MS = 7 * 24 * 60 * 60_000;
+/** Failures in a row that mean the mail server is down, not one address. */
+const FAILURES_BEFORE_STOPPING = 3;
+/** The most one retry run takes on. The rest are due for the next one. */
+const RETRY_BATCH = 200;
+/** Kinds whose words are only true on the day they were written ("Due today"). */
+const SAME_DAY_KINDS: Notification["kind"][] = ["milestone_due_urgent"];
+
+interface OwedEmail {
+  id: string;
+  userId: string;
+  kind: Notification["kind"];
+  title: string;
+  body: string;
+  href: string;
+  createdAt: string;
+  emailRetryAt: string | null;
+}
+
+/** What a new row's `email_retry_at` starts as: null for a kind that is never emailed. */
+function emailOwedFrom(kind: Notification["kind"], now: number): string | null {
+  return EMAILED_NOTIFICATION_KINDS.has(kind)
+    ? new Date(now + RETRY_AFTER_MS).toISOString()
+    : null;
+}
+
+/**
+ * Where to email this row, or null if it should not be emailed.
  *
- * Three gates, all in the WHERE or applied right after it:
- *   1. the kind is on the allowlist (checked before we query at all)
+ * Three gates:
+ *   1. the kind is on the allowlist
  *   2. the recipient is not an admin — operational fan-out stays
  *      in-app, which is the whole premise of #323
  *   3. the recipient has not turned notification email off
  *
- * Returns an empty array on any read failure. An email we cannot
- * address is not worth failing the notification over.
+ * Read just before each send, first try or retry, so a retry goes by
+ * what the member wants now and to the address they have now. Throws
+ * on a failed read: "could not look" is not "does not want it", and
+ * treating them alike is how an email got lost (#356).
  */
-async function emailableRecipients(
-  userIds: string[],
-): Promise<Map<string, { email: string; name: string | null }>> {
-  const out = new Map<string, { email: string; name: string | null }>();
-  if (userIds.length === 0) return out;
-  try {
-    const rows = await db
-      .select({
-        id: users.id,
-        email: users.email,
-        firstName: users.firstName,
-        handle: users.handle,
-        isAdmin: users.isAdmin,
-        emailNotificationsEnabled: users.emailNotificationsEnabled,
-      })
-      .from(users)
-      .where(inArray(users.id, userIds));
-    for (const row of rows) {
-      if (row.isAdmin) continue;
-      if (!row.emailNotificationsEnabled) continue;
-      if (!row.email) continue;
-      out.set(row.id, {
-        email: row.email,
-        name: row.firstName ?? row.handle ?? null,
-      });
-    }
-  } catch (err) {
-    console.error("NOTIFY_EMAIL_RECIPIENT_READ_FAILED", err);
-  }
-  return out;
+async function emailRecipient(
+  row: OwedEmail,
+): Promise<{ email: string; name: string | null } | null> {
+  if (!EMAILED_NOTIFICATION_KINDS.has(row.kind)) return null;
+  const [user] = await db
+    .select({
+      email: users.email,
+      firstName: users.firstName,
+      handle: users.handle,
+      isAdmin: users.isAdmin,
+      emailNotificationsEnabled: users.emailNotificationsEnabled,
+    })
+    .from(users)
+    .where(eq(users.id, row.userId))
+    .limit(1);
+  if (!user?.email || user.isAdmin || !user.emailNotificationsEnabled) return null;
+  return { email: user.email, name: user.firstName ?? user.handle ?? null };
 }
 
 /**
- * Send the emailed copy for rows whose kind is allowlisted, and stamp
- * `emailed_at` once SMTP has accepted.
+ * Take a row for one send, by moving its next try into the future.
+ * False means another run has it, or the member has just read it.
+ */
+async function claimEmail(row: OwedEmail): Promise<boolean> {
+  if (!row.emailRetryAt) return false;
+  const now = Date.now();
+  const age = now - new Date(row.createdAt).getTime();
+  const wait = Math.min(Math.max(age, RETRY_AFTER_MS), LONGEST_WAIT_MS);
+  const claimed = await db
+    .update(notificationsTable)
+    .set({ emailRetryAt: new Date(now + wait).toISOString() })
+    .where(
+      and(
+        eq(notificationsTable.id, row.id),
+        eq(notificationsTable.emailRetryAt, row.emailRetryAt),
+        isNull(notificationsTable.readAt),
+      ),
+    )
+    .returning({ id: notificationsTable.id });
+  return claimed.length > 0;
+}
+
+/**
+ * Send the emailed copy for rows that owe one, and stamp `emailed_at`
+ * once SMTP has accepted.
  *
  * ─────────────────────────────────────────────────────────────
  * FAILURE POSTURE (unchanged from the file header, extended)
@@ -95,29 +157,38 @@ async function emailableRecipients(
  * crash between send and stamp re-sends on a retry, which is the
  * right way round: a duplicate email is a nuisance, a silently
  * swallowed change request is the bug this closes.
+ *
+ * A row that fails keeps its `email_retry_at`, so it is still owed and
+ * retryNotificationEmails() picks it up (#356). Three failures in a
+ * row stop the loop: the server is down, and each further try can hold
+ * the caller for minutes. The rows not reached are still owed too.
  */
-async function dispatchNotificationEmails(
-  rows: { id: string; userId: string; kind: Notification["kind"]; title: string; body: string; href: string }[],
-): Promise<void> {
-  const eligible = rows.filter((r) => EMAILED_NOTIFICATION_KINDS.has(r.kind));
-  if (eligible.length === 0) return;
-
-  const recipients = await emailableRecipients(
-    Array.from(new Set(eligible.map((r) => r.userId))),
-  );
-  if (recipients.size === 0) return;
-
-  const sent: string[] = [];
-  for (const row of eligible) {
-    const recipient = recipients.get(row.userId);
-    if (!recipient) continue;
+async function sendOwedEmails(
+  rows: OwedEmail[],
+  { late = false } = {},
+): Promise<{ sent: number; notWanted: number; failed: number }> {
+  const tally = { sent: 0, notWanted: 0, failed: 0 };
+  let failuresInARow = 0;
+  for (const row of rows) {
+    if (!row.emailRetryAt) continue;
     try {
+      const recipient = await emailRecipient(row);
+      if (!recipient) {
+        await db
+          .update(notificationsTable)
+          .set({ emailRetryAt: null })
+          .where(eq(notificationsTable.id, row.id));
+        tally.notWanted += 1;
+        continue;
+      }
+      if (!(await claimEmail(row))) continue;
       const composed = composeNotificationEmail({
         recipientName: recipient.name,
         title: row.title,
         body: row.body,
         href: row.href,
         userId: row.userId,
+        delayedSince: late ? row.createdAt : null,
       });
       await sendTransactionalEmail({
         to: recipient.email,
@@ -125,26 +196,175 @@ async function dispatchNotificationEmails(
         text: composed.text,
         html: composed.html,
       });
-      sent.push(row.id);
     } catch (err) {
       console.error(
         `NOTIFY_EMAIL_SEND_FAILED notification=${row.id} user=${row.userId} kind=${row.kind}`,
         err,
       );
+      tally.failed += 1;
+      failuresInARow += 1;
+      if (failuresInARow >= FAILURES_BEFORE_STOPPING) break;
+      continue;
+    }
+    failuresInARow = 0;
+    tally.sent += 1;
+    try {
+      // One at a time, not once at the end: an interrupted run then
+      // repeats at most the email it was on.
+      await db
+        .update(notificationsTable)
+        .set({ emailedAt: new Date().toISOString(), emailRetryAt: null })
+        .where(eq(notificationsTable.id, row.id));
+    } catch (err) {
+      // The member has the email, but the row still says it is owed,
+      // so they may get it once more.
+      console.error(`NOTIFY_EMAIL_RECEIPT_FAILED notification=${row.id}`, err);
     }
   }
+  if (tally.failed > 0) retrySoon();
+  return tally;
+}
 
-  if (sent.length === 0) return;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Look again in 15 minutes, in the background, for as long as an email
+ * is owed. A mail server is usually back within minutes, and the daily
+ * sweep is a long wait, or for "Due today" too long a one.
+ *
+ * The timer dies with the process, so src/instrumentation.ts calls
+ * retryEmailsInBackground() when the next one starts. Several timers,
+ * or a timer and the sweep, cannot send one email twice: each send
+ * claims its row.
+ */
+function retrySoon(): void {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void retryEmailsInBackground();
+  }, RETRY_AFTER_MS);
+  // Never the reason a script or a test run stays alive.
+  retryTimer.unref?.();
+}
+
+/** One retry run that never throws, and looks again later if it could not look now. */
+export async function retryEmailsInBackground(): Promise<void> {
   try {
-    await db
-      .update(notificationsTable)
-      .set({ emailedAt: new Date().toISOString() })
-      .where(inArray(notificationsTable.id, sent));
+    await retryNotificationEmails();
   } catch (err) {
-    // The member has the email. Losing the receipt only risks a
-    // duplicate on a replay, so it is logged and not retried.
-    console.error("NOTIFY_EMAIL_RECEIPT_FAILED", err);
+    console.error("NOTIFY_EMAIL_RETRY_FAILED", err);
+    retrySoon();
   }
+}
+
+/**
+ * Try again the emails that failed or were interrupted (#356). Run by
+ * the daily sweep, by retrySoon() and when the server starts. Throws if
+ * the database cannot be read; a failed send does not throw, and stays
+ * owed.
+ *
+ * Dropped without sending, and still in the app: a notice the member
+ * has read, one over a week old, one whose words were only true on the
+ * day it was written, and one about a contract that a newer notice of
+ * the same kind has overtaken. Without the last, "You're on the team"
+ * could land after the "On hold" that took it back.
+ */
+export async function retryNotificationEmails(): Promise<{
+  sent: number;
+  failed: number;
+  notWanted: number;
+  alreadyRead: number;
+  overtaken: number;
+  expired: number;
+  stillOwed: number;
+}> {
+  const now = Date.now();
+  const due = lte(notificationsTable.emailRetryAt, new Date(now).toISOString());
+
+  const read = await db
+    .update(notificationsTable)
+    .set({ emailRetryAt: null })
+    .where(and(due, isNotNull(notificationsTable.readAt)))
+    .returning({ id: notificationsTable.id });
+
+  // Same kind, so the newer one is emailed too and the member still
+  // hears. One contract's page, because a list page like /contracts is
+  // shared by notices about different contracts.
+  const newer = alias(notificationsTable, "newer");
+  const overtaken = await db
+    .update(notificationsTable)
+    .set({ emailRetryAt: null })
+    .where(
+      and(
+        due,
+        like(notificationsTable.href, "/contracts/_%"),
+        exists(
+          db
+            .select({ id: newer.id })
+            .from(newer)
+            .where(
+              and(
+                eq(newer.userId, notificationsTable.userId),
+                eq(newer.kind, notificationsTable.kind),
+                eq(newer.href, notificationsTable.href),
+                gt(newer.createdAt, notificationsTable.createdAt),
+              ),
+            ),
+        ),
+      ),
+    )
+    .returning({ id: notificationsTable.id });
+
+  const today = new Date(now).toISOString().slice(0, 10);
+  const expired = await db
+    .update(notificationsTable)
+    .set({ emailRetryAt: null })
+    .where(
+      and(
+        due,
+        or(
+          lt(notificationsTable.createdAt, new Date(now - TOO_OLD_MS).toISOString()),
+          and(
+            inArray(notificationsTable.kind, SAME_DAY_KINDS),
+            lt(notificationsTable.createdAt, `${today}T00:00:00.000Z`),
+          ),
+        ),
+      ),
+    )
+    .returning({
+      id: notificationsTable.id,
+      userId: notificationsTable.userId,
+      kind: notificationsTable.kind,
+    });
+  for (const row of expired) {
+    console.error(
+      `NOTIFY_EMAIL_GAVE_UP notification=${row.id} user=${row.userId} kind=${row.kind}`,
+    );
+  }
+
+  // Longest due first. A row that fails moves to the back, so a few bad
+  // addresses cannot keep the rest from being tried.
+  const rows = await db
+    .select()
+    .from(notificationsTable)
+    .where(due)
+    .orderBy(asc(notificationsTable.emailRetryAt), asc(notificationsTable.createdAt))
+    .limit(RETRY_BATCH);
+  const tally = await sendOwedEmails(rows as OwedEmail[], { late: true });
+
+  const stillOwed = await db.$count(
+    notificationsTable,
+    isNotNull(notificationsTable.emailRetryAt),
+  );
+  if (stillOwed > 0) retrySoon();
+
+  return {
+    ...tally,
+    alreadyRead: read.length,
+    overtaken: overtaken.length,
+    expired: expired.length,
+    stillOwed,
+  };
 }
 
 export interface NotifyInput {
@@ -163,28 +383,21 @@ export interface NotifyInput {
  * by design. See the failure posture note in the file header.
  */
 export async function notify(input: NotifyInput): Promise<Notification> {
-  const row: Notification = {
+  const now = Date.now();
+  const row = {
     id: `n_${randomUUID()}`,
     userId: input.userId,
     kind: input.kind,
     title: input.title,
     body: input.body,
     href: input.href,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
     readAt: null,
+    emailRetryAt: emailOwedFrom(input.kind, now),
   };
 
   try {
-    await db.insert(notificationsTable).values({
-      id: row.id,
-      userId: row.userId,
-      kind: row.kind,
-      title: row.title,
-      body: row.body,
-      href: row.href,
-      createdAt: row.createdAt,
-      readAt: null,
-    });
+    await db.insert(notificationsTable).values(row);
   } catch (err) {
     // ─────────────────────────────────────────────────────────────
     // WHY THE FALLBACK IS GONE (2026-09-02)
@@ -213,7 +426,7 @@ export async function notify(input: NotifyInput): Promise<Notification> {
     return row;
   }
 
-  await dispatchNotificationEmails([row]);
+  await sendOwedEmails([row]);
 
   return row;
 }
@@ -233,7 +446,7 @@ export async function notifyMany(
   const unique = Array.from(new Set(userIds)).filter(Boolean);
   if (unique.length === 0) return;
 
-  const now = new Date().toISOString();
+  const now = Date.now();
   const rows = unique.map((userId) => ({
     id: `n_${randomUUID()}`,
     userId,
@@ -241,8 +454,9 @@ export async function notifyMany(
     title: input.title,
     body: input.body,
     href: input.href,
-    createdAt: now,
+    createdAt: new Date(now).toISOString(),
     readAt: null,
+    emailRetryAt: emailOwedFrom(input.kind, now),
   }));
 
   try {
@@ -259,10 +473,10 @@ export async function notifyMany(
   }
 
   // The usual caller here is a fan-out to every admin, and the
-  // dispatcher drops admins on sight — so this is normally a no-op
-  // that costs one indexed read. It stays wired because notifyMany
+  // dispatcher drops admins on sight — so for most kinds this is a
+  // no-op, and for an emailed kind it costs two small queries each. It stays wired because notifyMany
   // is not admin-only by contract, and a member fan-out that silently
   // skipped email would be the kind of split-brain this writer exists
   // to prevent.
-  await dispatchNotificationEmails(rows);
+  await sendOwedEmails(rows);
 }

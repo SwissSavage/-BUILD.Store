@@ -2,9 +2,10 @@
  * Daily sweep cron — milestones + weekly project rollup + agreement
  * renewals. Endpoint kept named "sweep-milestones" for backwards
  * compatibility with the Dokploy scheduled task already pointing at
- * it; the response includes results from all three sweeps.
+ * it; the response includes results from every sweep.
  *
  * Runs on each call:
+ *   - Retry of member notification emails that failed to send (#356)
  *   - Milestone escalating pre-due pings (7d → 3d → 1d → day-of)
  *     + daily overdue admin escalation
  *   - Weekly project digest (only fires when today is Monday UTC)
@@ -35,6 +36,7 @@ import { runFraudScan } from "@/lib/fraud-scan";
 import { runDisclosureSweep } from "@/lib/disclosure-sweep";
 import { purgeExpiredProjects } from "@/lib/project-retention-sweep";
 import { recomputeAllMvpScores } from "@/lib/writers/mvp-score";
+import { retryNotificationEmails } from "@/lib/writers/notifications";
 
 export const runtime = "nodejs";
 // Never cache — every request runs the sweep freshly.
@@ -72,6 +74,20 @@ export async function GET(request: Request) {
   // Paired start/completion records make cron health auditable without
   // logging secrets or notification content.
   console.info("[cron] sweep-milestones started", { ranAt });
+
+  // Emails still owed from before today. First, because the sweeps
+  // below are not all wrapped and one that throws ends the run; and
+  // wrapped, so that a failure here cannot stop them.
+  let emailRetry:
+    | Awaited<ReturnType<typeof retryNotificationEmails>>
+    | { error: string };
+  try {
+    emailRetry = await retryNotificationEmails();
+  } catch (err) {
+    emailRetry = { error: err instanceof Error ? err.message : String(err) };
+    // eslint-disable-next-line no-console
+    console.error("[cron] notification email retry failed", err);
+  }
 
   const sweep = await runMilestoneSweep();
   const rollup = await runWeeklyProjectRollup();
@@ -125,6 +141,7 @@ export async function GET(request: Request) {
   const result = {
     ok: true,
     ranAt,
+    notificationEmailRetry: emailRetry,
     milestoneSweep: sweep,
     weeklyRollup: rollup,
     agreementRenewals: renewals,
@@ -138,6 +155,7 @@ export async function GET(request: Request) {
     ...result,
     // Error details can contain internal context. The response keeps
     // the existing behavior; logs need only show whether the sub-sweep ran.
+    notificationEmailRetry: "error" in emailRetry ? { error: true } : emailRetry,
     disclosureSweep: "error" in disclosure ? { error: true } : disclosure,
     mvpRecompute: "error" in mvp ? { error: true } : mvp,
   });

@@ -104,12 +104,25 @@ export interface NotificationEmailInput {
   /** App-relative href from the notification row. */
   href: string;
   userId: string;
+  /**
+   * When the notice was written, for an email that is going out late
+   * (#356). What it says may have been undone since, and nothing here
+   * can tell, so the email says how old it is.
+   */
+  delayedSince?: string | null;
 }
 
 export interface ComposedEmail {
   subject: string;
   text: string;
   html: string;
+}
+
+function delayedNote(since: string): string {
+  const written = new Date(since);
+  const day = written.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+  const time = written.toISOString().slice(11, 16);
+  return `We wrote this on ${day} at ${time} UTC and it was delayed. Things may have changed since, so check the app for where they stand now.`;
 }
 
 /**
@@ -138,7 +151,9 @@ export function composeNotificationEmail(
   const composed = brandedEmail({
     greeting,
     heading: input.title,
-    paragraphs: [input.body],
+    paragraphs: input.delayedSince
+      ? [input.body, delayedNote(input.delayedSince)]
+      : [input.body],
     action: link ? { label: "Open it in $BUILD.Store", url: link } : null,
     footnote: unsub
       ? {

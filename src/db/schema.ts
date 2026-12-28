@@ -1168,6 +1168,12 @@ export const notifications = pgTable("notifications", {
    * EMAILED_NOTIFICATION_KINDS and for every admin recipient.
    */
   emailedAt: timestamp("emailed_at", { mode: "string", withTimezone: true }),
+  /**
+   * When the email copy may next be tried (#356). Set in the insert
+   * for every emailed kind, and cleared once the email is sent or
+   * should not be. Null means no email is owed for this row.
+   */
+  emailRetryAt: timestamp("email_retry_at", { mode: "string", withTimezone: true }),
 });
 
 export const auditLogEntries = pgTable("audit_log_entries", {

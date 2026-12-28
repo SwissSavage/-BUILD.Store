@@ -44,6 +44,7 @@ import {
   customerFeedbackReader,
   getEngagementRoles,
   getReviewsForProject,
+  getReviewsForProjectWithVoided,
   safely,
 } from "@/lib/readers";
 import { getAllUsers } from "@/lib/readers/users";
@@ -59,6 +60,13 @@ import {
 import { formatStarValue, isHalfStep } from "@/lib/ratings";
 import { describeRoles } from "@/lib/engagement-roles";
 import { reviewInviteEmail, reviewNudgeEmail } from "@/lib/review-emails";
+import {
+  engagementRatingIsOpen,
+  engagementRatingNudge,
+  peerReviewNudge,
+  peersStillOwing,
+  type MemberNudge,
+} from "@/lib/review-nudges";
 import { undeliveredRequests } from "@/lib/writers/feedback-dispatch";
 import { ReviewSlotPicker } from "@/components/ReviewSlotPicker";
 import { ReviewRoundPanel } from "@/components/ReviewRoundPanel";
@@ -159,6 +167,42 @@ export default async function ContractReviewsPage({
     partyUserIds: onEngagement.map((p) => p.id),
   });
   const uncommitted = Number(project.bonusUncommittedAmount ?? 0);
+
+  // The in-app nudges the Outstanding buttons would send right now,
+  // with how many people each would reach. Counts, not names: see
+  // review-nudges.ts.
+  const answers = await safely(
+    () => getReviewsForProjectWithVoided(project.id),
+    [],
+  );
+  const memberNudges: { nudge: MemberNudge; reaches: number }[] = [];
+  for (const uid of project.assignedMemberIds ?? []) {
+    const person = byId.get(uid);
+    if (!person) continue;
+    const reaches = peersStillOwing({
+      project,
+      targetUserId: uid,
+      reviews: answers,
+    }).length;
+    if (reaches === 0) continue;
+    memberNudges.push({
+      nudge: peerReviewNudge({
+        projectId: project.id,
+        targetName: publicName(person),
+      }),
+      reaches,
+    });
+  }
+  const adminsOnIt = (project.adminUserIds ?? []).length;
+  if (adminsOnIt > 0 && engagementRatingIsOpen(project)) {
+    memberNudges.push({
+      nudge: engagementRatingNudge({
+        projectId: project.id,
+        projectTitle: project.title,
+      }),
+      reaches: adminsOnIt,
+    });
+  }
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
@@ -350,8 +394,9 @@ export default async function ContractReviewsPage({
         the client's nudge. If the copy changes, both move together or
         neither does.
 
-        The member nudge is an in-app notification, so there is no
-        email to show and the card says so rather than previewing one.
+        The member nudges are in-app notifications, so there is no
+        email to show. The card shows the notices themselves, from the
+        same review-nudges.ts functions the Nudge buttons send with.
       */}
       <section className="mt-10">
         <h2 className="font-display text-2xl font-semibold">
@@ -416,8 +461,10 @@ export default async function ContractReviewsPage({
                   not exist.
 
                   Members are chased in the app, because they are
-                  signed in and the work is here. Showing them an email
-                  preview would be the same lie pointing the other way.
+                  signed in and the work is here. Showing an email
+                  preview would be the same lie pointing the other way,
+                  so this shows the notices, and only the ones a Nudge
+                  button would send as things stand.
                 */}
                 {audience === "client" ? (
                   <>
@@ -433,11 +480,30 @@ export default async function ContractReviewsPage({
                     </p>
                   </>
                 ) : (
-                  <p className="mt-2 text-sm text-ink-muted">
-                    Not an email. Everyone still owing a review gets a
-                    notification in the app, linking to the review page
-                    for this engagement.
-                  </p>
+                  <>
+                    <p className="mt-2 text-sm text-ink-muted">
+                      {memberNudges.length > 0
+                        ? "Not an email. A notification in the app, only to people who still owe that answer, linking to the review page for this engagement."
+                        : "Every answer from the people on this engagement is in, so there is nobody to nudge."}
+                    </p>
+                    {memberNudges.length > 0 && (
+                      <ul className="mt-3 space-y-2">
+                        {memberNudges.map(({ nudge: notice, reaches }, i) => (
+                          <li
+                            key={`${notice.kind}-${i}`}
+                            className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-inset)] p-3 text-xs leading-relaxed"
+                          >
+                            <p className="font-medium">{notice.title}</p>
+                            <p className="mt-1 text-ink-muted">{notice.body}</p>
+                            <p className="mt-2 text-[11px] text-ink-faint">
+                              Goes to {reaches}{" "}
+                              {reaches === 1 ? "person" : "people"}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
                 )}
               </Card>
             );

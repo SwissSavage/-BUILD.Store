@@ -12,17 +12,27 @@
  *
  * What the reviews page previews under "If they haven't answered" is
  * reviewNudgeEmail, and for the client that is now the function this
- * module calls. The member preview is labelled as the in-app notice
- * it is. A preview that drifts from the send is worse than none: it
- * shows an admin something reassuring and puts something else, or
- * nothing at all, in front of the person being chased.
+ * module calls. The member preview shows the in-app notice, and its
+ * words and its recipients both come from review-nudges.ts, which is
+ * what this module sends from. A preview that drifts from the send is
+ * worse than none: it shows an admin something reassuring and puts
+ * something else, or nothing at all, in front of the person being
+ * chased.
  *
  * All three actions live in one module so the reviews surface can
  * import them together.
  */
 "use server";
 
-import { reviewsHref } from "@/lib/notification-href";
+import {
+  engagementRatingIsOpen,
+  engagementRatingNudge,
+  peerReviewNudge,
+  peersOf,
+  peersStillOwing,
+  type MemberNudge,
+} from "@/lib/review-nudges";
+import { getReviewsForProjectWithVoided } from "@/lib/readers";
 import { reviewGateState } from "@/lib/readers/review-rounds";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth-stub";
@@ -35,31 +45,12 @@ import { sendTransactionalEmail } from "@/lib/email";
 import { reviewNudgeEmail } from "@/lib/review-emails";
 import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
 import { markDelivery } from "@/lib/writers/feedback-dispatch";
-import type { Notification } from "@/lib/types";
 
-function nextNotifId(prefix: string): string {
-  return `ntf_${prefix}_${Date.now().toString(36)}_${Math.random()
-    .toString(36)
-    .slice(2, 5)}`;
-}
-
-async function pushNotification(input: {
-  userId: string;
-  kind: Notification["kind"];
-  title: string;
-  body: string;
-  href: string;
-}): Promise<void> {
+async function pushNudge(userId: string, nudge: MemberNudge): Promise<void> {
   // Shared writer. These were pushed onto the in-memory array, so
-  // every chase nudge this file sends — PM rating, client feedback,
-  // peer review — was invisible to the person being nudged.
-  await notify({
-    userId: input.userId,
-    kind: input.kind,
-    title: input.title,
-    body: input.body,
-    href: input.href,
-  });
+  // every nudge this file sends to a member was invisible to the
+  // person being nudged.
+  await notify({ userId, ...nudge });
 }
 
 /**
@@ -110,20 +101,19 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
       "No admin roster on this project. Assign at least one admin before nudging.",
     );
   }
-
-  for (const targetId of targets) {
-    await pushNotification({
-      userId: targetId,
-      kind: "contract_stage",
-      title: `Your rating of ${project.title} is still open`,
-      // Goes to the questionnaire, which is where the form is. It
-      // used to point at the settle page, so an admin told a rating
-      // was needed landed on a read-only payout audit that does not
-      // even render the field once the contract is settled.
-      body: `One question, on how the engagement went. It carries 0.2 of the blend.`,
-      href: reviewsHref(projectId),
-    });
+  // One rating per engagement, whichever admin gives it. Once it is in,
+  // "your rating is still open" is false for all of them.
+  if (!engagementRatingIsOpen(project)) {
+    throw new Error(
+      "The engagement rating is already in, so there is nobody to nudge.",
+    );
   }
+
+  const nudge = engagementRatingNudge({
+    projectId,
+    projectTitle: project.title,
+  });
+  for (const targetId of targets) await pushNudge(targetId, nudge);
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -144,10 +134,10 @@ export async function remindPmForRating(formData: FormData): Promise<void> {
 }
 
 /**
- * Nudge fellow contributors on the project to submit peer reviews
- * for the target contributor. Fires an in-app notification to every
- * OTHER assigned member on the project (peers are the group; the
- * target contributor doesn't get pinged to review themselves).
+ * Nudge the people on the engagement who have not reviewed the target
+ * contributor yet. Fires an in-app notification to each of them.
+ * Somebody who has answered is left alone: the notice says their
+ * review is still open, and for them it is not.
  */
 export async function remindPeersForRating(formData: FormData): Promise<void> {
   const admin = await requireAdmin();
@@ -170,49 +160,26 @@ export async function remindPeersForRating(formData: FormData): Promise<void> {
   // the member chose and which is unique.
   const targetName = publicName(targetUser);
 
-  // ── Everyone the split pays (2026-12-20) ────────────────────
-  //
-  // This read assignedMemberIds alone, which holds contributors only.
-  // On an engagement with one contributor and two admins that makes
-  // the contributor their own entire roster, so nudging anyone to
-  // review them threw "is the only assigned member. No peers to
-  // nudge" while two people who worked on the deal sat there able to
-  // review and never asked.
-  //
-  // Jamar: "there are no solo engagements. Ozy isn't operating in a
-  // vacuum, Rob and I are on the deal." PeerReviewSection and
-  // submitPeerReview were both moved onto this definition in #377;
-  // this one was missed, and it surfaced on the first real round.
-  //
-  // Being paid out of a contract is the definition of having been on
-  // it, and it is the only definition that needs no special case.
-  const onEngagement = Array.from(
-    new Set([
-      ...(project.assignedMemberIds ?? []),
-      ...(project.adminUserIds ?? []),
-    ]),
-  );
-  const peers = onEngagement.filter((id) => id !== targetContributorId);
-  if (peers.length === 0) {
+  if (peersOf(project, targetContributorId).length === 0) {
     throw new Error(
       `${targetName} is the only person on this engagement. Nobody else can review them.`,
     );
   }
-
-  for (const peerId of peers) {
-    await pushNotification({
-      userId: peerId,
-      kind: "peer_review_requested",
-      title: `Review needed for ${targetName}`,
-      // Where the round's own invitation sends people, and where the
-      // questionnaire actually is. This said "head to the project
-      // page" and linked to /projects/[id], which is the engagement,
-      // not the form. Somebody chased to leave a review arrived
-      // somewhere they could not leave one.
-      body: `Your review of ${targetName} on this engagement is still open.`,
-      href: reviewsHref(projectId),
-    });
+  // Not wrapped in safely(). An unreadable list of answers must not
+  // turn into "nobody has answered" and chase the whole engagement.
+  const peers = peersStillOwing({
+    project,
+    targetUserId: targetContributorId,
+    reviews: await getReviewsForProjectWithVoided(projectId),
+  });
+  if (peers.length === 0) {
+    throw new Error(
+      `Everyone on this engagement has already reviewed ${targetName}, so there is nobody to nudge.`,
+    );
   }
+
+  const nudge = peerReviewNudge({ projectId, targetName });
+  for (const peerId of peers) await pushNudge(peerId, nudge);
 
   await logAuditEvent({
     actorUserId: admin.id,

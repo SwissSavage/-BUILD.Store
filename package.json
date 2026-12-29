@@ -14,6 +14,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "start:standalone": "cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/ && node .next/standalone/server.js",
     "lint": "next lint",
     "typecheck": "node scripts/check-use-server.mjs && node scripts/check-client-boundary.mjs && node scripts/check-fixture-usage.mjs && node scripts/check-cascade-coverage.mjs && node scripts/check-server-action-auth.mjs && node scripts/check-admin-nav.mjs && node scripts/check-schema-migration-parity.mjs && tsc --noEmit",
     "test": "node scripts/run-tests.mjs unit",

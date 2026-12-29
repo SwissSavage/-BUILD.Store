@@ -13,6 +13,7 @@
  */
 import Link from "next/link";
 import { AdminObjectControls } from "@/components/AdminObjectControls";
+import { JobAdminDoor } from "@/components/JobAdminDoor";
 import { notFound } from "next/navigation";
 import { BriefcaseBusiness, Send, Tags } from "lucide-react";
 import { jobReader } from "@/lib/readers";
@@ -78,7 +79,8 @@ export default async function JobDetailPage({
   const job = await jobReader.byId(id);
   if (!job) notFound();
 
-  const isSignedIn = !!(await getCurrentUser());
+  const currentUser = await getCurrentUser();
+  const isSignedIn = !!currentUser;
   const isRemote = /remote/i.test(job.location);
 
   return (
@@ -116,6 +118,7 @@ export default async function JobDetailPage({
               <Brief text={job.description} title={job.title} />
               <AdminObjectControls editHref="/admin/jobs" label="role" />
             </Card>
+            <JobAdminDoor jobId={job.id} user={currentUser} />
           </section>
           <aside className="h-fit min-w-0 space-y-4 lg:sticky lg:top-24 lg:self-start">
             <Card className="flex min-h-56 flex-col">

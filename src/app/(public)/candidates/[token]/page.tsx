@@ -15,8 +15,11 @@ import { db } from "@/db/client";
 import { candidatePresentations, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
-import { Card, CardEyebrow, CardTitle } from "@/components/Card";
-import { publicName } from "@/lib/types";
+import { CardEyebrow } from "@/components/Card";
+import { TalentHand, type TalentHandEntry } from "@/components/TalentHand";
+import { deriveTradingCardTier } from "@/components/TradingCard";
+import { championsCourtMembers } from "@/lib/mvp-score";
+import { mvpScoreReader } from "@/lib/readers";
 
 export const dynamic = "force-dynamic";
 
@@ -37,9 +40,18 @@ export default async function ClientCandidateDeckPage({
     .from(candidatePresentations)
     .where(eq(candidatePresentations.clientToken, token))
     .limit(1);
-  // A draft has not been sent to anybody, so the link should not work
-  // yet even if it has been copied out of the admin screen.
-  if (!deck || deck.status === "draft") notFound();
+  // ── The link is live as soon as the deck exists (2026-12-29) ──
+  //
+  // This used to 404 on a draft, so that an unfinished deck could not
+  // be shared by accident. Wrong trade. Jamar builds a deck in order
+  // to present it, pasted the link, and got a 404 on his own work
+  // with no explanation on the page he was standing on.
+  //
+  // Nothing is protected by the old behaviour anyway: an admin who
+  // means to send a half-built deck can press the send button first
+  // and share the same link a second later. All it did was punish the
+  // person who used the link the obvious way.
+  if (!deck) notFound();
 
   const [job] = await db
     .select({ title: jobs.title, location: jobs.location })
@@ -50,7 +62,10 @@ export default async function ClientCandidateDeckPage({
   // First open only. A second read from the same person should not
   // keep moving the timestamp, or "when did they see it" stops
   // meaning anything.
-  if (!deck.viewedAt) {
+  // Only count an open once the deck has been sent. An admin reading
+  // their own draft is not the client looking at it, and that is the
+  // whole value of the timestamp.
+  if (deck.status !== "draft" && !deck.viewedAt) {
     await safely(
       () =>
         db
@@ -66,11 +81,59 @@ export default async function ClientCandidateDeckPage({
     );
   }
 
-  const { users: roster } = await safely(() => getAllUsers(), {
-    users: [],
-    source: "postgres" as const,
-  });
-  const byId = new Map(roster.map((u) => [u.id, u]));
+  // ── A deck, not a list of boxes (2026-12-29) ──
+  //
+  // This rendered the people as plain cards with their numbers under
+  // the name, which is a table with rounded corners. Jamar: "this is
+  // not a deck. Where are the cards, where is the infrastructure.
+  // We're recycling the same layout, not making something new."
+  //
+  // The infrastructure was already here. TalentHand deals the trading
+  // cards a cooperative quote shows a client, with the tier, the
+  // portrait and the priced-in line under it. A candidate deck is the
+  // same object for a different kind of seat, so it uses the same
+  // hand rather than a second thing that looks nearly like it.
+  const [{ users: roster }, allScores] = await Promise.all([
+    safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
+    safely(() => mvpScoreReader.all(), []),
+  ]);
+  const scoreById = new Map(allScores.map((sc) => [sc.userId, sc]));
+  const courtIds = new Set(championsCourtMembers(allScores, roster));
+
+  const entries: TalentHandEntry[] = deck.candidates
+    .map((c): TalentHandEntry | null => {
+      const user = roster.find((u) => u.id === c.userId);
+      if (!user) return null;
+      const snapshot = scoreById.get(user.id) ?? null;
+      return {
+        user: {
+          id: user.id,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          handle: user.handle,
+          profileImageUrl: user.profileImageUrl,
+          avatarPortraitUrl: user.avatarPortraitUrl,
+          discipline: user.discipline,
+          membershipTier: user.membershipTier,
+        },
+        tier: deriveTradingCardTier({
+          ovr: snapshot ? snapshot.ovr : null,
+          isProvisional: snapshot?.isProvisional ?? false,
+          isInChampionsCourt: courtIds.has(user.id),
+          membershipTier: user.membershipTier,
+        }),
+        relevance: c.rationale,
+        // The same priced-in block a cooperative quote puts under the
+        // portrait, so the client reads each person with their number
+        // attached rather than hunting for it.
+        quoteLine: {
+          pricingHeadline: c.rateHeadline,
+          pricingUnit: c.rateUnit,
+          timeline: c.availability,
+        },
+      };
+    })
+    .filter((e): e is TalentHandEntry => e !== null);
 
   return (
     <div className="mx-auto max-w-3xl px-6 py-16">
@@ -87,32 +150,13 @@ export default async function ClientCandidateDeckPage({
         <p className="mt-6 text-base leading-relaxed">{deck.intro}</p>
       )}
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        {deck.candidates.map((c) => {
-          const person = byId.get(c.userId);
-          return (
-            <Card key={c.applicationId} className="border-[#5070F0]/40">
-              <CardTitle className="text-xl">{publicName(person)}</CardTitle>
-              {person?.discipline && (
-                <p className="mt-1 text-[11px] uppercase tracking-wider text-ink-faint">
-                  {person.discipline}
-                </p>
-              )}
-              <p className="mt-4 text-2xl font-semibold tabular-nums">
-                {c.rateHeadline}
-              </p>
-              {c.rateUnit && (
-                <p className="text-xs text-ink-muted">{c.rateUnit}</p>
-              )}
-              {c.availability && (
-                <p className="mt-3 text-sm">{c.availability}</p>
-              )}
-              {c.rationale && (
-                <p className="mt-3 text-sm text-ink-muted">{c.rationale}</p>
-              )}
-            </Card>
-          );
-        })}
+      <div className="mt-10">
+        <TalentHand
+          entries={entries}
+          contextLabel={`For ${deck.clientDisplayName}`}
+          deal
+          aspectRatio="3/4"
+        />
       </div>
 
       <p className="mt-10 text-sm text-ink-muted">

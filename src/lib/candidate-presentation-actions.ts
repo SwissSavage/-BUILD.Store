@@ -180,11 +180,126 @@ export async function buildCandidatePresentation(formData: FormData) {
 }
 
 /**
- * Mark it sent, and tell the people on it.
+ * Put somebody on a deck that already exists.
  *
- * The notice is the honest version of the one approving used to send.
- * Being on a deck in front of a client is a real event, and it is the
- * event the applicant was previously told about before it happened.
+ * ── Why this is here (2026-12-29) ──
+ *
+ * A deck froze the moment it was built, so an approval that landed a
+ * minute later had nowhere to go. Jamar approved two people and found
+ * one on the deck, with the only remedy being to build a second deck
+ * and decide which link to send.
+ *
+ * A deck that has gone out stays frozen, because the client has read
+ * it and a card appearing afterwards rewrites what they were shown.
+ * A draft is still ours, so it can take another card.
+ */
+export async function addCandidateToPresentation(formData: FormData) {
+  const admin = await requireAdmin();
+  const presentationId = String(formData.get("presentationId") ?? "").trim();
+  const applicationId = String(formData.get("applicationId") ?? "").trim();
+  const rateHeadline = String(formData.get("rateHeadline") ?? "").trim();
+  const rateUnit = String(formData.get("rateUnit") ?? "").trim();
+  const availability = String(formData.get("availability") ?? "").trim();
+  const rationale = String(formData.get("rationale") ?? "").trim();
+  if (!presentationId || !applicationId) {
+    throw new Error("Which deck, and which candidate?");
+  }
+  if (!rateHeadline) {
+    throw new Error("Give them a client-facing rate before adding them.");
+  }
+
+  const [deck] = await db
+    .select({
+      id: candidatePresentations.id,
+      jobId: candidatePresentations.jobId,
+      status: candidatePresentations.status,
+      candidates: candidatePresentations.candidates,
+    })
+    .from(candidatePresentations)
+    .where(eq(candidatePresentations.id, presentationId))
+    .limit(1);
+  if (!deck) throw new Error("Deck not found.");
+  if (deck.status !== "draft") {
+    throw new Error(
+      "This deck has gone to the client. Build a new one rather than changing what they already read.",
+    );
+  }
+  if ((deck.candidates ?? []).some((c) => c.applicationId === applicationId)) {
+    throw new Error("They are already on this deck.");
+  }
+
+  const [app] = await db
+    .select({
+      id: jobApplications.id,
+      userId: jobApplications.userId,
+      status: jobApplications.status,
+      jobId: jobApplications.jobId,
+    })
+    .from(jobApplications)
+    .where(eq(jobApplications.id, applicationId))
+    .limit(1);
+  if (!app) throw new Error("Application not found.");
+  if (app.jobId !== deck.jobId) {
+    throw new Error("That application is for a different role.");
+  }
+  if (app.status !== "approved") {
+    throw new Error("Approve them first, then add them.");
+  }
+
+  const next = [
+    ...(deck.candidates ?? []),
+    {
+      applicationId: app.id,
+      userId: app.userId,
+      rateHeadline,
+      rateUnit,
+      availability,
+      rationale: rationale.length > 0 ? rationale : undefined,
+    },
+  ];
+
+  await db
+    .update(candidatePresentations)
+    .set({ candidates: next })
+    .where(
+      and(
+        eq(candidatePresentations.id, presentationId),
+        eq(candidatePresentations.status, "draft"),
+      ),
+    );
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "user.applied",
+    resourceKind: "user",
+    resourceId: presentationId,
+    before: { candidates: (deck.candidates ?? []).length },
+    after: { candidates: next.length },
+    reason: "Candidate added to a draft deck.",
+  });
+
+  revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);
+}
+
+/**
+ * Mark it sent. Telling the candidates is a separate decision.
+ *
+ * ── Why the notice is off by default (2026-12-29) ──
+ *
+ * This used to notify everyone on the deck automatically, on the
+ * reasoning that being put in front of a client is a real event and
+ * the applicant should hear about it. Jamar: "we have time, there's
+ * nothing to tell them."
+ *
+ * He is right. A deck going over is news to us and not yet news to
+ * them: nothing has been decided, and a message saying "you are in
+ * front of the client" starts a wait with no end date attached and
+ * invites a reply we cannot answer. The news worth sending is what
+ * the client says back.
+ *
+ * So the date is recorded either way, and the notice is a box an
+ * admin ticks when there is actually something to say.
  */
 export async function markPresentationSent(formData: FormData) {
   const admin = await requireAdmin();
@@ -216,21 +331,24 @@ export async function markPresentationSent(formData: FormData) {
       ),
     );
 
-  const [job] = await db
-    .select({ title: jobs.title })
-    .from(jobs)
-    .where(eq(jobs.id, row.jobId))
-    .limit(1);
+  const tellThem = String(formData.get("notifyCandidates") ?? "") === "yes";
+  if (tellThem) {
+    const [job] = await db
+      .select({ title: jobs.title })
+      .from(jobs)
+      .where(eq(jobs.id, row.jobId))
+      .limit(1);
 
-  await notifyMany(
-    (row.candidates ?? []).map((c) => c.userId),
-    {
-      kind: "project_application_decision",
-      title: `You are in front of the client for ${job?.title ?? "a role"}`,
-      body: "Your profile and rate went over today. We will tell you either way as soon as we hear.",
-      href: "/profile",
-    },
-  );
+    await notifyMany(
+      (row.candidates ?? []).map((c) => c.userId),
+      {
+        kind: "project_application_decision",
+        title: `You are in front of the client for ${job?.title ?? "a role"}`,
+        body: "Your profile and rate went over today. We will tell you either way as soon as we hear.",
+        href: "/profile",
+      },
+    );
+  }
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -239,7 +357,11 @@ export async function markPresentationSent(formData: FormData) {
     resourceKind: "user",
     resourceId: id,
     before: { status: "draft" },
-    after: { status: "sent", recipients: (row.candidates ?? []).length },
+    after: {
+      status: "sent",
+      candidates: (row.candidates ?? []).length,
+      told: tellThem,
+    },
     reason: `Candidate deck sent to ${row.clientDisplayName}.`,
   });
 

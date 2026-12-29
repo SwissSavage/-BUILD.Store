@@ -182,16 +182,27 @@ export async function buildCandidatePresentation(formData: FormData) {
 /**
  * Put somebody on a deck that already exists.
  *
- * ── Why this is here (2026-12-29) ──
+ * ── Why this is here, and why it is not frozen (2026-12-29) ──
  *
  * A deck froze the moment it was built, so an approval that landed a
  * minute later had nowhere to go. Jamar approved two people and found
- * one on the deck, with the only remedy being to build a second deck
- * and decide which link to send.
+ * one on the deck.
  *
- * A deck that has gone out stays frozen, because the client has read
- * it and a card appearing afterwards rewrites what they were shown.
- * A draft is still ours, so it can take another card.
+ * I then froze a deck once it was sent, on the reasoning that the
+ * client had read it and a card appearing afterwards rewrites what
+ * they were shown. Jamar: "the deck should remain malleable."
+ *
+ * His call, and it fits how this is actually used. The deck is a
+ * thing he presents from and talks over, not a contract. A candidate
+ * comes free, a client asks to see one more, somebody drops out
+ * mid-conversation. Freezing it would mean building a second deck and
+ * sending a second link, which is worse for the client than the card
+ * they did not expect.
+ *
+ * The honest cost: a client who reads the link twice can see two
+ * different decks, and nothing records what they saw the first time.
+ * If that ever matters, the answer is a version per send, the way
+ * quote versions work, rather than a lock.
  */
 export async function addCandidateToPresentation(formData: FormData) {
   const admin = await requireAdmin();
@@ -219,11 +230,6 @@ export async function addCandidateToPresentation(formData: FormData) {
     .where(eq(candidatePresentations.id, presentationId))
     .limit(1);
   if (!deck) throw new Error("Deck not found.");
-  if (deck.status !== "draft") {
-    throw new Error(
-      "This deck has gone to the client. Build a new one rather than changing what they already read.",
-    );
-  }
   if ((deck.candidates ?? []).some((c) => c.applicationId === applicationId)) {
     throw new Error("They are already on this deck.");
   }
@@ -261,12 +267,7 @@ export async function addCandidateToPresentation(formData: FormData) {
   await db
     .update(candidatePresentations)
     .set({ candidates: next })
-    .where(
-      and(
-        eq(candidatePresentations.id, presentationId),
-        eq(candidatePresentations.status, "draft"),
-      ),
-    );
+    .where(eq(candidatePresentations.id, presentationId));
 
   await logAuditEvent({
     actorUserId: admin.id,
@@ -277,6 +278,58 @@ export async function addCandidateToPresentation(formData: FormData) {
     before: { candidates: (deck.candidates ?? []).length },
     after: { candidates: next.length },
     reason: "Candidate added to a draft deck.",
+  });
+
+  revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);
+}
+
+/**
+ * Take somebody off a deck.
+ *
+ * Same reasoning as adding: the deck is a live thing he presents
+ * from. Somebody who takes another offer should come off it rather
+ * than sit there being discussed.
+ */
+export async function removeCandidateFromPresentation(formData: FormData) {
+  const admin = await requireAdmin();
+  const presentationId = String(formData.get("presentationId") ?? "").trim();
+  const applicationId = String(formData.get("applicationId") ?? "").trim();
+  if (!presentationId || !applicationId) {
+    throw new Error("Which deck, and which candidate?");
+  }
+
+  const [deck] = await db
+    .select({
+      id: candidatePresentations.id,
+      jobId: candidatePresentations.jobId,
+      candidates: candidatePresentations.candidates,
+    })
+    .from(candidatePresentations)
+    .where(eq(candidatePresentations.id, presentationId))
+    .limit(1);
+  if (!deck) throw new Error("Deck not found.");
+
+  const next = (deck.candidates ?? []).filter(
+    (c) => c.applicationId !== applicationId,
+  );
+  if (next.length === (deck.candidates ?? []).length) {
+    throw new Error("They are not on this deck.");
+  }
+
+  await db
+    .update(candidatePresentations)
+    .set({ candidates: next })
+    .where(eq(candidatePresentations.id, presentationId));
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "user.applied",
+    resourceKind: "user",
+    resourceId: presentationId,
+    before: { candidates: (deck.candidates ?? []).length },
+    after: { candidates: next.length },
+    reason: "Candidate taken off a deck.",
   });
 
   revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);

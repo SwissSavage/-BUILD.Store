@@ -134,8 +134,9 @@ export default async function AdminJobsApplicationsPage() {
             <Link href="/jobs" className="text-brand-magentaText hover:underline">
               /jobs
             </Link>
-            . Approve routes them to the client + fires an inbox ping;
-            reject sends a softer "not this round" note.
+            . Approve marks the application accepted and tells the
+            applicant someone will be in touch. Presenting them to the
+            client is still a step you do yourself, outside the app.
           </p>
         </div>
         <Link
@@ -270,8 +271,24 @@ function ApplicationCard({
 
       <form action={reviewJobApplication} className="mt-4 space-y-2">
         <input type="hidden" name="id" value={row.id} />
-        <input
+        {/*
+          A textarea, not an input, and the reason is not styling.
+
+          The decision rides on the submit button's name and value, so
+          it only reaches the action when a button is the submitter.
+          A single-line text input gives the form an implicit submit on
+          Enter, which has no submitter, so the note went up with no
+          decision attached and the action refused it. Jamar pressed
+          Approve twice and got "The route hit an error" twice, with
+          the real message, "decision must be approved or rejected",
+          only in the container log.
+
+          A textarea takes the Enter key itself, so the form cannot be
+          submitted without pressing one of the buttons below.
+        */}
+        <textarea
           name="adminNote"
+          rows={2}
           placeholder="Note to applicant (optional — shows in their notification)"
           className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-xs"
         />

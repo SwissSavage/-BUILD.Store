@@ -376,48 +376,76 @@ function ApplicationCard({
         {row.pitch}
       </p>
 
-      <form action={reviewJobApplication} className="mt-4 space-y-2">
-        <input type="hidden" name="id" value={row.id} />
-        {/*
-          A textarea, not an input, and the reason is not styling.
+      {/*
+        Two forms, each carrying its decision in a hidden input.
 
-          The decision rides on the submit button's name and value, so
-          it only reaches the action when a button is the submitter.
-          A single-line text input gives the form an implicit submit on
-          Enter, which has no submitter, so the note went up with no
-          decision attached and the action refused it. Jamar pressed
-          Approve twice and got "The route hit an error" twice, with
-          the real message, "decision must be approved or rejected",
-          only in the container log.
+        ── Why not one form with two named buttons (2026-12-29) ──
 
-          A textarea takes the Enter key itself, so the form cannot be
-          submitted without pressing one of the buttons below.
-        */}
-        <textarea
-          name="adminNote"
-          rows={2}
-          placeholder="Note to applicant (optional — shows in their notification)"
-          className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-xs"
-        />
-        <div className="flex gap-2">
+        That is what this was, and the decision never arrived. The
+        value rides on the submit button, so it only reaches the
+        action when the browser reports a submitter, and here it did
+        not: the action threw "decision must be approved or rejected"
+        on every press, and an admin saw a digest page.
+
+        Moving the note to a textarea removed the Enter-key path to
+        the same failure and did not fix the click. So this stops
+        depending on the submitter at all, and uses the shape that
+        has always worked on /admin/applications and /admin/inbound:
+        the decision is a hidden field, one form per answer.
+
+        The cost is that the note cannot be shared across both forms
+        without client JS. That turns out to be the better shape
+        anyway. A note on an approval is context for the applicant; a
+        note on a rejection is the reason. They were never really the
+        same field.
+      */}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <form
+          action={reviewJobApplication}
+          className="space-y-2 rounded-lg border border-[#007048]/30 p-3"
+        >
+          <input type="hidden" name="id" value={row.id} />
+          <input type="hidden" name="decision" value="approved" />
+          <label className="block text-[11px] uppercase tracking-wider text-ink-muted">
+            Note with the acceptance, optional
+          </label>
+          <textarea
+            name="adminNote"
+            rows={2}
+            placeholder="Shows in their notification."
+            className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-xs"
+          />
           <Button
             type="submit"
-            name="decision"
-            value="approved"
             className="rounded-full bg-[#007048] px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90"
           >
-            Approve → route to client
+            Approve
           </Button>
+        </form>
+
+        <form
+          action={reviewJobApplication}
+          className="space-y-2 rounded-lg border border-[var(--surface-border)] p-3"
+        >
+          <input type="hidden" name="id" value={row.id} />
+          <input type="hidden" name="decision" value="rejected" />
+          <label className="block text-[11px] uppercase tracking-wider text-ink-muted">
+            Reason, optional
+          </label>
+          <textarea
+            name="adminNote"
+            rows={2}
+            placeholder="Shows in their notification."
+            className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-xs"
+          />
           <Button
             type="submit"
-            name="decision"
-            value="rejected"
             className="rounded-full border border-[var(--surface-border)] px-3 py-1.5 text-[11px] hover:border-[#d84343] hover:text-[#d84343]"
           >
             Reject
           </Button>
-        </div>
-      </form>
+        </form>
+      </div>
     </Card>
   );
 }

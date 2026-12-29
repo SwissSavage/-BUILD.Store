@@ -47,10 +47,11 @@ import {
 import {
   adminReviewReader,
   customerFeedbackReader,
-  getReviewsForProject,
+  getReviewsForProjectWithVoided,
   safely,
 } from "@/lib/readers";
 import { getAllUsers } from "@/lib/readers/users";
+import { engagementRatingIsOpen, peersStillOwing } from "@/lib/review-nudges";
 import { publicName, type Project, type User } from "@/lib/types";
 
 export async function EngagementReviewsPanel({
@@ -66,7 +67,7 @@ export async function EngagementReviewsPanel({
   const [{ users: roster }, peerReviews, adminRevs, feedback] =
     await Promise.all([
       safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
-      safely(() => getReviewsForProject(project.id), []),
+      safely(() => getReviewsForProjectWithVoided(project.id), []),
       safely(() => adminReviewReader.all(), []),
       safely(() => customerFeedbackReader.all(), []),
     ]);
@@ -87,6 +88,10 @@ export async function EngagementReviewsPanel({
     peerReviews.filter((r) => r.revieweeId === id && !r.voidedAt).length;
   const adminCountFor = (id: string) =>
     mine.filter((r) => r.subjectUserId === id).length;
+
+  // The same answers the nudge actions read, so a button is only here
+  // when pressing it would reach somebody.
+  const ratingOpen = engagementRatingIsOpen(project);
 
   const notComplete = project.status !== "completed";
 
@@ -119,6 +124,11 @@ export async function EngagementReviewsPanel({
         {/* ── Delivery ─────────────────────────────────── */}
         {contributors.map((u) => {
           const n = peerCountFor(u.id);
+          const owing = peersStillOwing({
+            project,
+            targetUserId: u.id,
+            reviews: peerReviews,
+          }).length;
           return (
             <div
               key={`peer-${u.id}`}
@@ -132,16 +142,18 @@ export async function EngagementReviewsPanel({
                 <span className={n > 0 ? "" : "text-ink-faint"}>
                   {n > 0 ? `${n} on file` : "none yet"}
                 </span>
-                <form action={remindPeersForRating}>
-                  <input type="hidden" name="projectId" value={project.id} />
-                  <input type="hidden" name="contributorId" value={u.id} />
-                  <Button
-                    type="submit"
-                    className="rounded-full border border-[var(--surface-border)] px-3 py-1 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
-                  >
-                    Nudge
-                  </Button>
-                </form>
+                {owing > 0 && (
+                  <form action={remindPeersForRating}>
+                    <input type="hidden" name="projectId" value={project.id} />
+                    <input type="hidden" name="contributorId" value={u.id} />
+                    <Button
+                      type="submit"
+                      className="rounded-full border border-[var(--surface-border)] px-3 py-1 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
+                    >
+                      Nudge
+                    </Button>
+                  </form>
+                )}
               </span>
             </div>
           );
@@ -163,15 +175,17 @@ export async function EngagementReviewsPanel({
                 <span className={n > 0 ? "" : "text-ink-faint"}>
                   {n > 0 ? `${n} on file` : "none yet"}
                 </span>
-                <form action={remindPmForRating}>
-                  <input type="hidden" name="projectId" value={project.id} />
-                  <Button
-                    type="submit"
-                    className="rounded-full border border-[var(--surface-border)] px-3 py-1 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
-                  >
-                    Nudge
-                  </Button>
-                </form>
+                {ratingOpen && (
+                  <form action={remindPmForRating}>
+                    <input type="hidden" name="projectId" value={project.id} />
+                    <Button
+                      type="submit"
+                      className="rounded-full border border-[var(--surface-border)] px-3 py-1 text-[11px] hover:border-brand-magenta hover:text-brand-magentaText"
+                    >
+                      Nudge
+                    </Button>
+                  </form>
+                )}
               </span>
             </div>
           );

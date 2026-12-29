@@ -3402,6 +3402,8 @@ export interface Notification {
    * recipient, and anyone who has turned notification email off.
    */
   emailedAt?: string | null;
+  /** ISO timestamp the emailed copy may next be tried (#356). Null when none is owed. */
+  emailRetryAt?: string | null;
 }
 
 /* --------------------------------------------------------------------

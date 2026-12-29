@@ -1,0 +1,104 @@
+M0  14/15 fail  the writer and the sweep as they are on main
+      - a failed email is tried again 15 minutes later without waiting for the daily sweep
+      - mail server down: the change request stands, and the daily sweep sends its email once the server is back
+      - the sweep still retries emails on a day when another of its jobs throws
+      - a failed recipient lookup leaves the email owed
+      - an email interrupted before it was sent is still owed, and is not taken while a send may be running
+      - a retry goes by the member's settings now: opted out is dropped for good, a new address is used
+      - a notice the member has read in the app is not emailed afterwards
+      - two retries at the same moment send one email
+      - old news is dropped: over a week old, or 'Due today' from another day
+      - a late email does not follow the newer one that took it back
+      - a newer notice that is not emailed does not cancel an owed email
+      - a server that starts picks up what the last one still owed
+      - with the server down, a run stops after three failures and everyone is still owed
+      - waits grow with age, up to 12 hours, and one bad address does not hold up the rest
+
+M1  15/15 fail  a new notice is not marked as owing an email
+      - a failed email is tried again 15 minutes later without waiting for the daily sweep
+      - mail server down: the change request stands, and the daily sweep sends its email once the server is back
+      - the sweep still retries emails on a day when another of its jobs throws
+      - a failed recipient lookup leaves the email owed
+      - an email interrupted before it was sent is still owed, and is not taken while a send may be running
+      - a retry goes by the member's settings now: opted out is dropped for good, a new address is used
+      - a notice the member has read in the app is not emailed afterwards
+      - two retries at the same moment send one email
+      - only a member who should get the email is ever owed one
+      - old news is dropped: over a week old, or 'Due today' from another day
+      - a late email does not follow the newer one that took it back
+      - a newer notice that is not emailed does not cancel an owed email
+      - a server that starts picks up what the last one still owed
+      - with the server down, a run stops after three failures and everyone is still owed
+      - waits grow with age, up to 12 hours, and one bad address does not hold up the rest
+
+M2  2/15 fail  the member's email switch is ignored
+      - a retry goes by the member's settings now: opted out is dropped for good, a new address is used
+      - only a member who should get the email is ever owed one
+
+M3  1/15 fail  admins are emailed
+      - only a member who should get the email is ever owed one
+
+M4  1/15 fail  a failed lookup counts as not wanted
+      - a failed recipient lookup leaves the email owed
+
+M5  1/15 fail  a send does not claim its row
+      - two retries at the same moment send one email
+
+M6  1/15 fail  a row someone else is sending counts as due
+      - an email interrupted before it was sent is still owed, and is not taken while a send may be running
+
+M7  1/15 fail  notices already read stay owed
+      - a notice the member has read in the app is not emailed afterwards
+
+M8  1/15 fail  no age limit
+      - old news is dropped: over a week old, or 'Due today' from another day
+
+M9  1/15 fail  'Due today' is sent on another day
+      - old news is dropped: over a week old, or 'Due today' from another day
+
+M10  1/15 fail  a run never stops for a server that is down
+      - with the server down, a run stops after three failures and everyone is still owed
+
+M11  1/15 fail  no retry between daily sweeps
+      - a failed email is tried again 15 minutes later without waiting for the daily sweep
+
+M12  2/15 fail  the daily sweep does not retry
+      - mail server down: the change request stands, and the daily sweep sends its email once the server is back
+      - the sweep still retries emails on a day when another of its jobs throws
+
+M13  1/15 fail  the sweep retries last
+      - the sweep still retries emails on a day when another of its jobs throws
+
+M14  4/15 fail  a sent email stays owed
+      - mail server down: the change request stands, and the daily sweep sends its email once the server is back
+      - an email interrupted before it was sent is still owed, and is not taken while a send may be running
+      - only a member who should get the email is ever owed one
+      - a late email does not follow the newer one that took it back
+
+M15  2/15 fail  an opted-out member's email stays owed
+      - a retry goes by the member's settings now: opted out is dropped for good, a new address is used
+      - only a member who should get the email is ever owed one
+
+M16  1/15 fail  waits do not grow with age
+      - waits grow with age, up to 12 hours, and one bad address does not hold up the rest
+
+M17  1/15 fail  waits grow without a limit
+      - waits grow with age, up to 12 hours, and one bad address does not hold up the rest
+
+M18  1/15 fail  an overtaken email is still sent
+      - a late email does not follow the newer one that took it back
+
+M19  1/15 fail  a newer notice of any kind cancels an email
+      - a newer notice that is not emailed does not cancel an owed email
+
+M20  1/15 fail  notices sharing a list page cancel each other
+      - a late email does not follow the newer one that took it back
+
+M21  1/15 fail  a new process does not look for owed emails
+      - a server that starts picks up what the last one still owed
+
+M22  1/15 fail  a late email does not say so
+      - mail server down: the change request stands, and the daily sweep sends its email once the server is back
+
+M23  1/15 fail  an email sent on time says it is late
+      - only a member who should get the email is ever owed one

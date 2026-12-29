@@ -20,7 +20,12 @@ import Link from "next/link";
 import { desc, inArray } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth-stub";
 import { db } from "@/db/client";
-import { jobApplications, jobs, users } from "@/db/schema";
+import {
+  candidatePresentations,
+  jobApplications,
+  jobs,
+  users,
+} from "@/db/schema";
 import { reviewJobApplication } from "@/lib/application-actions";
 import { buildCandidatePresentation } from "@/lib/candidate-presentation-actions";
 import { adminName, publicName } from "@/lib/types";
@@ -128,6 +133,29 @@ export default async function AdminJobsApplicationsPage() {
   // notification, and nothing downstream. Contracts curate their bids
   // into one quote the client opens as cards, and jobs now do the
   // same. Grouped by job, because a deck is for one seat.
+  // Decks already built, so there is a way back to one. Until now the
+  // only route to a deck was the redirect right after building it:
+  // close the tab and it was gone, and a candidate approved later had
+  // nowhere to be added.
+  const decks = await db
+    .select({
+      id: candidatePresentations.id,
+      jobId: candidatePresentations.jobId,
+      status: candidatePresentations.status,
+      clientDisplayName: candidatePresentations.clientDisplayName,
+      candidates: candidatePresentations.candidates,
+      createdAt: candidatePresentations.createdAt,
+    })
+    .from(candidatePresentations)
+    .orderBy(desc(candidatePresentations.createdAt))
+    .limit(50);
+  const decksByJob = new Map<string, typeof decks>();
+  for (const d of decks) {
+    const list = decksByJob.get(d.jobId) ?? [];
+    list.push(d);
+    decksByJob.set(d.jobId, list);
+  }
+
   const approvedByJob = new Map<string, ApplicationRow[]>();
   for (const row of rows) {
     if (row.status !== "approved") continue;
@@ -200,6 +228,25 @@ export default async function AdminJobsApplicationsPage() {
             {[...approvedByJob.entries()].map(([jid, apps]) => (
               <Card key={jid}>
                 <CardTitle className="text-lg">{jobTitleFor(jid)}</CardTitle>
+                {(decksByJob.get(jid) ?? []).length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {(decksByJob.get(jid) ?? []).map((d) => (
+                      <Link
+                        key={d.id}
+                        href={`/admin/jobs/${encodeURIComponent(jid)}/deck/${d.id}`}
+                        className="flex flex-wrap items-baseline gap-2 text-xs text-brand-magentaText hover:underline"
+                      >
+                        Deck for {d.clientDisplayName}
+                        <span className="text-ink-faint">
+                          · {d.candidates.length}{" "}
+                          {d.candidates.length === 1 ? "card" : "cards"} ·{" "}
+                          {d.status}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+
                 <form action={buildCandidatePresentation} className="mt-3 space-y-4">
                   <input type="hidden" name="jobId" value={jid} />
                   <div className="grid gap-2 sm:grid-cols-2">

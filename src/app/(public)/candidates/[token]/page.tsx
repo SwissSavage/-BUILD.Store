@@ -10,9 +10,9 @@
  * quiet". Those are different conversations.
  */
 import { notFound } from "next/navigation";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobs } from "@/db/schema";
+import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
 import { asMoney } from "@/lib/money-words";
@@ -110,6 +110,31 @@ export default async function ClientCandidateDeckPage({
   // portrait and the priced-in line under it. A candidate deck is the
   // same object for a different kind of seat, so it uses the same
   // hand rather than a second thing that looks nearly like it.
+  // Which cards have a resume behind them. Read by application id
+  // rather than carried on the deck row, so a resume uploaded after
+  // the deck was built still shows up.
+  // An empty deck is a real state, a draft nobody has added to yet,
+  // and inArray on an empty list is `in ()`, which Postgres rejects.
+  const resumeIds = deck.candidates.map((c) => c.applicationId);
+  const resumeNames = new Map<string, string>(
+    (resumeIds.length === 0
+      ? []
+      : await safely(
+          () =>
+            db
+              .select({
+                id: jobApplications.id,
+                resumeName: jobApplications.resumeName,
+              })
+              .from(jobApplications)
+              .where(inArray(jobApplications.id, resumeIds)),
+          [] as { id: string; resumeName: string | null }[],
+        )
+    )
+      .filter((r): r is { id: string; resumeName: string } => !!r.resumeName)
+      .map((r) => [r.id, r.resumeName]),
+  );
+
   const [{ users: roster }, allScores] = await Promise.all([
     safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
     safely(() => mvpScoreReader.all(), []),
@@ -147,6 +172,18 @@ export default async function ClientCandidateDeckPage({
         // The same priced-in block a cooperative quote puts under the
         // portrait, so the client reads each person with their number
         // attached rather than hunting for it.
+        // The back of the card already lists named links with a line
+        // on each. A resume is exactly that, so it goes there rather
+        // than becoming a second mechanism.
+        workSamples: resumeNames.has(c.applicationId)
+          ? [
+              {
+                label: "Resume",
+                url: `/api/candidates/${encodeURIComponent(token)}/${encodeURIComponent(c.applicationId)}/resume`,
+                context: resumeNames.get(c.applicationId) ?? "",
+              },
+            ]
+          : undefined,
         quoteLine: {
           pricingHeadline: asMoney(c.rateHeadline),
           pricingUnit: c.rateUnit,

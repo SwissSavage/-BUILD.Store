@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -57,6 +57,30 @@ export default async function CandidateDeckPage({
   // Approved for this role and not on the deck. A deck froze when it
   // was built, so anyone approved a minute later had nowhere to go
   // and the only remedy was a second deck.
+  // Which cards carry a resume, so an admin can see what the client
+  // will be able to download before sending the link.
+  // An empty deck is a real state, a draft nobody has added to yet,
+  // and inArray on an empty list is `in ()`, which Postgres rejects.
+  const resumeIds = deck.candidates.map((c) => c.applicationId);
+  const resumeNames = new Map<string, string>(
+    (resumeIds.length === 0
+      ? []
+      : await safely(
+          () =>
+            db
+              .select({
+                id: jobApplications.id,
+                resumeName: jobApplications.resumeName,
+              })
+              .from(jobApplications)
+              .where(inArray(jobApplications.id, resumeIds)),
+          [] as { id: string; resumeName: string | null }[],
+        )
+    )
+      .filter((r): r is { id: string; resumeName: string } => !!r.resumeName)
+      .map((r) => [r.id, r.resumeName]),
+  );
+
   const onDeck = new Set(deck.candidates.map((c) => c.applicationId));
   const missing = (
     await safely(
@@ -140,6 +164,11 @@ export default async function CandidateDeckPage({
               {c.rationale && (
                 <p className="mt-2 text-sm text-ink-muted">{c.rationale}</p>
               )}
+              <p className="mt-2 text-[11px] text-ink-faint">
+                {resumeNames.has(c.applicationId)
+                  ? `Resume on the card: ${resumeNames.get(c.applicationId)}. The client can download it from the deck.`
+                  : "No resume on file, so nothing to download from the card."}
+              </p>
               <form action={removeCandidateFromPresentation} className="mt-3">
                 <input type="hidden" name="presentationId" value={deck.id} />
                 <input

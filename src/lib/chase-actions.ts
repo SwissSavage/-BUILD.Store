@@ -45,6 +45,7 @@ import { sendTransactionalEmail } from "@/lib/email";
 import { reviewNudgeEmail } from "@/lib/review-emails";
 import { issueFeedbackToken } from "@/lib/feedback-link-tokens";
 import { markDelivery } from "@/lib/writers/feedback-dispatch";
+import type { Notification } from "@/lib/types";
 
 async function pushNudge(userId: string, nudge: MemberNudge): Promise<void> {
   // Shared writer. These were pushed onto the in-memory array, so

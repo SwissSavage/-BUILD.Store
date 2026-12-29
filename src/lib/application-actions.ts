@@ -615,7 +615,15 @@ export async function reviewJobApplication(formData: FormData): Promise<void> {
   const note = String(formData.get("adminNote") ?? "").trim();
   if (!id) throw new Error("id is required");
   if (decisionRaw !== "approved" && decisionRaw !== "rejected") {
-    throw new Error("decision must be approved or rejected");
+    // Reached when the form was submitted without a button, which is
+    // what an Enter key in a single-line field does: no submitter, so
+    // no decision. The old message named the field and told an admin
+    // nothing they could act on, and they only ever saw a digest.
+    throw new Error(
+      decisionRaw.length === 0
+        ? "No decision came through. Press Approve or Reject rather than pressing Enter, and the note goes with it."
+        : `Unrecognised decision "${decisionRaw}". Press Approve or Reject.`,
+    );
   }
   const decision = decisionRaw as "approved" | "rejected";
   const now = new Date().toISOString();
@@ -657,6 +665,20 @@ export async function reviewJobApplication(formData: FormData): Promise<void> {
   // review / status change family since we don't have a dedicated
   // job_application_decision kind yet — the title + body carry the
   // context. Follow-up: introduce a distinct NotificationKind.
+  //
+  // ── The body said something that does not happen (2026-12-29) ──
+  //
+  // It read "Admin routed you to the client for next steps", and
+  // nothing in the app routes anything to any client. Approving a job
+  // application sets a status and writes this notice. There is no
+  // presentation record, no submission to a client contact, and
+  // nothing downstream reads an approved row: the only other readers
+  // are the resume download and the queue count.
+  //
+  // So the applicant was told a step had happened that had not, and
+  // the admin who pressed the button was told the same thing by the
+  // page copy. Until the presentation step exists, this says what is
+  // true, which is that a person will be in touch.
   await notify({
     userId: existing.userId,
     kind: "project_application_decision",
@@ -666,7 +688,7 @@ export async function reviewJobApplication(formData: FormData): Promise<void> {
         : "Update on your job application",
     body:
       decision === "approved"
-        ? "Admin routed you to the client for next steps. Watch your inbox for follow-up."
+        ? "We are taking it forward with the client. Someone from Future Modern will be in touch with next steps."
         : note.length > 0
           ? `Not this round. Note from admin: ${note}`
           : "Not this round. Admin didn't leave a note — feel free to apply to other open roles.",

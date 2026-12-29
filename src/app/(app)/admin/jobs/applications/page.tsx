@@ -22,6 +22,7 @@ import { requireAdmin } from "@/lib/auth-stub";
 import { db } from "@/db/client";
 import { jobApplications, jobs, users } from "@/db/schema";
 import { reviewJobApplication } from "@/lib/application-actions";
+import { buildCandidatePresentation } from "@/lib/candidate-presentation-actions";
 import { adminName, publicName } from "@/lib/types";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
@@ -121,6 +122,20 @@ export default async function AdminJobsApplicationsPage() {
   const pending = rows.filter((r) => r.status === "pending");
   const decided = rows.filter((r) => r.status !== "pending");
 
+  // ── Approved, and not yet in front of anybody (2026-12-29) ──
+  //
+  // Approving used to be the end of the road: a status, a
+  // notification, and nothing downstream. Contracts curate their bids
+  // into one quote the client opens as cards, and jobs now do the
+  // same. Grouped by job, because a deck is for one seat.
+  const approvedByJob = new Map<string, ApplicationRow[]>();
+  for (const row of rows) {
+    if (row.status !== "approved") continue;
+    const list = approvedByJob.get(row.jobId) ?? [];
+    list.push(row);
+    approvedByJob.set(row.jobId, list);
+  }
+
   return (
     <div className="mx-auto max-w-app px-6 py-12">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -134,8 +149,9 @@ export default async function AdminJobsApplicationsPage() {
             <Link href="/jobs" className="text-brand-magentaText hover:underline">
               /jobs
             </Link>
-            . Approve routes them to the client + fires an inbox ping;
-            reject sends a softer "not this round" note.
+            . Approve marks the application accepted and tells the
+            applicant someone will be in touch. Presenting them to the
+            client is still a step you do yourself, outside the app.
           </p>
         </div>
         <Link
@@ -168,6 +184,98 @@ export default async function AdminJobsApplicationsPage() {
           </div>
         )}
       </section>
+
+      {approvedByJob.size > 0 && (
+        <section className="mt-10">
+          <h2 className="text-xs uppercase tracking-wider text-ink-muted">
+            Ready to present
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            Approved candidates, grouped by role. Set the rate the
+            client sees on each card, then build the deck. The rate
+            here is ours to set and is not what the candidate asked
+            for.
+          </p>
+          <div className="mt-3 space-y-6">
+            {[...approvedByJob.entries()].map(([jid, apps]) => (
+              <Card key={jid}>
+                <CardTitle className="text-lg">{jobTitleFor(jid)}</CardTitle>
+                <form action={buildCandidatePresentation} className="mt-3 space-y-4">
+                  <input type="hidden" name="jobId" value={jid} />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="flex flex-col text-[11px] uppercase tracking-wider text-ink-muted">
+                      Client
+                      <input
+                        name="clientDisplayName"
+                        required
+                        placeholder="Who this goes to"
+                        className="mt-1 rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-sm normal-case tracking-normal text-ink"
+                      />
+                    </label>
+                    <label className="flex flex-col text-[11px] uppercase tracking-wider text-ink-muted">
+                      Intro, optional
+                      <input
+                        name="intro"
+                        placeholder="One line above the deck"
+                        className="mt-1 rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-sm normal-case tracking-normal text-ink"
+                      />
+                    </label>
+                  </div>
+
+                  {apps.map((a) => (
+                    <div
+                      key={a.id}
+                      className="rounded-lg border border-[var(--surface-border)] p-3"
+                    >
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <input
+                          type="checkbox"
+                          name="applicationIds"
+                          value={a.id}
+                          defaultChecked
+                        />
+                        {firstNameFor(a.userId)}
+                        {a.desiredCompensation && (
+                          <span className="text-[11px] font-normal text-ink-faint">
+                            asked {a.desiredCompensation}
+                          </span>
+                        )}
+                      </label>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                        <input
+                          name={`rate__${a.id}`}
+                          placeholder="$60,000 base"
+                          className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                        />
+                        <input
+                          name={`unit__${a.id}`}
+                          placeholder="base, plus commission"
+                          className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                        />
+                        <input
+                          name={`availability__${a.id}`}
+                          placeholder="two weeks' notice"
+                          className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                        />
+                      </div>
+                      <textarea
+                        name={`rationale__${a.id}`}
+                        rows={2}
+                        placeholder="Why this person for this seat. One line."
+                        className="mt-2 w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                      />
+                    </div>
+                  ))}
+
+                  <Button type="submit" variant="primary" size="compact">
+                    Build the deck
+                  </Button>
+                </form>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
 
       {decided.length > 0 && (
         <section className="mt-10">
@@ -270,8 +378,24 @@ function ApplicationCard({
 
       <form action={reviewJobApplication} className="mt-4 space-y-2">
         <input type="hidden" name="id" value={row.id} />
-        <input
+        {/*
+          A textarea, not an input, and the reason is not styling.
+
+          The decision rides on the submit button's name and value, so
+          it only reaches the action when a button is the submitter.
+          A single-line text input gives the form an implicit submit on
+          Enter, which has no submitter, so the note went up with no
+          decision attached and the action refused it. Jamar pressed
+          Approve twice and got "The route hit an error" twice, with
+          the real message, "decision must be approved or rejected",
+          only in the container log.
+
+          A textarea takes the Enter key itself, so the form cannot be
+          submitted without pressing one of the buttons below.
+        */}
+        <textarea
           name="adminNote"
+          rows={2}
           placeholder="Note to applicant (optional — shows in their notification)"
           className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-3 py-1.5 text-xs"
         />

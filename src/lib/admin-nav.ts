@@ -155,6 +155,10 @@ export const ADMIN_DETAIL_ROUTES: string[] = [
   "/admin/contracts/[id]/settle",
   "/admin/contracts/[id]/tracker",
   "/admin/engagements/[id]/edit",
+  // The candidate deck for one job. Reached from the job applications
+  // queue after building it, never from a menu, because it only
+  // exists once an admin has put one together.
+  "/admin/jobs/[id]/deck/[presentationId]",
   "/admin/members/[id]",
   "/admin/members/[id]/tags",
   "/admin/mvp/[userId]",

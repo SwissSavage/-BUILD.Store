@@ -39,6 +39,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { AdapterAccount } from "@auth/core/adapters";
+import type { PresentedCandidate } from "@/lib/types";
 
 // ──────────────────────────────────────────────────────────────────────
 //  Auth.js canonical tables + FM-extended user
@@ -1209,6 +1210,30 @@ export const jobs = pgTable("jobs", {
   status: text("status", { enum: ["open", "filled", "closed"] }).notNull(),
   featuredImageUrl: text("featured_image_url"),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
+});
+
+/**
+ * A deck of candidates for one job, presented to the client.
+ *
+ * The jobs-side twin of cooperative_quotes. Same token, same status
+ * ladder, same jsonb list of people with their numbers on them. See
+ * drizzle/0072 for why it is its own table rather than a reused one.
+ */
+export const candidatePresentations = pgTable("candidate_presentations", {
+  id: text("id").primaryKey(),
+  clientToken: text("client_token").notNull().unique(),
+  jobId: text("job_id").notNull().references(() => jobs.id),
+  clientDisplayName: text("client_display_name").notNull(),
+  /** Admin's framing above the deck. Optional. */
+  intro: text("intro"),
+  candidates: jsonb("candidates").$type<PresentedCandidate[]>().notNull().default([]),
+  status: text("status", {
+    enum: ["draft", "sent", "viewed"],
+  }).notNull().default("draft"),
+  sentAt: timestamp("sent_at", { mode: "string", withTimezone: true }),
+  viewedAt: timestamp("viewed_at", { mode: "string", withTimezone: true }),
+  createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
+  createdByUserId: text("created_by_user_id").notNull().references(() => users.id),
 });
 
 // ──────────────────────────────────────────────────────────────────────

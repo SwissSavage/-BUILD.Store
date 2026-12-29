@@ -4098,6 +4098,34 @@ export type CooperativeQuotePricing =
  * rating breakdown, surfaced on the TradingCard. Quantified beats
  * freeform for cooperative-facing consistency.
  */
+/**
+ * One candidate on a job's presentation deck.
+ *
+ * The jobs-side twin of ProposedBuilder. Denormalised on purpose: a
+ * deck sent in January should still read in June exactly as the
+ * client read it, even if the person has since changed their rate,
+ * their handle or their mind.
+ */
+export interface PresentedCandidate {
+  /** The job_applications row this card came from. */
+  applicationId: string;
+  /** FK to User.id. */
+  userId: string;
+  /**
+   * The client-facing number, as words: "$60,000 base" or "$75/hr".
+   * Set by an admin, not copied from what the candidate asked for.
+   * What a candidate wants and what a client is quoted are two
+   * different figures and the second one is ours.
+   */
+  rateHeadline: string;
+  /** "base, plus commission" or "contract to hire, 6 months". */
+  rateUnit: string;
+  /** "Available from 12 January" or "two weeks' notice". */
+  availability: string;
+  /** Why this person for this seat. One line, admin-authored. */
+  rationale?: string;
+}
+
 export interface ProposedBuilder {
   /** FK to User.id — the proposed Builder. */
   userId: string;

@@ -6,13 +6,16 @@
  */
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobs } from "@/db/schema";
+import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth-stub";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
-import { markPresentationSent } from "@/lib/candidate-presentation-actions";
+import {
+  addCandidateToPresentation,
+  markPresentationSent,
+} from "@/lib/candidate-presentation-actions";
 import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { StatusPill } from "@/components/StatusPill";
@@ -48,6 +51,30 @@ export default async function CandidateDeckPage({
     source: "postgres" as const,
   });
   const byId = new Map(roster.map((u) => [u.id, u]));
+
+  // Approved for this role and not on the deck. A deck froze when it
+  // was built, so anyone approved a minute later had nowhere to go
+  // and the only remedy was a second deck.
+  const onDeck = new Set(deck.candidates.map((c) => c.applicationId));
+  const missing = (
+    await safely(
+      () =>
+        db
+          .select({
+            id: jobApplications.id,
+            userId: jobApplications.userId,
+            desiredCompensation: jobApplications.desiredCompensation,
+          })
+          .from(jobApplications)
+          .where(
+            and(
+              eq(jobApplications.jobId, jobId),
+              eq(jobApplications.status, "approved"),
+            ),
+          ),
+      [] as { id: string; userId: string; desiredCompensation: string | null }[],
+    )
+  ).filter((a) => !onDeck.has(a.id));
 
   const origin = (
     process.env.AUTH_URL ??
@@ -116,6 +143,68 @@ export default async function CandidateDeckPage({
         })}
       </div>
 
+      {deck.status === "draft" && missing.length > 0 && (
+        <Card className="mt-6 border-[#B4740F]/40">
+          <CardEyebrow>Approved, not on this deck</CardEyebrow>
+          <CardTitle className="mt-1 text-xl">
+            {missing.length} {missing.length === 1 ? "person" : "people"}{" "}
+            missing
+          </CardTitle>
+          <p className="mt-2 text-sm text-ink-muted">
+            Approved for this role after the deck was built. Give them a
+            rate and they join it. Once the deck has gone to the client
+            it stops taking cards, because a card appearing later
+            rewrites what they already read.
+          </p>
+          <div className="mt-4 space-y-3">
+            {missing.map((a) => (
+              <form
+                key={a.id}
+                action={addCandidateToPresentation}
+                className="space-y-2 rounded-lg border border-[var(--surface-border)] p-3"
+              >
+                <input type="hidden" name="presentationId" value={deck.id} />
+                <input type="hidden" name="applicationId" value={a.id} />
+                <div className="flex flex-wrap items-baseline gap-2 text-sm font-medium">
+                  {publicName(byId.get(a.userId))}
+                  {a.desiredCompensation && (
+                    <span className="text-[11px] font-normal text-ink-faint">
+                      asked {a.desiredCompensation}
+                    </span>
+                  )}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    name="rateHeadline"
+                    placeholder="$60,000 base"
+                    className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                  />
+                  <input
+                    name="rateUnit"
+                    placeholder="base, plus commission"
+                    className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                  />
+                  <input
+                    name="availability"
+                    placeholder="two weeks' notice"
+                    className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                  />
+                </div>
+                <textarea
+                  name="rationale"
+                  rows={2}
+                  placeholder="Why this person for this seat. One line."
+                  className="w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-inset)] px-2 py-1 text-xs"
+                />
+                <Button type="submit" variant="secondary" size="compact">
+                  Add to the deck
+                </Button>
+              </form>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <Card className="mt-6">
         <CardEyebrow>The link</CardEyebrow>
         <CardTitle className="mt-1 text-xl">
@@ -125,19 +214,25 @@ export default async function CandidateDeckPage({
           {clientLink}
         </p>
         <p className="mt-2 text-[11px] text-ink-faint">
-          Anyone with this link can read the deck. No sign-in, same as a
-          cooperative quote. It shows rates and names, so it goes to the
-          client and nobody else.
+          Live now. Anyone with this link can read the deck, with no
+          sign-in, same as a cooperative quote. It carries rates and
+          names, so it goes to the client and nobody else. Marking it
+          sent does not change the link: it records the date and tells
+          the people on the deck they are in front of someone.
         </p>
         {deck.status === "draft" && (
-          <form action={markPresentationSent} className="mt-4">
+          <form action={markPresentationSent} className="mt-4 space-y-2">
             <input
               type="hidden"
               name="presentationId"
               value={deck.id}
             />
+            <label className="flex items-center gap-2 text-[11px] text-ink-muted">
+              <input type="checkbox" name="notifyCandidates" value="yes" />
+              Also tell the candidates it went over
+            </label>
             <Button type="submit" variant="primary" size="compact">
-              Mark it sent, and tell the candidates
+              Mark it sent
             </Button>
           </form>
         )}

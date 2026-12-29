@@ -288,6 +288,12 @@ export default async function AdminJobsApplicationsPage() {
                           </span>
                         )}
                       </label>
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[11px] text-brand-magentaText hover:underline">
+                          What they wrote
+                        </summary>
+                        <ApplicationContent row={a} />
+                      </details>
                       <div className="mt-2 grid gap-2 sm:grid-cols-3">
                         <input
                           name={`rate__${a.id}`}
@@ -361,6 +367,14 @@ export default async function AdminJobsApplicationsPage() {
                     Note: {row.adminNote}
                   </p>
                 )}
+                {/* Collapsed by default so the list stays a list, and
+                    open without JS when somebody wants the detail. */}
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[11px] text-brand-magentaText hover:underline">
+                    What they wrote
+                  </summary>
+                  <ApplicationContent row={row} />
+                </details>
               </div>
             ))}
           </div>
@@ -370,26 +384,23 @@ export default async function AdminJobsApplicationsPage() {
   );
 }
 
-function ApplicationCard({
-  row,
-  jobTitle,
-  applicantName,
-}: {
-  row: ApplicationRow;
-  jobTitle: string;
-  applicantName: string;
-}) {
+/**
+ * What the applicant actually wrote.
+ *
+ * ── Why it is on a decided row too (2026-12-30) ──
+ *
+ * A decided application collapsed to one line: name, role, status,
+ * who reviewed it. Jamar: "I should be able to review the content of
+ * each applicant." Of course. The pitch is the reason the decision
+ * was made, and it is needed again later, when the rate on their card
+ * is being set or the client asks what this person actually said.
+ *
+ * Nothing was lost, it simply was not rendered. Same block both
+ * places, so the two cannot drift.
+ */
+function ApplicationContent({ row }: { row: ApplicationRow }) {
   return (
-    <Card>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <CardTitle className="text-lg">
-          {applicantName} · {jobTitle}
-        </CardTitle>
-        <span className="text-[11px] text-ink-faint">
-          Submitted {new Date(row.createdAt).toLocaleDateString()}
-        </span>
-      </div>
-
+    <>
       {(row.desiredCompensation || row.portfolioLink || row.resumeName) && (
         <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-ink-muted">
           {row.desiredCompensation && (
@@ -418,10 +429,32 @@ function ApplicationCard({
           )}
         </div>
       )}
+      <p className="mt-3 whitespace-pre-wrap text-sm text-ink">{row.pitch}</p>
+    </>
+  );
+}
 
-      <p className="mt-3 whitespace-pre-wrap text-sm text-ink">
-        {row.pitch}
-      </p>
+function ApplicationCard({
+  row,
+  jobTitle,
+  applicantName,
+}: {
+  row: ApplicationRow;
+  jobTitle: string;
+  applicantName: string;
+}) {
+  return (
+    <Card>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <CardTitle className="text-lg">
+          {applicantName} · {jobTitle}
+        </CardTitle>
+        <span className="text-[11px] text-ink-faint">
+          Submitted {new Date(row.createdAt).toLocaleDateString()}
+        </span>
+      </div>
+
+      <ApplicationContent row={row} />
 
       {/*
         Two forms, each carrying its decision in a hidden input.

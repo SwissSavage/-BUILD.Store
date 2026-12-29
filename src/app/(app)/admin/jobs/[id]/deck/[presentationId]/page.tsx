@@ -21,6 +21,7 @@ import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { StatusPill } from "@/components/StatusPill";
 import { publicName } from "@/lib/types";
+import { asMoney } from "@/lib/money-words";
 
 export const dynamic = "force-dynamic";
 
@@ -125,7 +126,7 @@ export default async function CandidateDeckPage({
                   {publicName(person)}
                 </CardTitle>
                 <span className="text-sm tabular-nums">
-                  {c.rateHeadline}
+                  {asMoney(c.rateHeadline)}
                   {c.rateUnit ? (
                     <span className="text-ink-faint"> · {c.rateUnit}</span>
                   ) : null}

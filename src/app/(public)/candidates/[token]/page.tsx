@@ -15,8 +15,12 @@ import { db } from "@/db/client";
 import { candidatePresentations, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
+import { asMoney } from "@/lib/money-words";
 import { CardEyebrow } from "@/components/Card";
-import { TalentHand, type TalentHandEntry } from "@/components/TalentHand";
+import {
+  QuoteFlipReveal,
+  type QuoteFlipReveaCrewMember,
+} from "@/components/QuoteFlipReveal";
 import { deriveTradingCardTier } from "@/components/TradingCard";
 import { championsCourtMembers } from "@/lib/mvp-score";
 import { mvpScoreReader } from "@/lib/readers";
@@ -81,6 +85,19 @@ export default async function ClientCandidateDeckPage({
     );
   }
 
+  // ── The same surface a cooperative quote uses (2026-12-30) ──
+  //
+  // First this rendered plain boxes. Then TalentHand, which is the
+  // right cards in the wrong presentation: a carousel the client
+  // scrolls, with no reveal and no reason to look twice. Jamar sent
+  // the quote link back: "it needs to look like this."
+  //
+  // QuoteFlipReveal is what a client already gets on a cooperative
+  // quote. Cards face down, turned one at a time, the priced-in block
+  // and the reasoning on the back. A candidate deck is the same act
+  // for a different kind of seat, so it is the same component rather
+  // than a near-copy that drifts.
+  //
   // ── A deck, not a list of boxes (2026-12-29) ──
   //
   // This rendered the people as plain cards with their numbers under
@@ -100,8 +117,8 @@ export default async function ClientCandidateDeckPage({
   const scoreById = new Map(allScores.map((sc) => [sc.userId, sc]));
   const courtIds = new Set(championsCourtMembers(allScores, roster));
 
-  const entries: TalentHandEntry[] = deck.candidates
-    .map((c): TalentHandEntry | null => {
+  const crew: QuoteFlipReveaCrewMember[] = deck.candidates
+    .map((c): QuoteFlipReveaCrewMember | null => {
       const user = roster.find((u) => u.id === c.userId);
       if (!user) return null;
       const snapshot = scoreById.get(user.id) ?? null;
@@ -115,6 +132,10 @@ export default async function ClientCandidateDeckPage({
           avatarPortraitUrl: user.avatarPortraitUrl,
           discipline: user.discipline,
           membershipTier: user.membershipTier,
+          // publicName honours an artist's alias only when both are
+          // present. Omitting them downgrades an artist silently.
+          displayName: user.displayName,
+          profileMode: user.profileMode,
         },
         tier: deriveTradingCardTier({
           ovr: snapshot ? snapshot.ovr : null,
@@ -122,18 +143,18 @@ export default async function ClientCandidateDeckPage({
           isInChampionsCourt: courtIds.has(user.id),
           membershipTier: user.membershipTier,
         }),
-        relevance: c.rationale,
+        relevance: c.rationale ?? "",
         // The same priced-in block a cooperative quote puts under the
         // portrait, so the client reads each person with their number
         // attached rather than hunting for it.
         quoteLine: {
-          pricingHeadline: c.rateHeadline,
+          pricingHeadline: asMoney(c.rateHeadline),
           pricingUnit: c.rateUnit,
           timeline: c.availability,
         },
       };
     })
-    .filter((e): e is TalentHandEntry => e !== null);
+    .filter((c): c is QuoteFlipReveaCrewMember => c !== null);
 
   return (
     <div className="mx-auto max-w-3xl px-6 py-16">
@@ -151,12 +172,21 @@ export default async function ClientCandidateDeckPage({
       )}
 
       <div className="mt-10">
-        <TalentHand
-          entries={entries}
-          contextLabel={`For ${deck.clientDisplayName}`}
-          deal
-          aspectRatio="3/4"
-        />
+        {/*
+          A deck with people on it that resolved to no cards means the
+          roster read failed, and safely() swallowed it. Rendering the
+          empty state here would tell a client "nobody was proposed",
+          which is both false and the worst thing this page could say.
+        */}
+        {deck.candidates.length > 0 && crew.length === 0 ? (
+          <p className="text-sm text-ink-muted">
+            We cannot load the cards at the moment. Nothing is wrong
+            with your shortlist, this is on us. Refresh in a minute, or
+            reply and we will send it another way.
+          </p>
+        ) : (
+          <QuoteFlipReveal crew={crew} />
+        )}
       </div>
 
       <p className="mt-10 text-sm text-ink-muted">

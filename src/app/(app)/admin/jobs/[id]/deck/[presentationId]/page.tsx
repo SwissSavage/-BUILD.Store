@@ -15,6 +15,7 @@ import { safely } from "@/lib/readers";
 import {
   addCandidateToPresentation,
   markPresentationSent,
+  removeCandidateFromPresentation,
 } from "@/lib/candidate-presentation-actions";
 import { Button } from "@/components/Button";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
@@ -138,12 +139,26 @@ export default async function CandidateDeckPage({
               {c.rationale && (
                 <p className="mt-2 text-sm text-ink-muted">{c.rationale}</p>
               )}
+              <form action={removeCandidateFromPresentation} className="mt-3">
+                <input type="hidden" name="presentationId" value={deck.id} />
+                <input
+                  type="hidden"
+                  name="applicationId"
+                  value={c.applicationId}
+                />
+                <Button
+                  type="submit"
+                  className="text-[11px] text-ink-faint hover:text-[#d84343]"
+                >
+                  Take off the deck
+                </Button>
+              </form>
             </Card>
           );
         })}
       </div>
 
-      {deck.status === "draft" && missing.length > 0 && (
+      {missing.length > 0 && (
         <Card className="mt-6 border-[#B4740F]/40">
           <CardEyebrow>Approved, not on this deck</CardEyebrow>
           <CardTitle className="mt-1 text-xl">
@@ -151,10 +166,10 @@ export default async function CandidateDeckPage({
             missing
           </CardTitle>
           <p className="mt-2 text-sm text-ink-muted">
-            Approved for this role after the deck was built. Give them a
-            rate and they join it. Once the deck has gone to the client
-            it stops taking cards, because a card appearing later
-            rewrites what they already read.
+            Approved for this role and not on this deck. Give them a
+            rate and they join it, sent or not. The link does not
+            change, so whoever opens it next sees the deck as it
+            stands.
           </p>
           <div className="mt-4 space-y-3">
             {missing.map((a) => (

@@ -100,11 +100,23 @@ export function CandidateCardEditor({
     });
   }
 
+  const original = hasResume && (
+    <a
+      href={`/api/admin/job-applications/${encodeURIComponent(candidate.applicationId)}/resume`}
+      className="text-xs text-ink-muted underline hover:text-brand-magentaText"
+    >
+      Original resume
+    </a>
+  );
+
   if (!open) {
     return (
-      <Button type="button" variant="secondary" size="compact" onClick={() => setOpen(true)}>
-        Edit card
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="secondary" size="compact" onClick={() => setOpen(true)}>
+          Edit card
+        </Button>
+        {original}
+      </div>
     );
   }
 
@@ -159,12 +171,7 @@ export function CandidateCardEditor({
           </label>
           {hasResume && (
             <div className="flex flex-wrap items-center gap-3">
-              <a
-                href={`/api/admin/job-applications/${encodeURIComponent(candidate.applicationId)}/resume`}
-                className="text-xs text-ink-muted underline hover:text-brand-magentaText"
-              >
-                Original resume
-              </a>
+              {original}
               <Button type="button" variant="secondary" size="compact" onClick={pull} disabled={pending}>
                 Pull from resume
               </Button>

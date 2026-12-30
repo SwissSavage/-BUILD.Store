@@ -39,7 +39,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { AdapterAccount } from "@auth/core/adapters";
-import type { PresentedCandidate } from "@/lib/types";
+import type { CandidateDeckResponse, PresentedCandidate } from "@/lib/types";
 
 // ──────────────────────────────────────────────────────────────────────
 //  Auth.js canonical tables + FM-extended user
@@ -1238,6 +1238,8 @@ export const candidatePresentations = pgTable("candidate_presentations", {
   }).notNull().default("draft"),
   sentAt: timestamp("sent_at", { mode: "string", withTimezone: true }),
   viewedAt: timestamp("viewed_at", { mode: "string", withTimezone: true }),
+  /** Who the client asked to meet. Null until they answer. */
+  clientResponse: jsonb("client_response").$type<CandidateDeckResponse>(),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
   createdByUserId: text("created_by_user_id").notNull().references(() => users.id),
 });

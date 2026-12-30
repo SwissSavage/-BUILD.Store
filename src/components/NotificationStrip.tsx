@@ -67,6 +67,7 @@ const KIND_ACCENT: Record<NotificationKind, string> = {
   rfp_quote_request: "#5070F0",
   quote_approved: "#007048",
   quote_declined: "#D828A0",
+  candidate_deck_answered: "#007048",
   agreement_signature_completed: "#007048",
   documenso_account_ready: "#007048",
   profile_disclosure_fix: "#B4740F",

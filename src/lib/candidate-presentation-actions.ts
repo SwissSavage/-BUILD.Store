@@ -46,7 +46,8 @@ import { newQuoteClientToken } from "@/lib/secure-token";
 import { notifyMany } from "@/lib/writers/notifications";
 import { depersonalize, resumeToCard } from "@/lib/resume-depersonalize";
 import { readResumeLines } from "@/lib/resume-text";
-import type { PresentedCandidate } from "@/lib/types";
+import { publicName } from "@/lib/types";
+import type { CandidateDeckResponse, PresentedCandidate } from "@/lib/types";
 
 function newPresentationId(): string {
   return `cpres_${Date.now().toString(36)}_${Math.random()
@@ -476,6 +477,103 @@ export async function updateCandidateOnPresentation(
   revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);
   revalidatePath(`/candidates/${deck.clientToken}`);
   return { ok: true, removed: [...removed] };
+}
+
+/**
+ * The client says who they want to meet.
+ *
+ * No sign-in: the deck token is the credential, as it is for reading
+ * the deck and for answering a cooperative quote. What it can do is
+ * small. It records an answer on this one deck and tells the admins.
+ * It books nobody, tells no candidate, and reveals nothing the link
+ * did not already show.
+ *
+ * Works on a draft too. The link is live from the moment the deck
+ * exists, so refusing an answer because nobody pressed "Mark it sent"
+ * would lose the reply that matters most.
+ */
+export async function respondToCandidateDeck(
+  formData: FormData,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const clientToken = String(formData.get("token") ?? "").trim();
+  if (!clientToken) return { ok: false, reason: "This link is missing its key. Open it from the original message." };
+  const name = String(formData.get("name") ?? "").trim().slice(0, 120);
+  const note = String(formData.get("note") ?? "").trim().slice(0, 2000);
+  const asked = new Set(formData.getAll("picks").map(String));
+
+  const [deck] = await db
+    .select()
+    .from(candidatePresentations)
+    .where(eq(candidatePresentations.clientToken, clientToken))
+    .limit(1);
+  if (!deck) return { ok: false, reason: "This shortlist is no longer available." };
+
+  // Only people on the deck now. Somebody taken off it while the page
+  // sat open cannot be picked from a stale tab.
+  const chosen = deck.candidates.filter((c) => asked.has(c.applicationId));
+  if (asked.size === 0) return { ok: false, reason: "Pick at least one person first." };
+  if (chosen.length !== asked.size) {
+    return { ok: false, reason: "The shortlist just changed. Reload the page and pick again." };
+  }
+  if (name.length < 2) return { ok: false, reason: "Add your name so we know who is asking." };
+
+  const picks = chosen.map((c) => c.applicationId);
+  const previous = deck.clientResponse;
+  const same =
+    previous !== null &&
+    previous.name === name &&
+    (previous.note ?? "") === note &&
+    previous.picks.length === picks.length &&
+    picks.every((id) => previous.picks.includes(id));
+  // The same answer twice is a double click, not news.
+  if (same) return { ok: true };
+
+  const response: CandidateDeckResponse = {
+    picks,
+    name,
+    note: note || undefined,
+    respondedAt: new Date().toISOString(),
+  };
+  await db
+    .update(candidatePresentations)
+    .set({ clientResponse: response })
+    .where(eq(candidatePresentations.id, deck.id));
+
+  const [people, admins] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        handle: users.handle,
+      })
+      .from(users)
+      .where(inArray(users.id, chosen.map((c) => c.userId))),
+    db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)),
+  ]);
+  const names = people.map((p) => publicName(p)).join(", ");
+
+  await logAuditEvent({
+    actorUserId: deck.createdByUserId,
+    actorRoleSnapshot: "system",
+    action: "candidate_deck.answered",
+    resourceKind: "user",
+    resourceId: deck.id,
+    before: previous ? { ...previous } : null,
+    after: { ...response },
+    reason: `${name} at ${deck.clientDisplayName} asked to meet ${names}.`,
+  });
+
+  await notifyMany([deck.createdByUserId, ...admins.map((a) => a.id)], {
+    kind: "candidate_deck_answered",
+    title: `${deck.clientDisplayName} wants to meet ${names}`,
+    body: note ? `${name}: ${note}` : `${name} picked from the deck. Set up the conversation.`,
+    href: `/admin/jobs/${deck.jobId}/deck/${deck.id}`,
+  });
+
+  revalidatePath(`/candidates/${clientToken}`);
+  revalidatePath(`/admin/jobs/${deck.jobId}/deck/${deck.id}`);
+  return { ok: true };
 }
 
 /**

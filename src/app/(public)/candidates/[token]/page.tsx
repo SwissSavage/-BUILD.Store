@@ -9,19 +9,23 @@
  * difference between "they have not looked" and "they looked and went
  * quiet". Those are different conversations.
  */
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobs } from "@/db/schema";
+import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
 import { asMoney } from "@/lib/money-words";
 import { publicName } from "@/lib/types";
-import { CardEyebrow } from "@/components/Card";
+import { getCurrentUser } from "@/lib/auth-stub";
+import { CandidateCardEditor } from "@/components/CandidateCardEditor";
 import {
-  QuoteFlipReveal,
-  type QuoteFlipReveaCrewMember,
-} from "@/components/QuoteFlipReveal";
+  CandidateDeckSurface,
+  type DeckPerson,
+} from "@/components/CandidateDeckSurface";
+import { CardEyebrow } from "@/components/Card";
+import type { QuoteFlipReveaCrewMember } from "@/components/QuoteFlipReveal";
 import { StructuredText } from "@/components/StructuredText";
 import { deriveTradingCardTier } from "@/components/TradingCard";
 import { championsCourtMembers } from "@/lib/mvp-score";
@@ -59,6 +63,8 @@ export default async function ClientCandidateDeckPage({
   // person who used the link the obvious way.
   if (!deck) notFound();
 
+  const isAdmin = (await getCurrentUser())?.isAdmin === true;
+
   const [job] = await db
     .select({ title: jobs.title, location: jobs.location })
     .from(jobs)
@@ -71,7 +77,8 @@ export default async function ClientCandidateDeckPage({
   // Only count an open once the deck has been sent. An admin reading
   // their own draft is not the client looking at it, and that is the
   // whole value of the timestamp.
-  if (deck.status !== "draft" && !deck.viewedAt) {
+  // Nor is an admin checking a sent one.
+  if (!isAdmin && deck.status !== "draft" && !deck.viewedAt) {
     await safely(
       () =>
         db
@@ -123,17 +130,19 @@ export default async function ClientCandidateDeckPage({
   const scoreById = new Map(allScores.map((sc) => [sc.userId, sc]));
   const courtIds = new Set(championsCourtMembers(allScores, roster));
 
-  const crew: QuoteFlipReveaCrewMember[] = deck.candidates
-    .map((c): QuoteFlipReveaCrewMember | null => {
+  const people: DeckPerson[] = deck.candidates
+    .map((c): DeckPerson | null => {
       const user = roster.find((u) => u.id === c.userId);
       if (!user) return null;
       const snapshot = scoreById.get(user.id) ?? null;
-      return {
+      const card: QuoteFlipReveaCrewMember = {
         user: {
           id: user.id,
           firstName: user.firstName,
-          lastName: user.lastName,
-          handle: user.handle,
+          // The card is a client component, so whatever goes in here is
+          // readable in the page source. The initial is all it draws.
+          lastName: user.lastName?.trim()[0] ?? "",
+          handle: user.firstName?.trim() ? "" : user.handle,
           profileImageUrl: user.profileImageUrl,
           avatarPortraitUrl: user.avatarPortraitUrl,
           discipline: user.discipline,
@@ -164,8 +173,34 @@ export default async function ClientCandidateDeckPage({
           timeline: c.availability,
         },
       };
+      return { applicationId: c.applicationId, card };
     })
-    .filter((c): c is QuoteFlipReveaCrewMember => c !== null);
+    .filter((p): p is DeckPerson => p !== null);
+
+  // Who has a file to pull from. Admins only: the client is not told a
+  // resume exists, let alone handed one.
+  const withResume = new Set(
+    !isAdmin || deck.candidates.length === 0
+      ? []
+      : (
+          await safely(
+            () =>
+              db
+                .select({ id: jobApplications.id })
+                .from(jobApplications)
+                .where(
+                  and(
+                    inArray(
+                      jobApplications.id,
+                      deck.candidates.map((c) => c.applicationId),
+                    ),
+                    isNotNull(jobApplications.resumeName),
+                  ),
+                ),
+            [] as { id: string }[],
+          )
+        ).map((r) => r.id),
+  );
 
   // Same width, same order and same closing as /quotes/[token]. Jamar:
   // "I need this layout to roughly match the way we built our
@@ -174,6 +209,44 @@ export default async function ClientCandidateDeckPage({
   // hires one of these people rather than all of them.
   return (
     <div className="mx-auto max-w-6xl px-6 py-12">
+      {isAdmin && (
+        <details className="mb-10 rounded-xl border border-brand-magenta/40 bg-brand-magenta/5 px-4 py-3">
+          <summary className="cursor-pointer text-sm text-ink-muted">
+            <strong className="text-brand-magentaText">Admin only.</strong>{" "}
+            Resumes and card editing. The client never sees this box.
+          </summary>
+          <div className="mt-4 space-y-4">
+            {deck.candidates.map((c) => {
+              const person = roster.find((u) => u.id === c.userId);
+              return (
+                <div
+                  key={c.applicationId}
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--surface-border)] pt-4"
+                >
+                  <p className="text-sm font-medium text-ink">
+                    {publicName(person)}
+                    <span className="ml-2 text-xs font-normal text-ink-muted">
+                      {c.background ? "Background on the card" : "No background on the card yet"}
+                    </span>
+                  </p>
+                  <CandidateCardEditor
+                    presentationId={deck.id}
+                    candidate={c}
+                    name={person?.firstName ?? "this person"}
+                    hasResume={withResume.has(c.applicationId)}
+                  />
+                </div>
+              );
+            })}
+            <Link
+              href={`/admin/jobs/${encodeURIComponent(deck.jobId)}/deck/${encodeURIComponent(deck.id)}`}
+              className="inline-block text-xs text-ink-muted underline hover:text-brand-magentaText"
+            >
+              Add or remove people, or mark it sent
+            </Link>
+          </div>
+        </details>
+      )}
       <CardEyebrow>Future Modern Candidates</CardEyebrow>
       <h1 className="mt-2 font-display text-4xl font-semibold leading-tight md:text-5xl">
         Your shortlist, {deck.clientDisplayName}
@@ -186,73 +259,26 @@ export default async function ClientCandidateDeckPage({
         <p className="mt-4 max-w-2xl text-base leading-relaxed">{deck.intro}</p>
       )}
 
-      <div className="mt-16">
-        {/*
-          A deck with people on it that resolved to no cards means the
-          roster read failed, and safely() swallowed it. Rendering the
-          empty state here would tell a client "nobody was proposed",
-          which is both false and the worst thing this page could say.
-        */}
-        {deck.candidates.length > 0 && crew.length === 0 ? (
-          <p className="text-sm text-ink-muted">
-            We cannot load the cards at the moment. Nothing is wrong
-            with your shortlist, this is on us. Refresh in a minute, or
-            reply and we will send it another way.
-          </p>
-        ) : (
-          <QuoteFlipReveal
-            crew={crew}
-            emptyPrompt="Select a card to read why they fit and where they have worked."
-          />
-        )}
-      </div>
-
-      {crew.length > 1 && (
-        <section className="mt-20">
-          <CardEyebrow>Side by side</CardEyebrow>
-          <h2 className="mt-2 font-display text-3xl font-semibold">
-            What each one costs
-          </h2>
-          <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {crew.map((member) => (
-              <div
-                key={member.user.id}
-                className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-5 py-4"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-sm font-medium text-ink">
-                    {publicName(member.user)}
-                  </p>
-                  <p className="font-display text-xl font-semibold tabular-nums text-ink">
-                    {member.quoteLine.pricingHeadline}
-                  </p>
-                </div>
-                {member.quoteLine.pricingUnit && (
-                  <p className="mt-1 text-xs text-ink-muted">
-                    {member.quoteLine.pricingUnit}
-                  </p>
-                )}
-                {member.quoteLine.timeline && (
-                  <p className="mt-3 text-sm text-ink-muted">
-                    {member.quoteLine.timeline}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="mt-16 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-8">
-        <CardEyebrow>Next step</CardEyebrow>
-        <h2 className="mt-2 font-display text-3xl font-semibold">
-          Tell us who you want to meet.
-        </h2>
-        <p className="mt-4 max-w-xl text-ink-muted">
-          Every one of these is engaged through Future Modern. Reply with
-          a name and we will set up the conversation.
+      {/*
+        A deck with people on it that resolved to no cards means the
+        roster read failed, and safely() swallowed it. Rendering the
+        empty state here would tell a client "nobody was proposed",
+        which is both false and the worst thing this page could say.
+      */}
+      {people.length === 0 ? (
+        <p className="mt-16 text-sm text-ink-muted">
+          {deck.candidates.length > 0
+            ? "We cannot load the cards at the moment. Nothing is wrong with your shortlist, this is on us. Refresh in a minute, or reply and we will send it another way."
+            : "Nobody is on this shortlist yet. The same link will show them as soon as they are."}
         </p>
-      </section>
+      ) : (
+        <CandidateDeckSurface
+          clientToken={deck.clientToken}
+          people={people}
+          response={deck.clientResponse}
+          previewOnly={isAdmin}
+        />
+      )}
 
       <p className="mt-16 text-center text-[10px] uppercase tracking-wider text-ink-faint">
         Future Modern Candidates · Confidential to {deck.clientDisplayName} ·

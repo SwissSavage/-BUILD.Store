@@ -20,6 +20,7 @@ import {
   packetFileType,
   packetLabel,
 } from "@/lib/deck-document-files";
+import { processImage } from "@/lib/image-processing";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 
 type Result = { ok: true } | { ok: false; reason: string };
@@ -132,6 +133,50 @@ export async function addDeckDocument(formData: FormData): Promise<Result> {
     createdByUserId: admin.id,
   });
   await record(admin, deck, `Document added to the packet: ${file.name}.`, { id, fileName: file.name });
+  return { ok: true };
+}
+
+/**
+ * Put a picture on a document's cover. Resized and re-encoded first,
+ * so what is stored is small, is certainly an image, and carries
+ * nothing the original file did.
+ */
+export async function setDeckDocumentCover(formData: FormData): Promise<Result> {
+  const admin = await requireAdmin();
+  const deck = await findDeck(String(formData.get("presentationId") ?? ""));
+  if (!deck) return { ok: false, reason: "Deck not found." };
+  const documentId = String(formData.get("documentId") ?? "");
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) {
+    return { ok: false, reason: "That picture is empty." };
+  }
+  if (file.size > MAX_PACKET_FILE_BYTES) {
+    return { ok: false, reason: `${file.name} is over 7 MB.` };
+  }
+
+  let cover: string;
+  try {
+    const variants = await processImage(Buffer.from(await file.arrayBuffer()));
+    const medium = variants.find((v) => v.name === "medium");
+    if (!medium) throw new Error("no medium variant");
+    cover = medium.bytes.toString("base64");
+  } catch (error) {
+    console.error("[deck-packet] cover could not be read", documentId, error);
+    return { ok: false, reason: `${file.name} is not a picture we can read. Use a PNG or JPG.` };
+  }
+
+  const [done] = await db
+    .update(candidatePresentationDocuments)
+    .set({ coverBase64: cover })
+    .where(
+      and(
+        eq(candidatePresentationDocuments.id, documentId),
+        eq(candidatePresentationDocuments.presentationId, deck.id),
+      ),
+    )
+    .returning({ fileName: candidatePresentationDocuments.fileName });
+  if (!done) return { ok: false, reason: "That document is no longer on the packet." };
+  await record(admin, deck, `Cover picture set on ${done.fileName}.`, { documentId });
   return { ok: true };
 }
 

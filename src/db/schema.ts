@@ -1258,6 +1258,8 @@ export const candidatePresentationDocuments = pgTable("candidate_presentation_do
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
   contentBase64: text("content_base64").notNull(),
+  /** Optional picture of the first page, WebP. See drizzle/0075. */
+  coverBase64: text("cover_base64"),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
   createdByUserId: text("created_by_user_id").notNull().references(() => users.id),
 });

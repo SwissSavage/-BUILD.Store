@@ -12,10 +12,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { FileText } from "lucide-react";
 import { db } from "@/db/client";
 import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
+import { deckDocuments } from "@/lib/deck-documents";
+import { packetFileDetail } from "@/lib/deck-document-files";
 import { asMoney } from "@/lib/money-words";
 import { publicName } from "@/lib/types";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -25,6 +28,7 @@ import {
   type DeckPerson,
 } from "@/components/CandidateDeckSurface";
 import { CardEyebrow } from "@/components/Card";
+import { DeckPacketEditor } from "@/components/DeckPacketEditor";
 import type { QuoteFlipReveaCrewMember } from "@/components/QuoteFlipReveal";
 import { StructuredText } from "@/components/StructuredText";
 import { deriveTradingCardTier } from "@/components/TradingCard";
@@ -64,6 +68,8 @@ export default async function ClientCandidateDeckPage({
   if (!deck) notFound();
 
   const isAdmin = (await getCurrentUser())?.isAdmin === true;
+  const documents = await safely(() => deckDocuments(deck.id), []);
+  const hasPacket = !!deck.packetNote || documents.length > 0;
 
   const [job] = await db
     .select({ title: jobs.title, location: jobs.location })
@@ -213,9 +219,19 @@ export default async function ClientCandidateDeckPage({
         <details className="mb-10 rounded-xl border border-brand-magenta/40 bg-brand-magenta/5 px-4 py-3">
           <summary className="cursor-pointer text-sm text-ink-muted">
             <strong className="text-brand-magentaText">Admin only.</strong>{" "}
-            Resumes and card editing. The client never sees this box.
+            Proposal packet, resumes and card editing. The client never
+            sees this box.
           </summary>
           <div className="mt-4 space-y-4">
+            <div className="border-t border-[var(--surface-border)] pt-4">
+              <p className="mb-3 text-sm font-medium text-ink">Proposal packet</p>
+              <DeckPacketEditor
+                presentationId={deck.id}
+                clientToken={deck.clientToken}
+                note={deck.packetNote}
+                documents={documents}
+              />
+            </div>
             {deck.candidates.map((c) => {
               const person = roster.find((u) => u.id === c.userId);
               return (
@@ -257,6 +273,39 @@ export default async function ClientCandidateDeckPage({
       </p>
       {deck.intro && (
         <p className="mt-4 max-w-2xl text-base leading-relaxed">{deck.intro}</p>
+      )}
+
+      {hasPacket && (
+        <section className="mt-12 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-8">
+          <CardEyebrow>Your proposal</CardEyebrow>
+          {deck.packetNote && (
+            <StructuredText text={deck.packetNote} className="max-w-3xl" />
+          )}
+          {documents.length > 0 && (
+            <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {documents.map((doc) => (
+                <li key={doc.id}>
+                  <a
+                    href={`/api/candidates/${encodeURIComponent(deck.clientToken)}/documents/${encodeURIComponent(doc.id)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex h-full items-start gap-3 rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-4 py-3 transition-colors hover:border-brand-magenta"
+                  >
+                    <FileText aria-hidden size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-brand-magentaText" />
+                    <span className="min-w-0">
+                      <span className="block break-words text-sm font-medium text-ink">
+                        {doc.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-ink-muted">
+                        {packetFileDetail(doc.fileName, doc.sizeBytes)}
+                      </span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {/*

@@ -4914,6 +4914,7 @@ export type AuditLogAction =
   | "quote.award_unwound"
   | "quote.declined"
   | "candidate_deck.answered"
+  | "candidate_deck.packet_changed"
   // Circumvention review
   | "profile.disclosure_reviewed"
   | "profile.disclosure_fix_requested"
@@ -5162,6 +5163,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "quote.award_unwound": "Award reversed when the client reopened the quote",
   "quote.declined": "Cooperative Quote declined by client",
   "candidate_deck.answered": "Client picked candidates to meet",
+  "candidate_deck.packet_changed": "Proposal packet on a candidate deck changed",
   "profile.disclosure_reviewed": "Profile disclosure reviewed, no action",
   "profile.disclosure_fix_requested": "Member asked to fix their profile text",
   "profile.hidden_pending_fix": "Profile hidden from discovery pending a fix",

@@ -1240,6 +1240,24 @@ export const candidatePresentations = pgTable("candidate_presentations", {
   viewedAt: timestamp("viewed_at", { mode: "string", withTimezone: true }),
   /** Who the client asked to meet. Null until they answer. */
   clientResponse: jsonb("client_response").$type<CandidateDeckResponse>(),
+  /** Optional message above the proposal documents. Null shows nothing. */
+  packetNote: text("packet_note"),
+  createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
+  createdByUserId: text("created_by_user_id").notNull().references(() => users.id),
+});
+
+/** Files in a deck's optional proposal packet. See drizzle/0074. */
+export const candidatePresentationDocuments = pgTable("candidate_presentation_documents", {
+  id: text("id").primaryKey(),
+  presentationId: text("presentation_id")
+    .notNull()
+    .references(() => candidatePresentations.id, { onDelete: "cascade" }),
+  /** What the client reads. Starts as the tidied file name. */
+  label: text("label").notNull(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  contentBase64: text("content_base64").notNull(),
   createdAt: timestamp("created_at", { mode: "string", withTimezone: true }).notNull(),
   createdByUserId: text("created_by_user_id").notNull().references(() => users.id),
 });

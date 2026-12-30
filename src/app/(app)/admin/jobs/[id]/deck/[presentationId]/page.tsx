@@ -19,9 +19,11 @@ import {
 } from "@/lib/candidate-presentation-actions";
 import { Button } from "@/components/Button";
 import { CandidateCardEditor } from "@/components/CandidateCardEditor";
+import { DeckPacketEditor } from "@/components/DeckPacketEditor";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { StatusPill } from "@/components/StatusPill";
 import { publicName } from "@/lib/types";
+import { deckDocuments } from "@/lib/deck-documents";
 import { asMoney } from "@/lib/money-words";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +50,8 @@ export default async function CandidateDeckPage({
     .from(jobs)
     .where(eq(jobs.id, jobId))
     .limit(1);
+
+  const documents = await safely(() => deckDocuments(deck.id), []);
 
   const { users: roster } = await safely(() => getAllUsers(), {
     users: [],
@@ -280,6 +284,21 @@ export default async function CandidateDeckPage({
           </div>
         </Card>
       )}
+
+      <Card className="mt-6">
+        <CardEyebrow>Proposal packet</CardEyebrow>
+        <CardTitle className="mt-1 mb-4 text-xl">
+          {deck.packetNote || documents.length > 0
+            ? "On the client's page"
+            : "None on this deck"}
+        </CardTitle>
+        <DeckPacketEditor
+          presentationId={deck.id}
+          clientToken={deck.clientToken}
+          note={deck.packetNote}
+          documents={documents}
+        />
+      </Card>
 
       <Card className="mt-6">
         <CardEyebrow>The link</CardEyebrow>

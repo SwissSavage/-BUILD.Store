@@ -134,6 +134,27 @@ export default async function CandidateDeckPage({
         </StatusPill>
       </div>
 
+      {deck.clientResponse && (
+        <Card className="mt-6 border-brand-green/50">
+          <CardEyebrow>The client answered</CardEyebrow>
+          <CardTitle className="mt-1 text-xl">
+            Wants to meet{" "}
+            {deck.clientResponse.picks
+              .map((id) => deck.candidates.find((c) => c.applicationId === id))
+              .map((c) => (c ? publicName(byId.get(c.userId)) : "someone no longer on the deck"))
+              .join(", ")}
+          </CardTitle>
+          {deck.clientResponse.note && (
+            <p className="mt-2 whitespace-pre-line text-sm">{deck.clientResponse.note}</p>
+          )}
+          <p className="mt-2 text-[11px] text-ink-faint">
+            {deck.clientResponse.name},{" "}
+            {new Date(deck.clientResponse.respondedAt).toLocaleString()}. A new
+            answer replaces this one.
+          </p>
+        </Card>
+      )}
+
       {deck.intro && (
         <p className="mt-4 rounded-lg bg-[var(--surface-raised)] px-4 py-3 text-sm">
           {deck.intro}

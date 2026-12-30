@@ -3174,6 +3174,8 @@ export type NotificationKind =
   | "booking_confirmed"
   | "quote_approved"
   | "quote_declined"
+  // A client picked who they want to meet off a candidate deck.
+  | "candidate_deck_answered"
   // Direct engagement handshake. A Builder is assigned rather than
   // applying, so nothing in the application vocabulary fits: this is
   // work already sold, waiting on them to agree to the terms. It had
@@ -3243,6 +3245,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   booking_confirmed: "Booking confirmed",
   quote_approved: "Quote approved",
   quote_declined: "Quote declined",
+  candidate_deck_answered: "Candidates picked",
   engagement_terms_review: "Contract to review",
   engagement_terms_accepted: "Terms accepted",
   engagement_terms_declined: "Terms sent back",
@@ -4137,6 +4140,18 @@ export interface PresentedCandidate {
   background?: string;
 }
 
+/**
+ * A client's answer to a candidate deck: who they want to meet. The
+ * latest one wins. See drizzle/0073.
+ */
+export interface CandidateDeckResponse {
+  /** job_applications ids, all on the deck when it was sent. */
+  picks: string[];
+  name: string;
+  note?: string;
+  respondedAt: string;
+}
+
 export interface ProposedBuilder {
   /** FK to User.id — the proposed Builder. */
   userId: string;
@@ -4898,6 +4913,7 @@ export type AuditLogAction =
   | "quote.awarded"
   | "quote.award_unwound"
   | "quote.declined"
+  | "candidate_deck.answered"
   // Circumvention review
   | "profile.disclosure_reviewed"
   | "profile.disclosure_fix_requested"
@@ -5145,6 +5161,7 @@ export const AUDIT_LOG_ACTION_LABELS: Record<AuditLogAction, string> = {
   "quote.awarded": "Crew awarded from an approved quote",
   "quote.award_unwound": "Award reversed when the client reopened the quote",
   "quote.declined": "Cooperative Quote declined by client",
+  "candidate_deck.answered": "Client picked candidates to meet",
   "profile.disclosure_reviewed": "Profile disclosure reviewed, no action",
   "profile.disclosure_fix_requested": "Member asked to fix their profile text",
   "profile.hidden_pending_fix": "Profile hidden from discovery pending a fix",

@@ -59,6 +59,8 @@ interface QuoteFlipRevealProps {
   onDecision?: (userId: string, decision: TalentHandDecision) => void;
   /** What the client reads under the cards before choosing one. */
   emptyPrompt?: string;
+  /** What a client can do about the person they are reading. */
+  renderAction?: (member: QuoteFlipReveaCrewMember) => ReactNode;
 }
 
 /**
@@ -95,6 +97,7 @@ export function QuoteFlipReveal({
   crew,
   onDecision,
   emptyPrompt = "Select a builder card to read their proposal and availability.",
+  renderAction,
 }: QuoteFlipRevealProps) {
   const [flippedIds, setFlippedIds] = useState<Set<string>>(new Set());
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -269,6 +272,10 @@ export function QuoteFlipReveal({
                   {selected.relevance}
                 </p>
               )}
+
+              {/* Above the detail, because a background can run long and
+                  the answer should not be at the bottom of it. */}
+              {renderAction && <div className="mt-5">{renderAction(selected)}</div>}
 
               {(selected.strengths || selected.weaknesses) && (
                 <div className="mt-6 grid max-w-3xl gap-4 md:grid-cols-2">

@@ -10,9 +10,9 @@
  * quiet". Those are different conversations.
  */
 import { notFound } from "next/navigation";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
+import { candidatePresentations, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
 import { asMoney } from "@/lib/money-words";
@@ -158,18 +158,6 @@ export default async function ClientCandidateDeckPage({
         // The same priced-in block a cooperative quote puts under the
         // portrait, so the client reads each person with their number
         // attached rather than hunting for it.
-        // The back of the card already lists named links with a line
-        // on each. A resume is exactly that, so it goes there rather
-        // than becoming a second mechanism.
-        workSamples: resumeNames.has(c.applicationId)
-          ? [
-              {
-                label: "Resume",
-                url: `/api/candidates/${encodeURIComponent(token)}/${encodeURIComponent(c.applicationId)}/resume`,
-                context: resumeNames.get(c.applicationId) ?? "",
-              },
-            ]
-          : undefined,
         quoteLine: {
           pricingHeadline: asMoney(c.rateHeadline),
           pricingUnit: c.rateUnit,

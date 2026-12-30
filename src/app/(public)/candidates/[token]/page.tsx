@@ -10,17 +10,19 @@
  * quiet". Those are different conversations.
  */
 import { notFound } from "next/navigation";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
+import { candidatePresentations, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
 import { asMoney } from "@/lib/money-words";
+import { publicName } from "@/lib/types";
 import { CardEyebrow } from "@/components/Card";
 import {
   QuoteFlipReveal,
   type QuoteFlipReveaCrewMember,
 } from "@/components/QuoteFlipReveal";
+import { StructuredText } from "@/components/StructuredText";
 import { deriveTradingCardTier } from "@/components/TradingCard";
 import { championsCourtMembers } from "@/lib/mvp-score";
 import { mvpScoreReader } from "@/lib/readers";
@@ -28,7 +30,7 @@ import { mvpScoreReader } from "@/lib/readers";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Candidates — Future Modern",
+  title: "Your shortlist",
   robots: { index: false, follow: false },
 };
 
@@ -110,31 +112,10 @@ export default async function ClientCandidateDeckPage({
   // portrait and the priced-in line under it. A candidate deck is the
   // same object for a different kind of seat, so it uses the same
   // hand rather than a second thing that looks nearly like it.
-  // Which cards have a resume behind them. Read by application id
-  // rather than carried on the deck row, so a resume uploaded after
-  // the deck was built still shows up.
-  // An empty deck is a real state, a draft nobody has added to yet,
-  // and inArray on an empty list is `in ()`, which Postgres rejects.
-  const resumeIds = deck.candidates.map((c) => c.applicationId);
-  const resumeNames = new Map<string, string>(
-    (resumeIds.length === 0
-      ? []
-      : await safely(
-          () =>
-            db
-              .select({
-                id: jobApplications.id,
-                resumeName: jobApplications.resumeName,
-              })
-              .from(jobApplications)
-              .where(inArray(jobApplications.id, resumeIds)),
-          [] as { id: string; resumeName: string | null }[],
-        )
-    )
-      .filter((r): r is { id: string; resumeName: string } => !!r.resumeName)
-      .map((r) => [r.id, r.resumeName]),
-  );
-
+  // The resume file is not linked from here (2026-12-30). It carries a
+  // phone number, an email and a last name behind a link anyone can
+  // forward. What the client reads is `background`: the same history,
+  // with those taken out and an admin's eye over it.
   const [{ users: roster }, allScores] = await Promise.all([
     safely(() => getAllUsers(), { users: [], source: "postgres" as const }),
     safely(() => mvpScoreReader.all(), []),
@@ -169,21 +150,14 @@ export default async function ClientCandidateDeckPage({
           membershipTier: user.membershipTier,
         }),
         relevance: c.rationale ?? "",
+        strengths: c.strengths,
+        weaknesses: c.weaknesses,
+        background: c.background ? (
+          <StructuredText text={c.background} />
+        ) : undefined,
         // The same priced-in block a cooperative quote puts under the
         // portrait, so the client reads each person with their number
         // attached rather than hunting for it.
-        // The back of the card already lists named links with a line
-        // on each. A resume is exactly that, so it goes there rather
-        // than becoming a second mechanism.
-        workSamples: resumeNames.has(c.applicationId)
-          ? [
-              {
-                label: "Resume",
-                url: `/api/candidates/${encodeURIComponent(token)}/${encodeURIComponent(c.applicationId)}/resume`,
-                context: resumeNames.get(c.applicationId) ?? "",
-              },
-            ]
-          : undefined,
         quoteLine: {
           pricingHeadline: asMoney(c.rateHeadline),
           pricingUnit: c.rateUnit,
@@ -193,22 +167,26 @@ export default async function ClientCandidateDeckPage({
     })
     .filter((c): c is QuoteFlipReveaCrewMember => c !== null);
 
+  // Same width, same order and same closing as /quotes/[token]. Jamar:
+  // "I need this layout to roughly match the way we built our
+  // cooperative quotes." What is missing is missing on purpose: there
+  // is no scope to approve and no total to add up, because a client
+  // hires one of these people rather than all of them.
   return (
-    <div className="mx-auto max-w-3xl px-6 py-16">
-      <CardEyebrow>Future Modern</CardEyebrow>
-      <h1 className="mt-2 font-display text-4xl font-semibold">
-        {job?.title ?? "Candidates"}
+    <div className="mx-auto max-w-6xl px-6 py-12">
+      <CardEyebrow>Future Modern Candidates</CardEyebrow>
+      <h1 className="mt-2 font-display text-4xl font-semibold leading-tight md:text-5xl">
+        Your shortlist, {deck.clientDisplayName}
       </h1>
-      <p className="mt-2 text-sm text-ink-muted">
-        For {deck.clientDisplayName}
+      <p className="mt-4 max-w-2xl text-lg text-ink-muted">
+        {job?.title ?? "Open role"}
         {job?.location ? ` · ${job.location}` : ""}
       </p>
-
       {deck.intro && (
-        <p className="mt-6 text-base leading-relaxed">{deck.intro}</p>
+        <p className="mt-4 max-w-2xl text-base leading-relaxed">{deck.intro}</p>
       )}
 
-      <div className="mt-10">
+      <div className="mt-16">
         {/*
           A deck with people on it that resolved to no cards means the
           roster read failed, and safely() swallowed it. Rendering the
@@ -222,13 +200,63 @@ export default async function ClientCandidateDeckPage({
             reply and we will send it another way.
           </p>
         ) : (
-          <QuoteFlipReveal crew={crew} />
+          <QuoteFlipReveal
+            crew={crew}
+            emptyPrompt="Select a card to read why they fit and where they have worked."
+          />
         )}
       </div>
 
-      <p className="mt-10 text-sm text-ink-muted">
-        Every one of these is engaged through Future Modern. Tell us who
-        you want to meet and we will set it up.
+      {crew.length > 1 && (
+        <section className="mt-20">
+          <CardEyebrow>Side by side</CardEyebrow>
+          <h2 className="mt-2 font-display text-3xl font-semibold">
+            What each one costs
+          </h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {crew.map((member) => (
+              <div
+                key={member.user.id}
+                className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-5 py-4"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm font-medium text-ink">
+                    {publicName(member.user)}
+                  </p>
+                  <p className="font-display text-xl font-semibold tabular-nums text-ink">
+                    {member.quoteLine.pricingHeadline}
+                  </p>
+                </div>
+                {member.quoteLine.pricingUnit && (
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {member.quoteLine.pricingUnit}
+                  </p>
+                )}
+                {member.quoteLine.timeline && (
+                  <p className="mt-3 text-sm text-ink-muted">
+                    {member.quoteLine.timeline}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="mt-16 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-8">
+        <CardEyebrow>Next step</CardEyebrow>
+        <h2 className="mt-2 font-display text-3xl font-semibold">
+          Tell us who you want to meet.
+        </h2>
+        <p className="mt-4 max-w-xl text-ink-muted">
+          Every one of these is engaged through Future Modern. Reply with
+          a name and we will set up the conversation.
+        </p>
+      </section>
+
+      <p className="mt-16 text-center text-[10px] uppercase tracking-wider text-ink-faint">
+        Future Modern Candidates · Confidential to {deck.clientDisplayName} ·
+        Not a contract
       </p>
     </div>
   );

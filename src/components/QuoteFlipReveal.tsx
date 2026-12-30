@@ -8,7 +8,7 @@ import { Button } from "@/components/Button";
  */
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { publicName } from "@/lib/types";
 import { quoteCardName } from "@/lib/quote-card-name";
 import { CardBack } from "@/components/CardBack";
@@ -41,6 +41,12 @@ export interface QuoteFlipReveaCrewMember {
   weaknesses?: string;
   /** Named links with a line on what the person did, not bare URLs. */
   workSamples?: { label: string; url?: string; context: string }[];
+  /**
+   * Work history, already rendered. A node rather than text because
+   * Brief carries the rich-text editor with it, and a client component
+   * importing it would ship that editor to every quote.
+   */
+  background?: ReactNode;
   quoteLine: {
     pricingHeadline: string;
     pricingUnit: string;
@@ -51,6 +57,23 @@ export interface QuoteFlipReveaCrewMember {
 interface QuoteFlipRevealProps {
   crew: QuoteFlipReveaCrewMember[];
   onDecision?: (userId: string, decision: TalentHandDecision) => void;
+  /** What the client reads under the cards before choosing one. */
+  emptyPrompt?: string;
+}
+
+/**
+ * Columns follow the number of cards (2026-12-30).
+ *
+ * This was five columns on any wide screen, so three people sat in
+ * three fifths of the row. On the candidate deck's narrow page that
+ * made each card 125 pixels wide, with the name breaking a letter or
+ * two at a time. Classes are written out whole so Tailwind keeps them.
+ */
+function gridColumns(count: number): string {
+  if (count <= 2) return "mx-auto max-w-3xl sm:grid-cols-2";
+  if (count === 3) return "sm:grid-cols-2 lg:grid-cols-3";
+  if (count === 4) return "sm:grid-cols-2 lg:grid-cols-4";
+  return "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5";
 }
 
 function membershipLabel(member: QuoteFlipReveaCrewMember) {
@@ -68,7 +91,11 @@ const TIER_LABEL_CLASS: Record<TradingCardTier, string> = {
   champion: "text-[#D4AF37]",
 };
 
-export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
+export function QuoteFlipReveal({
+  crew,
+  onDecision,
+  emptyPrompt = "Select a builder card to read their proposal and availability.",
+}: QuoteFlipRevealProps) {
   const [flippedIds, setFlippedIds] = useState<Set<string>>(new Set());
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -145,13 +172,16 @@ export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
               <div className="mt-auto min-w-0">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
                   <p title={name} className="min-w-0 break-words text-left font-display text-lg font-semibold leading-tight text-white">
-                    {quoteCardName(member.user)}
+                    {/* Shortened only where five cards share a row. With
+                        room for the whole first name, "Brooke…" just
+                        reads as a mistake. */}
+                    {crew.length > 3 ? quoteCardName(member.user) : name}
                   </p>
                   <p className="max-w-24 break-words text-right font-display text-base font-semibold leading-tight text-white">
                     {member.quoteLine.pricingHeadline}
                   </p>
                 </div>
-                <p className={`mt-1 break-words text-left text-[10px] font-medium uppercase tracking-wider ${TIER_LABEL_CLASS[member.tier]}`}>
+                <p className={`mt-1 line-clamp-3 break-words text-left text-[10px] font-medium uppercase tracking-wider ${TIER_LABEL_CLASS[member.tier]}`}>
                   {membershipLabel(member)}
                 </p>
                 <p className="mt-1 break-words text-left text-[9px] uppercase tracking-wider text-white/65">{member.quoteLine.pricingUnit}</p>
@@ -208,7 +238,7 @@ export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
         )}
       </div>
 
-      <div className="hidden gap-6 sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className={"hidden gap-6 sm:grid " + gridColumns(crew.length)}>
         {crew.map(renderCard)}
       </div>
 
@@ -234,9 +264,11 @@ export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
               <p className="text-xs uppercase tracking-wider text-brand-magentaText">
                 Why {selected.user.firstName} fits
               </p>
-              <p className="mt-3 max-w-3xl text-base leading-relaxed text-ink">
-                {selected.relevance}
-              </p>
+              {selected.relevance && (
+                <p className="mt-3 max-w-3xl text-base leading-relaxed text-ink">
+                  {selected.relevance}
+                </p>
+              )}
 
               {(selected.strengths || selected.weaknesses) && (
                 <div className="mt-6 grid max-w-3xl gap-4 md:grid-cols-2">
@@ -260,6 +292,15 @@ export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
                       </p>
                     </div>
                   )}
+                </div>
+              )}
+
+              {selected.background && (
+                <div className="mt-8 max-w-3xl rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-5">
+                  <p className="text-[11px] uppercase tracking-wider text-ink-muted">
+                    Background
+                  </p>
+                  {selected.background}
                 </div>
               )}
 
@@ -295,7 +336,7 @@ export function QuoteFlipReveal({ crew, onDecision }: QuoteFlipRevealProps) {
               <p className="mt-6 text-sm text-ink-faint">{selected.quoteLine.timeline}</p>
             </>
           ) : (
-            <p className="text-sm text-ink-muted">Select a builder card to read their proposal and availability.</p>
+            <p className="text-sm text-ink-muted">{emptyPrompt}</p>
           )}
         </section>
       )}

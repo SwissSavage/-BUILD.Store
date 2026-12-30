@@ -49,6 +49,7 @@ import {
 } from "@/lib/types";
 import { previewDonationSplit } from "@/lib/whitelist-splits";
 import { createHubspotLead } from "@/lib/crm-stub";
+import { notifyAdmins } from "@/lib/writers/notifications";
 import { grossUpForCard } from "@/lib/payments-fees";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 
@@ -172,6 +173,13 @@ async function submitConsultation(formData: FormData) {
     assignedTo: request.assignedTo,
     adminNote: request.adminNote,
     createdAt: request.createdAt,
+  });
+
+  await notifyAdmins({
+    kind: "landing_submission",
+    title: `Consultation request from ${contactName.trim() || "a visitor"}`,
+    body: `${company ? `${company}. ` : ""}${briefing.trim().slice(0, 300) || "No briefing given."}`,
+    href: "/admin/whitelist",
   });
 
   // Land the scoping-call request in HubSpot too, same as the three

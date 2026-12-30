@@ -406,6 +406,24 @@ test("only a member who should get the email is ever owed one", async () => {
   assert.equal(rows.filter((r) => r.emailed).length, 1);
 });
 
+test("an admin is emailed about a client's answer, and a member is not", async () => {
+  const [mia, boss, off] = [
+    await person("Mia"),
+    await person("Bo", { admin: true }),
+    await person("Off", { admin: true, email: false }),
+  ];
+  await writer.notifyMany([mia.id, boss.id, off.id], {
+    kind: "candidate_deck_answered",
+    title: "A client wants to meet Dana W.",
+    body: "Set up the conversation.",
+    href: "/admin/jobs/j/deck/d",
+  });
+  assert.deepEqual(sent.map((m) => m.to), [boss.email]);
+  const rows = [...(await rowsOf(mia.id)), ...(await rowsOf(boss.id)), ...(await rowsOf(off.id))];
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.filter((r) => r.owed), []);
+});
+
 test("old news is dropped: over a week old, or 'Due today' from another day", async () => {
   const [stale, recent, yesterday, today] = await Promise.all(["S", "R", "Y", "T"].map((n) => person(n)));
   const due = { kind: "milestone_due_urgent" as const, title: "Due today: Rough cut", body: "Due today.", href: "/x" };

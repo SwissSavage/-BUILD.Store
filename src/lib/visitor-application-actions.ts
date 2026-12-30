@@ -49,6 +49,7 @@ import { inboundSubmissions, landingSubmissionDocuments } from "@/db/schema";
 import { validateLandingFiles } from "@/lib/landing-inbound-validation";
 import { extractKeywords } from "@/lib/talent-match";
 import { createHubspotLead } from "@/lib/crm-stub";
+import { notifyAdmins } from "@/lib/writers/notifications";
 
 export interface VisitorApplicationResult {
   ok: boolean;
@@ -177,6 +178,15 @@ export async function submitVisitorJobApplication(
         })),
       );
     }
+  });
+
+  // Nobody was told. The application sat in the inbound queue until an
+  // admin happened to open it.
+  await notifyAdmins({
+    kind: "landing_submission",
+    title: `${name} applied to ${jobTitle || jobId}`,
+    body: "They applied from the public posting without an account. Review it in the inbound queue.",
+    href: `/admin/inbound#${rowId}`,
   });
 
   // Best-effort. A CRM outage must not cost us the application, which

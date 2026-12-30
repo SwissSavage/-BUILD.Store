@@ -3287,16 +3287,17 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
  * ─────────────────────────────────────────────────────────────
  * DELIBERATE OMISSIONS
  *
- * direct_message passes the personal test and fails the volume one.
- * One email per DM turns a conversation into a mail bomb, and the
- * fix for that is a digest, not an allowlist entry. Same reasoning
- * for community_message and the milestone_due_soon / _important
- * rungs, which exist precisely so the urgent rung means something.
+ * community_message and the milestone_due_soon / _important rungs,
+ * which exist precisely so the urgent rung means something.
  *
- * ADMIN FAN-OUTS ARE NOT HERE AND CANNOT BE. The dispatcher also
- * checks users.is_admin, so even if an operational kind landed on
- * this list it would not reach an admin inbox. Two gates, because
- * the issue that prompted this is a flooded inbox either way.
+ * direct_message used to be here too, over volume. Jamar turned it on
+ * (2026-12-31) knowing it is one email per message: a message nobody
+ * sees is worse than a busy inbox, and any member can switch email
+ * off. If it does get loud, the fix is a digest.
+ *
+ * THIS LIST IS FOR MEMBERS. Admins have a separate, shorter one in
+ * notification-audience.ts, and a kind on this list does not reach an
+ * admin inbox.
  */
 export const EMAILED_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> =
   new Set<NotificationKind>([
@@ -3320,6 +3321,14 @@ export const EMAILED_NOTIFICATION_KINDS: ReadonlySet<NotificationKind> =
     "booking_request_received",
     "booking_request_approved",
     "booking_request_declined",
+    // Their share of a contract is settled.
+    "split_distributed",
+    // A teammate's review is waiting on them, or one came in.
+    "peer_review_requested",
+    // An admin asked them to price a contract.
+    "rfp_quote_request",
+    // Somebody wrote to them.
+    "direct_message",
   ]);
 
 /* ------------------------------------------------------------------ */

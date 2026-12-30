@@ -47,7 +47,8 @@ import { db } from "@/db/client";
 import { notifications as notificationsTable, users } from "@/db/schema";
 import { sendTransactionalEmail } from "@/lib/email";
 import { composeNotificationEmail } from "@/lib/notification-email";
-import { EMAILED_NOTIFICATION_KINDS, type Notification } from "@/lib/types";
+import { isEmailedTo, isEverEmailed } from "@/lib/notification-audience";
+import type { Notification } from "@/lib/types";
 
 /**
  * How long a failed or interrupted email waits before it is tried
@@ -80,7 +81,7 @@ interface OwedEmail {
 
 /** What a new row's `email_retry_at` starts as: null for a kind that is never emailed. */
 function emailOwedFrom(kind: Notification["kind"], now: number): string | null {
-  return EMAILED_NOTIFICATION_KINDS.has(kind)
+  return isEverEmailed(kind)
     ? new Date(now + RETRY_AFTER_MS).toISOString()
     : null;
 }
@@ -88,11 +89,10 @@ function emailOwedFrom(kind: Notification["kind"], now: number): string | null {
 /**
  * Where to email this row, or null if it should not be emailed.
  *
- * Three gates:
- *   1. the kind is on the allowlist
- *   2. the recipient is not an admin — operational fan-out stays
- *      in-app, which is the whole premise of #323
- *   3. the recipient has not turned notification email off
+ * Two gates:
+ *   1. the kind is emailed to this person. Members and admins have
+ *      different lists, see notification-audience.ts
+ *   2. the recipient has not turned notification email off
  *
  * Read just before each send, first try or retry, so a retry goes by
  * what the member wants now and to the address they have now. Throws
@@ -102,7 +102,7 @@ function emailOwedFrom(kind: Notification["kind"], now: number): string | null {
 async function emailRecipient(
   row: OwedEmail,
 ): Promise<{ email: string; name: string | null } | null> {
-  if (!EMAILED_NOTIFICATION_KINDS.has(row.kind)) return null;
+  if (!isEverEmailed(row.kind)) return null;
   const [user] = await db
     .select({
       email: users.email,
@@ -114,7 +114,8 @@ async function emailRecipient(
     .from(users)
     .where(eq(users.id, row.userId))
     .limit(1);
-  if (!user?.email || user.isAdmin || !user.emailNotificationsEnabled) return null;
+  if (!user?.email || !user.emailNotificationsEnabled) return null;
+  if (!isEmailedTo(row.kind, user)) return null;
   return { email: user.email, name: user.firstName ?? user.handle ?? null };
 }
 
@@ -472,11 +473,26 @@ export async function notifyMany(
     return;
   }
 
-  // The usual caller here is a fan-out to every admin, and the
-  // dispatcher drops admins on sight — so for most kinds this is a
-  // no-op, and for an emailed kind it costs two small queries each. It stays wired because notifyMany
-  // is not admin-only by contract, and a member fan-out that silently
-  // skipped email would be the kind of split-brain this writer exists
-  // to prevent.
+  // A kind nobody is emailed about costs nothing here. An emailed one
+  // costs two small queries for each person, plus the send.
   await sendOwedEmails(rows);
+}
+
+/**
+ * Tell every admin.
+ *
+ * Never throws, including when the admins cannot be read: this is
+ * called after a lead has already been saved, and losing the notice
+ * must not tell the person that their request failed.
+ */
+export async function notifyAdmins(input: Omit<NotifyInput, "userId">): Promise<void> {
+  try {
+    const admins = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.isAdmin, true));
+    await notifyMany(admins.map((a) => a.id), input);
+  } catch (err) {
+    console.error(`NOTIFY_ADMINS_FAILED kind=${input.kind}`, err);
+  }
 }

@@ -18,6 +18,7 @@ import {
   removeCandidateFromPresentation,
 } from "@/lib/candidate-presentation-actions";
 import { Button } from "@/components/Button";
+import { CandidateCardEditor } from "@/components/CandidateCardEditor";
 import { Card, CardEyebrow, CardTitle } from "@/components/Card";
 import { StatusPill } from "@/components/StatusPill";
 import { publicName } from "@/lib/types";
@@ -57,8 +58,7 @@ export default async function CandidateDeckPage({
   // Approved for this role and not on the deck. A deck froze when it
   // was built, so anyone approved a minute later had nowhere to go
   // and the only remedy was a second deck.
-  // Which cards carry a resume, so an admin can see what the client
-  // will be able to download before sending the link.
+  // Which cards have a resume to pull a background from.
   // An empty deck is a real state, a draft nobody has added to yet,
   // and inArray on an empty list is `in ()`, which Postgres rejects.
   const resumeIds = deck.candidates.map((c) => c.applicationId);
@@ -165,10 +165,20 @@ export default async function CandidateDeckPage({
                 <p className="mt-2 text-sm text-ink-muted">{c.rationale}</p>
               )}
               <p className="mt-2 text-[11px] text-ink-faint">
-                {resumeNames.has(c.applicationId)
-                  ? `Resume on the card: ${resumeNames.get(c.applicationId)}. The client can download it from the deck.`
-                  : "No resume on file, so nothing to download from the card."}
+                {c.background
+                  ? "Background is on the card. The client reads it when they pick this person."
+                  : resumeNames.has(c.applicationId)
+                    ? "No background on the card yet. Edit the card and pull it from the resume. The file itself never goes to the client."
+                    : "No background on the card and no resume on file. Edit the card to type one in."}
               </p>
+              <div className="mt-3">
+                <CandidateCardEditor
+                  presentationId={deck.id}
+                  candidate={c}
+                  name={person?.firstName ?? "this person"}
+                  hasResume={resumeNames.has(c.applicationId)}
+                />
+              </div>
               <form action={removeCandidateFromPresentation} className="mt-3">
                 <input type="hidden" name="presentationId" value={deck.id} />
                 <input

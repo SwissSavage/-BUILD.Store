@@ -39,11 +39,13 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
-import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
+import { candidatePresentations, jobApplications, jobs, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth-stub";
 import { logAuditEvent, snapshotActorRole } from "@/lib/writers/audit-log";
 import { newQuoteClientToken } from "@/lib/secure-token";
 import { notifyMany } from "@/lib/writers/notifications";
+import { depersonalize, resumeToCard } from "@/lib/resume-depersonalize";
+import { readResumeLines } from "@/lib/resume-text";
 import type { PresentedCandidate } from "@/lib/types";
 
 function newPresentationId(): string {
@@ -333,6 +335,147 @@ export async function removeCandidateFromPresentation(formData: FormData) {
   });
 
   revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);
+}
+
+/**
+ * Read a candidate's resume into card-ready text, contact details out.
+ *
+ * Returns a draft and saves nothing. An admin reads it, edits it, and
+ * saves the card, because a scrubber can miss a detail and a client
+ * must not be the one to find it.
+ *
+ * Problems come back as values rather than throws: Next hides a thrown
+ * message in production, and "this file is a scan" is the one thing
+ * the admin needs to be told.
+ */
+export async function readResumeForCard(
+  presentationId: string,
+  applicationId: string,
+): Promise<
+  { ok: true; text: string; removed: string[] } | { ok: false; reason: string }
+> {
+  await requireAdmin();
+  const [deck] = await db
+    .select({ candidates: candidatePresentations.candidates })
+    .from(candidatePresentations)
+    .where(eq(candidatePresentations.id, String(presentationId)))
+    .limit(1);
+  if (!deck?.candidates?.some((c) => c.applicationId === applicationId)) {
+    return { ok: false, reason: "They are not on this deck." };
+  }
+
+  const [row] = await db
+    .select({
+      content: jobApplications.resumeBase64,
+      firstName: users.firstName,
+      lastName: users.lastName,
+    })
+    .from(jobApplications)
+    .innerJoin(users, eq(users.id, jobApplications.userId))
+    .where(eq(jobApplications.id, applicationId))
+    .limit(1);
+  if (!row?.content) {
+    return { ok: false, reason: "No resume on file. Type the background in instead." };
+  }
+
+  try {
+    const lines = await readResumeLines(Buffer.from(row.content, "base64"));
+    const { text, removed } = resumeToCard(lines, row);
+    if (text.length < 40) {
+      return {
+        ok: false,
+        reason:
+          "This resume has no readable text, so it is probably a scan or an image. Open it and type the background in.",
+      };
+    }
+    return { ok: true, text, removed };
+  } catch (error) {
+    console.error("[candidate-deck] resume could not be read", applicationId, error);
+    return {
+      ok: false,
+      reason: "That file could not be read. Open it and type the background in.",
+    };
+  }
+}
+
+/**
+ * Change what a card says.
+ *
+ * Every field here is client-facing, so contact details and the full
+ * name are taken out again on the way in. An admin who pastes from the
+ * original file cannot put a phone number back by accident.
+ */
+export async function updateCandidateOnPresentation(
+  formData: FormData,
+): Promise<{ ok: true; removed: string[] } | { ok: false; reason: string }> {
+  const admin = await requireAdmin();
+  const field = (name: string) => String(formData.get(name) ?? "").trim();
+  const presentationId = field("presentationId");
+  const applicationId = field("applicationId");
+  const rateHeadline = field("rateHeadline");
+  if (!rateHeadline) return { ok: false, reason: "The card needs a client-facing rate." };
+
+  const [deck] = await db
+    .select({
+      id: candidatePresentations.id,
+      jobId: candidatePresentations.jobId,
+      clientToken: candidatePresentations.clientToken,
+      candidates: candidatePresentations.candidates,
+    })
+    .from(candidatePresentations)
+    .where(eq(candidatePresentations.id, presentationId))
+    .limit(1);
+  const current = deck?.candidates?.find((c) => c.applicationId === applicationId);
+  if (!deck || !current) return { ok: false, reason: "They are not on this deck." };
+
+  const [person] = await db
+    .select({ firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(eq(users.id, current.userId))
+    .limit(1);
+  if (!person) return { ok: false, reason: "That candidate has no account to read a name from." };
+
+  const removed = new Set<string>();
+  const clean = (name: string) => {
+    const result = depersonalize(field(name), person);
+    result.removed.forEach((r) => removed.add(r));
+    return result.text || undefined;
+  };
+
+  const updated: PresentedCandidate = {
+    ...current,
+    rateHeadline,
+    rateUnit: field("rateUnit"),
+    availability: field("availability"),
+    rationale: clean("rationale"),
+    strengths: clean("strengths"),
+    weaknesses: clean("weaknesses"),
+    background: clean("background"),
+  };
+
+  await db
+    .update(candidatePresentations)
+    .set({
+      candidates: deck.candidates.map((c) =>
+        c.applicationId === applicationId ? updated : c,
+      ),
+    })
+    .where(eq(candidatePresentations.id, presentationId));
+
+  await logAuditEvent({
+    actorUserId: admin.id,
+    actorRoleSnapshot: snapshotActorRole(admin),
+    action: "user.applied",
+    resourceKind: "user",
+    resourceId: presentationId,
+    before: { applicationId, rateHeadline: current.rateHeadline, hasBackground: !!current.background },
+    after: { applicationId, rateHeadline, hasBackground: !!updated.background },
+    reason: "Candidate card edited.",
+  });
+
+  revalidatePath(`/admin/jobs/${deck.jobId}/deck/${presentationId}`);
+  revalidatePath(`/candidates/${deck.clientToken}`);
+  return { ok: true, removed: [...removed] };
 }
 
 /**

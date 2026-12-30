@@ -4126,6 +4126,15 @@ export interface PresentedCandidate {
   availability: string;
   /** Why this person for this seat. One line, admin-authored. */
   rationale?: string;
+  /** The trade-off, stated, the same pair a cooperative quote carries. */
+  strengths?: string;
+  weaknesses?: string;
+  /**
+   * The resume, as text, with the contact details out. Pulled from the
+   * file, read by an admin, then saved here. The file itself never
+   * goes to the client. See resume-depersonalize.ts.
+   */
+  background?: string;
 }
 
 export interface ProposedBuilder {

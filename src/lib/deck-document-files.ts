@@ -13,6 +13,8 @@ export interface DeckDocument {
   label: string;
   fileName: string;
   sizeBytes: number;
+  /** Whether there is a picture of the first page to show. */
+  hasCover: boolean;
 }
 
 /** One upload is one request, and a request is capped at 8 MB. */

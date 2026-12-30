@@ -24,8 +24,8 @@
  * two sides of the same 3D-transformed container.
  */
 import { cn } from "@/lib/cn";
-import { useId } from "react";
 import type { TradingCardTier } from "@/components/TradingCard";
+import { FractalHex } from "@/components/FractalHex";
 import { TaglineRare } from "@/components/TaglineRare";
 
 /**
@@ -75,7 +75,6 @@ export function CardBack({
   className,
   aspectRatio = "3/4",
 }: CardBackProps) {
-  const patternId = `fm-fractal-hex-${useId().replace(/:/g, "")}`;
   const aspectClass =
     aspectRatio === "square"
       ? "aspect-square"
@@ -101,58 +100,8 @@ export function CardBack({
         aria-hidden
       />
 
-      {/* Fractal pattern overlay. Hexagonal tessellation with nested
-          inner hexagons + center dot — self-similar geometry at three
-          scales inside a single 18-unit tile, tiled across the card.
-          `currentColor` inheritance lets us tint per tier via CSS. */}
-      <svg
-        className="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 100 100"
-        preserveAspectRatio="xMidYMid slice"
-        style={{ color: TIER_FRACTAL_COLOR[tier] }}
-        aria-hidden
-      >
-        <defs>
-          <pattern
-            id={patternId}
-            x="0"
-            y="0"
-            width="18"
-            height="15.6"
-            patternUnits="userSpaceOnUse"
-          >
-            {/* Outer hexagon */}
-            <polygon
-              points="9,0 18,4.6 18,11.5 9,15.6 0,11.5 0,4.6"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="0.4"
-              opacity="0.55"
-            />
-            {/* Inner hexagon at half scale */}
-            <polygon
-              points="9,3 15.5,7 15.5,12 9,13 2.5,12 2.5,7"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="0.3"
-              opacity="0.75"
-            />
-            {/* Center dot at quarter scale */}
-            <circle
-              cx="9"
-              cy="8"
-              r="0.55"
-              fill="currentColor"
-              opacity="0.9"
-            />
-          </pattern>
-        </defs>
-        <rect
-          width="100"
-          height="100"
-          fill={`url(#${patternId})`}
-        />
-      </svg>
+      {/* Hexagon field, tinted per tier. */}
+      <FractalHex color={TIER_FRACTAL_COLOR[tier]} />
 
       {/* FM turtle logo — centered anchor. Slight opacity so the
           fractal pattern reads through faintly on the edges. */}

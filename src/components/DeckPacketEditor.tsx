@@ -19,6 +19,7 @@ import {
   addDeckDocument,
   removeDeckDocument,
   saveDeckPacket,
+  setDeckDocumentCover,
 } from "@/lib/deck-packet-actions";
 
 const input =
@@ -111,6 +112,32 @@ export function DeckPacketEditor({
               >
                 {packetFileDetail(doc.fileName, doc.sizeBytes)}
               </a>
+              <label
+                className={`cursor-pointer text-xs text-ink-muted underline focus-within:text-brand-magentaText hover:text-brand-magentaText ${pending ? "pointer-events-none opacity-60" : ""}`}
+              >
+                {doc.hasCover ? "Change cover" : "Add cover picture"}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  disabled={pending}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    run(async () => {
+                      if (file.size > MAX_PACKET_FILE_BYTES) {
+                        return { ok: false, reason: `${file.name} is over 7 MB.` };
+                      }
+                      const formData = new FormData();
+                      formData.set("presentationId", presentationId);
+                      formData.set("documentId", doc.id);
+                      formData.set("file", file);
+                      return setDeckDocumentCover(formData);
+                    }, "Cover set. The client sees it now.");
+                  }}
+                />
+              </label>
               <Button
                 type="button"
                 variant="ghost"

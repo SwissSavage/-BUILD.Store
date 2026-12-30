@@ -12,13 +12,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { FileText } from "lucide-react";
 import { db } from "@/db/client";
 import { candidatePresentations, jobApplications, jobs } from "@/db/schema";
 import { getAllUsers } from "@/lib/readers/users";
 import { safely } from "@/lib/readers";
 import { deckDocuments } from "@/lib/deck-documents";
-import { packetFileDetail } from "@/lib/deck-document-files";
 import { asMoney } from "@/lib/money-words";
 import { publicName } from "@/lib/types";
 import { getCurrentUser } from "@/lib/auth-stub";
@@ -29,6 +27,8 @@ import {
 } from "@/components/CandidateDeckSurface";
 import { CardEyebrow } from "@/components/Card";
 import { DeckPacketEditor } from "@/components/DeckPacketEditor";
+import { DocumentCover } from "@/components/DocumentCover";
+import { FractalHex } from "@/components/FractalHex";
 import type { QuoteFlipReveaCrewMember } from "@/components/QuoteFlipReveal";
 import { StructuredText } from "@/components/StructuredText";
 import { deriveTradingCardTier } from "@/components/TradingCard";
@@ -276,34 +276,32 @@ export default async function ClientCandidateDeckPage({
       )}
 
       {hasPacket && (
-        <section className="mt-12 rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-8">
-          <CardEyebrow>Your proposal</CardEyebrow>
-          {deck.packetNote && (
-            <StructuredText text={deck.packetNote} className="max-w-3xl" />
-          )}
+        <section className="relative isolate mt-12 overflow-hidden rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-6 py-12 text-center md:px-10">
+          <div className="absolute inset-0 -z-10 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]" aria-hidden>
+            <FractalHex color="rgba(230, 100, 190, 0.2)" tile={64} />
+          </div>
+          <CardEyebrow>Future Modern Proposal</CardEyebrow>
+          <h2 className="mt-2 font-display text-3xl font-semibold md:text-4xl">
+            Your proposal
+          </h2>
           {documents.length > 0 && (
-            <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {documents.map((doc) => (
-                <li key={doc.id}>
-                  <a
-                    href={`/api/candidates/${encodeURIComponent(deck.clientToken)}/documents/${encodeURIComponent(doc.id)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex h-full items-start gap-3 rounded-xl border border-[var(--surface-border)] bg-[var(--surface)] px-4 py-3 transition-colors hover:border-brand-magenta"
-                  >
-                    <FileText aria-hidden size={18} strokeWidth={1.75} className="mt-0.5 shrink-0 text-brand-magentaText" />
-                    <span className="min-w-0">
-                      <span className="block break-words text-sm font-medium text-ink">
-                        {doc.label}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-ink-muted">
-                        {packetFileDetail(doc.fileName, doc.sizeBytes)}
-                      </span>
-                    </span>
-                  </a>
+            <ul
+              aria-label="Proposal documents"
+              className="mt-10 flex flex-wrap justify-center gap-6 md:gap-8"
+            >
+              {documents.map((doc, index) => (
+                <li key={doc.id} className="w-full max-w-[250px]">
+                  <DocumentCover doc={doc} index={index} clientToken={deck.clientToken} />
                 </li>
               ))}
             </ul>
+          )}
+          {/* Paragraphs centre. A bulleted list keeps its left edge and
+              the list itself is centred, or the dots scatter. */}
+          {deck.packetNote && (
+            <div className="mx-auto mt-10 max-w-4xl [&_li]:text-base [&_p]:text-base [&_p]:leading-relaxed [&_ul]:mx-auto [&_ul]:w-fit [&_ul]:max-w-full [&_ul]:text-left">
+              <StructuredText text={deck.packetNote} />
+            </div>
           )}
         </section>
       )}

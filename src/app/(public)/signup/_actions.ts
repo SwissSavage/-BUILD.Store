@@ -12,6 +12,7 @@
 import { redirect } from "next/navigation";
 import { createHubspotLead } from "@/lib/crm-stub";
 import { insertInboundSubmission } from "@/lib/writers/inbound-submissions";
+import { notifyAdmins } from "@/lib/writers/notifications";
 import { extractKeywords } from "@/lib/talent-match";
 import type { Industry, InboundSubmissionKind } from "@/lib/types";
 import type { SignupIntent } from "./_copy";
@@ -101,7 +102,7 @@ export async function handleSignup(formData: FormData) {
     : []);
   const resolvedPillars: Industry[] =
     pillars.length > 0 ? (pillars as Industry[]) : pillarFallback;
-  await insertInboundSubmission({
+  const saved = await insertInboundSubmission({
     kind: kindMap[intent],
     status: "new",
     title: `${titlePrefix[intent]} · ${firstName} ${lastName}`.trim(),
@@ -122,6 +123,16 @@ export async function handleSignup(formData: FormData) {
     deepLinkHref: null,
     linkedResourceId: null,
     derived: false,
+  });
+
+  // This landed in the queue and told nobody. "Hire talent" and
+  // "$BUILD a team" are sales leads, and they waited there until an
+  // admin happened to look.
+  await notifyAdmins({
+    kind: "landing_submission",
+    title: saved.title,
+    body: `${company ? `${company}. ` : ""}${body.slice(0, 300)}`,
+    href: `/admin/inbound#${saved.id}`,
   });
 
   // ──────────────────────────────────────────────────────────

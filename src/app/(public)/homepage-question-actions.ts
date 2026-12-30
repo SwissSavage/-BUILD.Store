@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { extractKeywords } from "@/lib/talent-match";
 import { insertInboundSubmission } from "@/lib/writers/inbound-submissions";
+import { notifyAdmins } from "@/lib/writers/notifications";
 import type { HomepageQuestionState } from "./homepage-question-state";
 
 
@@ -31,7 +32,7 @@ export async function submitHomepageQuestion(
 
   try {
     const body = `Phone: ${phone}\n\n${question}`;
-    await insertInboundSubmission({
+    const saved = await insertInboundSubmission({
       kind: "other",
       status: "new",
       title: `Homepage question · ${name}`,
@@ -47,6 +48,12 @@ export async function submitHomepageQuestion(
       deepLinkHref: null,
       linkedResourceId: null,
       derived: false,
+    });
+    await notifyAdmins({
+      kind: "landing_submission",
+      title: `Homepage question from ${name}`,
+      body: question.slice(0, 300),
+      href: `/admin/inbound#${saved.id}`,
     });
   } catch {
     return {

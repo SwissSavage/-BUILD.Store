@@ -1,7 +1,8 @@
-import { randomUUID, timingSafeEqual } from "crypto";
+import { timingSafeEqual } from "crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { inboundSubmissions, landingSubmissionDocuments, notifications, users } from "@/db/schema";
+import { inboundSubmissions, landingSubmissionDocuments } from "@/db/schema";
+import { notifyAdmins } from "@/lib/writers/notifications";
 import { landingPayloadDigest, validateLandingFiles } from "@/lib/landing-inbound-validation";
 
 export const dynamic = "force-dynamic";
@@ -70,10 +71,21 @@ export async function POST(request: Request) {
         return existing?.digest === digest ? "duplicate" : "conflict";
       }
       if (attachments.length) await tx.insert(landingSubmissionDocuments).values(attachments.map((file, index) => ({ submissionId: rowId, documentIndex: index, contentBase64: file.base64 })));
-      const admins = await tx.select({ id: users.id }).from(users).where(eq(users.isAdmin, true));
-      if (admins.length) await tx.insert(notifications).values(admins.map((admin) => ({ id: `n_${randomUUID()}`, userId: admin.id, kind: "landing_submission", title, body: "A new Future Modern landing-page submission is ready for review.", href: `/admin/inbound#${rowId}`, createdAt: now, readAt: null })));
       return "created";
     });
+    // After the commit, through the shared writer. This used to insert
+    // the notices itself, inside the transaction, which left them with
+    // no email owed: a lead from the website never reached an inbox.
+    // Not awaited: the form should not wait on a mail server, and a
+    // send that is cut off is still owed and gets retried.
+    if (result === "created") {
+      void notifyAdmins({
+        kind: "landing_submission",
+        title,
+        body: "A new Future Modern landing-page submission is ready for review.",
+        href: `/admin/inbound#${rowId}`,
+      });
+    }
     if (result === "conflict") return Response.json({ error: "Submission ID already used" }, { status: 409 });
     return Response.json({ success: true, id: rowId, duplicate: result === "duplicate" });
   } catch (error) {

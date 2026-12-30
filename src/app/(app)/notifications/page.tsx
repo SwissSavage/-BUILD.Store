@@ -174,12 +174,13 @@ export default async function NotificationsPage() {
               className="mt-1 h-4 w-4 accent-[var(--brand-magenta)]"
             />
             <span>
-              Email me when something is waiting on me
+              {user.isAdmin
+                ? "Email me when a client or a new lead does something"
+                : "Email me when something is waiting on me"}
               <span className="mt-1 block text-xs text-ink-muted">
-                Changes requested on your work, decisions on what you
-                submitted, a contract needing your signature, and
-                milestones due today or already late. Everything else
-                stays in the app.
+                {user.isAdmin
+                  ? "Candidates picked, quotes approved or declined, website inquiries, bids and job applications. Everything else stays in the app."
+                  : "Direct messages, changes requested on your work, decisions on what you submitted, quotes and reviews asked of you, a contract needing your signature, your share of a contract settling, and milestones due today or already late. Everything else stays in the app."}
               </span>
             </span>
           </label>
